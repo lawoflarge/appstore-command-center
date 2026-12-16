@@ -5,7 +5,8 @@ import { toEur, type EurRates } from "@/lib/fx";
 export type FetchSalesTsv = (day: string) => Promise<Record<string, string>[]>;
 export interface SalesAppRef { appId: string; sku: string }
 const DOWNLOAD = new Set(["1", "1F", "1T", "1E", "1EP", "1EU"]);
-const REDOWNLOAD = new Set(["1R", "1FR"]);
+// Apple Sales and Trends uses 3 and 3F for redownloads. 7 and 7F are updates.
+const REDOWNLOAD = new Set(["3", "3F"]);
 
 export async function collectSales(
   fetchTsv: FetchSalesTsv, apps: SalesAppRef[], day: string,
@@ -80,6 +81,9 @@ export function parseSalesRows(
         s.total += units;
       } else if (REDOWNLOAD.has(ptype)) {
         s.redownloads += units;
+        const country = r["Country Code"];
+        const byCountry = (s.redownloadsByCountry ??= {});
+        byCountry[country] = (byCountry[country] ?? 0) + units;
       }
       addProceeds(s, proceeds * units, ccy, ptype);
     } else if (proceeds) {

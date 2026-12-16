@@ -84,7 +84,9 @@ export async function fetchLatestAnalyticsCsv(key: AscKey, requestId: string): P
         const csvs: string[] = [];
         for (const seg of segments) {
           const res = await fetch(seg.attributes.url);
-          if (!res.ok) continue;
+          // Missing even one partition would undercount this instance and
+          // overwrite a complete older total in the rolling window.
+          if (!res.ok) throw new Error(`Analytics segment returned HTTP ${res.status}`);
           const buf = Buffer.from(await res.arrayBuffer());
           let text: string;
           try { text = gunzipSync(buf).toString("utf8"); }

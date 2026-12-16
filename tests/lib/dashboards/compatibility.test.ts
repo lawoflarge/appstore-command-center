@@ -21,11 +21,11 @@ describe("isBreakdownCompatible", () => {
   it("allows country for downloads", () => {
     expect(isBreakdownCompatible("downloads", "country")).toBe(true);
   });
-  it("rejects source for downloads (sales has no bySource)", () => {
-    expect(isBreakdownCompatible("downloads", "source")).toBe(false);
-  });
-  it("allows source for pageViews (analytics has bySource)", () => {
-    expect(isBreakdownCompatible("pageViews", "source")).toBe(true);
+  it("only first-time downloads have source counts", () => {
+    expect(isBreakdownCompatible("downloads", "source")).toBe(true);
+    expect(isBreakdownCompatible("pageViews", "source")).toBe(false);
+    expect(isBreakdownCompatible("redownloads", "source")).toBe(false);
+    expect(isBreakdownCompatible("proceedsUsd", "country")).toBe(false);
   });
   it("always allows none", () => {
     expect(isBreakdownCompatible("avgRating", "none")).toBe(true);

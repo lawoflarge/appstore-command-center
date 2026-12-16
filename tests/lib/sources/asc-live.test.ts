@@ -57,6 +57,13 @@ test("fetchLatestAnalyticsCsv filters reports by name and fetches recent DAILY i
   expect(new Set(groups.map((g) => g.report)))
     .toEqual(new Set(["App Downloads Standard", "App Store Discovery and Engagement Standard"]));
   expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("dl_week"));
+
+  // A partial instance must not supersede an older complete one.
+  allPagesCalls["/v1/analyticsReportInstances/dl_new/segments?limit=200"].push({ attributes: { url: "https://seg/unavailable" } });
+  fetchMock.mockImplementation(async url => new Response(segmentBodies[url], { status: segmentBodies[url] ? 200 : 503 }));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const partial = await fetchLatestAnalyticsCsv(key as any, "req1");
+  expect(partial.map(g => g.processingDate).sort()).toEqual(["2026-05-17", "2026-05-18"]);
 });
 
 test("fetchLatestAnalyticsCsv skips instances whose segments 500 and keeps the working ones", async () => {

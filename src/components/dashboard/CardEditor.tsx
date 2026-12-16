@@ -22,8 +22,8 @@ const METRICS: { group: string; items: { id: Metric; label: string }[] }[] = [
   ]},
   { group: "Money", items: [{ id: "proceedsUsd", label: "Proceeds (EUR)" }]},
   { group: "Derived", items: [
-    { id: "convPageToInstall", label: "Page → install conv" },
-    { id: "convImpressionToPage", label: "Impression → page conv" },
+    { id: "convPageToInstall", label: "First-time downloads per page view" },
+    { id: "convImpressionToPage", label: "Page views per impression" },
   ]},
   { group: "Keywords", items: [{ id: "keywordRank", label: "Keyword rank" }]},
 ];

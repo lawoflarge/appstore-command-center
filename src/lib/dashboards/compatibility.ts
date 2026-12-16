@@ -24,21 +24,12 @@ const VIZ_BY_CLASS: Record<MetricClass, Viz[]> = {
   keywords:  ["area", "multiLine"],
 };
 
-const BREAKDOWN_BY_CLASS: Record<MetricClass, Breakdown[]> = {
-  sales:     ["none", "country", "app"],
-  analytics: ["none", "source", "app"],
-  derived:   ["none", "app"],
-  ratings:   ["none", "country", "app"],
-  reviews:   ["none", "app"],
-  keywords:  ["none", "app"],
-};
-
 export function isVizCompatible(metric: Metric, viz: Viz): boolean {
   return VIZ_BY_CLASS[METRIC_CLASS[metric]].includes(viz);
 }
 
 export function isBreakdownCompatible(metric: Metric, breakdown: Breakdown): boolean {
-  return BREAKDOWN_BY_CLASS[METRIC_CLASS[metric]].includes(breakdown);
+  return breakdownForMetric(metric).includes(breakdown);
 }
 
 export function vizForMetric(metric: Metric): Viz[] {
@@ -46,5 +37,7 @@ export function vizForMetric(metric: Metric): Viz[] {
 }
 
 export function breakdownForMetric(metric: Metric): Breakdown[] {
-  return [...BREAKDOWN_BY_CLASS[METRIC_CLASS[metric]]];
+  if (metric === "downloads") return ["none", "country", "source", "app"];
+  if (metric === "redownloads") return ["none", "country", "app"];
+  return ["none", "app"];
 }

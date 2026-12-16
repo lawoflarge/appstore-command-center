@@ -91,6 +91,13 @@ test("parseAnalyticsGroups sums multiple segments within a single instance", () 
   expect(days["2026-06-01"].bySource).toEqual({ "App referrer": 8, "App Store search": 5 });
 });
 
+test("a Discovery row alone cannot confirm a new zero-download day", () => {
+  const engagement = { report: ENG, processingDate: "2026-06-03", segments: ["Date,Counts,Event\n2026-06-02,40,Impression\n"] };
+  expect(parseAnalyticsGroups([engagement])["2026-06-02"].downloadsPending).toBe(true);
+  const downloads = { report: DL, processingDate: "2026-06-03", segments: ["Date,Counts,Download Type\n2026-06-02,1,Redownload\n"] };
+  expect(parseAnalyticsGroups([engagement, downloads])["2026-06-02"].downloadsPending).toBeFalsy();
+});
+
 test("parseAnalyticsGroups merges downloads + engagement reports for the same date", () => {
   const days = parseAnalyticsGroups([
     { report: DL, processingDate: "2026-06-03", segments: [

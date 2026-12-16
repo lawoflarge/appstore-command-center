@@ -24,6 +24,7 @@ export interface DailyMetric { day: string; [k: string]: string | number; }
 export type SalesProceedsType = "oneTime" | "subscription" | "other";
 export interface SalesDay {
   day: string; byCountry: Record<string, number>; total: number; redownloads: number;
+  redownloadsByCountry?: Record<string, number>;
   proceedsUsd: number; proceedsByCcy?: Record<string, number>; proceedsEur?: number;
   // Absent on legacy rows: missing classification is unknown, not zero subscription revenue.
   proceedsByType?: Record<SalesProceedsType, Record<string, number>>;
@@ -65,7 +66,7 @@ export interface AdMobReportCoverage {
 // row per day. earningsUsd/lifetimeUsd come from the Kickbacks API; earningsEur/lifetimeEur are
 // the ECB-converted (lib/fx) values written by the data repo's kickbacks-sync collector.
 export interface KickbacksDay { day: string; earningsUsd: number; earningsEur: number; lifetimeUsd?: number; lifetimeEur?: number; rateUsd?: number; updatedMs?: number; }
-export interface AnalyticsDay { day: string; impressions: number; pageViews: number; downloads: number; sessions: number; activeDevices: number; deletions: number; crashes: number; bySource: Record<string, number>; }
+export interface AnalyticsDay { day: string; impressions: number; pageViews: number; downloads: number; downloadsPending?: true; sessions: number; activeDevices: number; deletions: number; crashes: number; bySource: Record<string, number>; }
 export interface RatingPoint { day: string; byCountry: Record<string, { avg: number; count: number }>; avg: number; count: number; }
 export interface Review { id: string; rating: number; title: string; body: string; reviewer: string; territory: string; createdDate: string; responded: boolean; }
 export interface KeywordRank { day: string; term: string; country: string; rank: number | null; }

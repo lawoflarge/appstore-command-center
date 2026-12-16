@@ -1,10 +1,15 @@
 import { test, expect, vi } from "vitest";
 import { runDailyCollection } from "@/lib/orchestrator";
+import { makeStore } from "@/lib/store/store";
 
 function memStore() {
   const fs = new Map<string, any>();
   return {
     fs,
+    ...makeStore({
+      get: async (p) => fs.has(p) ? { value: fs.get(p), sha: "test" } : null,
+      put: async (p, value) => { fs.set(p, value); },
+    }),
     readJson: vi.fn(async (p: string, fb: any) => (fs.has(p) ? fs.get(p) : fb)),
     writeJson: vi.fn(async (p: string, v: any) => { fs.set(p, v); }),
     upsertDailyArray: vi.fn(async (p: string, rows: any[]) => {
@@ -22,9 +27,40 @@ const okDeps = (over: any = {}) => ({
   collectAnalytics: async () => ({}),
   collectReviews: async () => [],
   collectRatings: async () => ({ day: "2026-05-18", byCountry: {}, avg: 0, count: 0 }),
-  collectKeywords: async () => [],
+  collectKeywords: async () => ({ rows: [] }),
   runIntelligence: async () => ({ generatedAt: "2026-05-18", apps: {} }),
   ...over,
+});
+
+test("a refresh updates just the matching date, term, and storefront", async () => {
+  const store = memStore();
+  const day = "2026-05-18";
+  const ranks = [
+    { day, term: "sound meter", country: "us", rank: 9 },
+    { day, term: "sound meter", country: "ca", rank: 17 },
+    { day, term: "decibel", country: "us", rank: null },
+  ];
+  for (const rows of [ranks, [{ ...ranks[0], rank: 8 }]]) {
+    const status = await runDailyCollection({ day, store, deps: okDeps({ collectKeywords: async () => ({ rows, error: "HTTP 429" }) }) });
+    expect(status.perApp["1"].keywords).toMatchObject({ ok: false, rows: rows.length, error: "HTTP 429" });
+  }
+  const saved = store.fs.get("data/1/keywords/2026-05.json");
+  expect(saved).toHaveLength(3);
+  expect(saved).toEqual(expect.arrayContaining([{ ...ranks[0], rank: 8 }, ranks[1], ranks[2]]));
+});
+
+test("intelligence reads each month once on a 31st after a shorter month", async () => {
+  const store = memStore();
+  store.fs.set("data/1/analytics/2026-04.json", [{ day: "2026-04-30", downloads: 2 }]);
+  store.fs.set("data/1/analytics/2026-05.json", [
+    { day: "2026-05-30", downloads: 0, downloadsPending: true },
+    { day: "2026-05-31", downloads: 3 },
+  ]);
+  const runIntelligence = vi.fn(async (input: { day: string; apps: { downloads: unknown[] }[] }) => ({ generatedAt: input.day, apps: {} }));
+  await runDailyCollection({ day: "2026-05-31", store, deps: okDeps({ runIntelligence }) });
+  expect(runIntelligence.mock.calls[0][0].apps[0].downloads).toEqual([
+    { day: "2026-04-30", value: 2 }, { day: "2026-05-31", value: 3 },
+  ]);
 });
 
 test("runDailyCollection writes per-app data + insights + run-status, isolating failures", async () => {
@@ -267,7 +303,7 @@ test("countFrom: nothing dated before an app's cutoff is written, other apps are
       collectAnalytics: async () => ({ "2026-10-18": a("2026-10-18", 40), "2026-10-31": a("2026-10-31", 2), "2026-11-01": a("2026-11-01", 1) }),
       collectReviews: async () => [rv("old", "2026-09-12T10:00:00-07:00"), rv("new", "2026-11-01T09:00:00-07:00")],
       collectRatings: async (_id: string, d: string) => ({ day: d, byCountry: {}, avg: 4.5, count: 10 }),
-      collectKeywords: async () => [{ day: "2026-10-31", term: "x", country: "us", rank: 3 }, { day: "2026-11-02", term: "x", country: "us", rank: 2 }],
+      collectKeywords: async () => ({ rows: [{ day: "2026-10-31", term: "x", country: "us", rank: 3 }, { day: "2026-11-02", term: "x", country: "us", rank: 2 }] }),
       runIntelligence,
     }),
   });

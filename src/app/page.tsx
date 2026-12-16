@@ -4,6 +4,7 @@ import { Stat } from "@/components/glass/Stat";
 import { Card } from "@/components/glass/Card";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
 import { buildGlance, visibleAppIds } from "@/lib/aggregate/api";
+import { portfolioDownloads } from "@/lib/aggregate/downloads";
 import { runStatusPath, dashboardsPath, insightsPath, type RunStatus } from "@/lib/store/paths";
 import type { Insights } from "@/lib/intelligence/engine";
 import { buildActionItems } from "@/lib/intelligence/actions";
@@ -48,28 +49,23 @@ export default async function Glance() {
   const topActions = buildActionItems(insights).slice(0, 3);
   const dashboardApps = ids.map((id) => ({ id, name: raw.apps[id]?.name ?? id }));
   const total = g.apps.reduce((s, a) => s + a.total, 0);
-  // Latest-day total sums each app's OWN latest-day value (a.today); an app that lags a day still
-  // contributes its real number here, and its row labels that value with the app's own date. a.today
-  // is null ONLY when an app has no data at all — those contribute 0 here and render "N/A" in the row.
-  const today = g.apps.reduce((s, a) => s + (a.today ?? 0), 0);
-  const naCount = g.apps.filter((a) => a.today === null).length; // apps with zero data
+  const portfolio = portfolioDownloads(raw.analytics);
   const rating = g.blendedRating;
-  const latestDay = g.latestDay;
   const lastRunCopy = status
     ? `Last cron ${fmtAgo(status.lastRun)} · ${ids.length} app${ids.length === 1 ? "" : "s"} discovered`
     : "First cron hasn't run. Either wait for 06:00 UTC or trigger /api/cron with the secret.";
-  const dataThroughCopy = latestDay
-    ? `App Store data through ${fmtDay(latestDay)} — Apple publishes downloads 24–48h late, so the current day is not a bug. AdMob revenue is near real-time.${naCount > 0 ? ` ${naCount} app${naCount === 1 ? "" : "s"} show N/A — no download data yet.` : ""}`
-    : null;
+  const dataThroughCopy = portfolio
+    ? `Daily count and 28-day average use first-time downloads through ${fmtDay(portfolio.day)} across ${portfolio.apps} reporting apps. Individual apps may have newer data.`
+    : "Waiting for a shared reporting date from App Store Analytics.";
   return (
     <main>
       <Nav />
       <h1 className="mb-5 text-2xl font-bold tracking-tight">Glance</h1>
       <div className="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Stat label="Total downloads" value={total.toLocaleString()} />
-        <Stat label="Latest-day downloads" value={today.toLocaleString()} />
+        <Stat label="First-time downloads" value={total.toLocaleString()} />
+        <Stat label={portfolio ? `Downloads on ${fmtDay(portfolio.day)}` : "Daily downloads"} value={portfolio?.downloads.toLocaleString() ?? "N/A"} />
+        <Stat label="Daily average (28 days)" value={portfolio?.total28 == null ? "N/A" : (portfolio.total28 / 28).toFixed(1)} />
         <Stat label="Avg rating" value={rating.count ? `${rating.avg.toFixed(2)}★` : "—"} />
-        <Stat label="Apps tracked" value={String(g.apps.length)} />
       </div>
       <div className="mb-5">
         <div className="mb-2 flex items-center justify-between">
@@ -102,8 +98,8 @@ export default async function Glance() {
                 ) : (
                   <span className="num text-lg">
                     <span className="font-semibold">{a.today}</span> latest
-                    {a.latestDay && a.latestDay !== latestDay ? (
-                      <span className="ml-1 text-xs text-[var(--ink-2)]" title={`This app's latest day (others reach ${fmtDay(latestDay)})`}>· {fmtDay(a.latestDay)}</span>
+                    {a.latestDay && a.latestDay !== portfolio?.day ? (
+                      <span className="ml-1 text-xs text-[var(--ink-2)]" title="Latest report for this app">· {fmtDay(a.latestDay)}</span>
                     ) : null}
                   </span>
                 )}

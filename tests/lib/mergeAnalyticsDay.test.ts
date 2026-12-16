@@ -17,6 +17,13 @@ test("keeps a recorded positive when the re-fetched day reports 0 downloads", ()
   expect(m.impressions).toBe(12); // genuine new engagement data is still applied
 });
 
+test("a Discovery-only refresh keeps previously reported zeroes and resolves pending days", () => {
+  const pending = day({ downloadsPending: true, impressions: 12 });
+  expect(mergeAnalyticsDay(day(), pending).downloadsPending).toBeFalsy();
+  expect(mergeAnalyticsDay(pending, pending).downloadsPending).toBe(true);
+  expect(mergeAnalyticsDay(pending, day()).downloadsPending).toBeFalsy();
+});
+
 test("honors a genuine non-zero downward revision (estimates settling)", () => {
   const prev = day({ downloads: 35 });
   const inc = day({ downloads: 30, bySource: { "App Store search": 30 } });

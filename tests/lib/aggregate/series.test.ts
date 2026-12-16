@@ -27,6 +27,35 @@ const baseCard: ChartCard = {
   appIds: ["1"], range: "7d", bucket: "day", breakdown: "none", compare: "none",
 };
 
+it("rank history stays separate by storefront, term, and app", () => {
+  const raw = fakeBundle();
+  const record = { day: "2026-05-21", term: "game", country: "us", rank: 3 };
+  raw.keywords["1"] = [record, { ...record, country: "ca", rank: 7 }, { ...record, term: "quiz", rank: 8 }];
+  raw.keywords["2"] = [{ ...record, rank: 20 }];
+  const r = buildSeries({ ...baseCard, appIds: "all", metric: "keywordRank", keywordTerm: "game" }, raw);
+  if (r.kind !== "multiLine") throw new Error("Different rankings need separate lines");
+  expect(r.series.map(s => s.points[0].value).sort((a, b) => a - b)).toEqual([3, 7, 20]);
+  expect(new Set(r.series.map(s => s.label)).size).toBe(3);
+});
+
+it("one visible rank compares only the same app, term and storefront", () => {
+  const raw = fakeBundle();
+  const record = { day: "2026-05-21", term: "quiz", country: "us", rank: 3 };
+  raw.keywords["1"] = [record, { ...record, country: "ca", rank: null },
+    { ...record, day: "2026-05-14", rank: 7 }, { ...record, day: "2026-05-14", country: "ca", rank: 11 }];
+  raw.keywords["2"] = [{ ...record, day: "2026-05-14", rank: 8 }];
+  const r = buildSeries({ ...baseCard, appIds: "all", metric: "keywordRank", compare: "prevPeriod" }, raw);
+  expect(r).toEqual({ kind: "area", points: [{ day: record.day, value: 3 }], compare: [{ day: record.day, value: 7 }] });
+});
+
+it("a country split of redownloads never substitutes first-time downloads", () => {
+  const raw = fakeBundle();
+  Object.assign(raw.sales["1"][0], { redownloadsByCountry: { CA: 1 } });
+  const r = buildSeries({ ...baseCard, metric: "redownloads", viz: "stackedArea", breakdown: "country" }, raw);
+  if (r.kind !== "stackedArea") throw new Error();
+  expect(r.series).toEqual([{ key: "CA", label: "CA", points: [{ day: "2026-05-20", value: 1 }] }]);
+});
+
 describe("buildSeries — area", () => {
   it("returns daily points within the range", () => {
     const r = buildSeries(baseCard, fakeBundle());
@@ -111,6 +140,7 @@ describe("buildSeries — funnel", () => {
         activeDevices: 50, deletions: 0, crashes: 0, bySource: {} },
     ];
     const card: ChartCard = { ...baseCard, viz: "funnel", appIds: "all", range: "7d" };
+    bundle.analytics["2"] = [{ ...bundle.analytics["1"][0], downloads: 0, downloadsPending: true }];
     const r = buildSeries(card, bundle);
     if (r.kind !== "funnel") throw new Error();
     expect(r.stages.map((s) => s.label)).toEqual(["Impressions", "Page views", "Downloads"]);
@@ -146,9 +176,16 @@ describe("buildSeries — derived metric (convPageToInstall)", () => {
         activeDevices: 0, deletions: 0, crashes: 0, bySource: {} },
     ];
     const card: ChartCard = { ...baseCard, metric: "convPageToInstall", viz: "area", appIds: ["1"], range: "7d" };
+    const row = bundle.analytics["1"][0];
+    bundle.analytics["1"].push({ ...row, day: "2026-05-21", downloads: 0, downloadsPending: true });
     const r = buildSeries(card, bundle);
     if (r.kind !== "area") throw new Error();
     expect(r.points[0].value).toBeCloseTo(30 / 200, 3);
+    expect(r.points).toHaveLength(1);
+    bundle.analytics["2"] = [{ ...row, downloads: 5, pageViews: 50 }];
+    const all = buildSeries({ ...card, appIds: "all" }, bundle);
+    if (all.kind !== "area") throw new Error();
+    expect(all.points[0].value).toBeCloseTo(35 / 250, 3);
   });
 });
 
