@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { chunk } from "@/lib/batch";
+import { chunk, syncCoverage } from "@/lib/batch";
 
 // Per-batch app count. The full collection can't finish in one Vercel Hobby invocation (60s
 // cap → 504), so the refresh runs as a sequence of small POSTs the client drives: one "start"
@@ -43,10 +43,17 @@ export function RefreshButton() {
         done += batch.length;
       }
       setStage("Finishing…");
-      await post({ phase: "finish" });
-      if (start.subscriptions && !start.subscriptions.ok) {
-        setErr("Subscription report could not be refreshed. The last available snapshot is still shown.");
+      const finish = await post({ phase: "finish" });
+      const warnings: string[] = [];
+      const coverage = syncCoverage(appIds, finish.status?.perApp ?? {}, Date.now());
+      if (coverage.failed || coverage.recent < appIds.length) {
+        warnings.push("Some apps could not be fully refreshed.");
       }
+      if (start.subscriptions && !start.subscriptions.ok) {
+        warnings.push("Subscription report could not be refreshed. The last available snapshot is still shown.");
+      }
+      if (start.admob?.error) warnings.push("Ad revenue could not be refreshed.");
+      if (warnings.length) setErr(warnings.join(" "));
       startTransition(() => router.refresh());
     } catch (e) {
       setErr(e instanceof Error ? e.message : "refresh failed");

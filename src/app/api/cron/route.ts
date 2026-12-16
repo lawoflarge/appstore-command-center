@@ -1,16 +1,11 @@
 import { NextResponse } from "next/server";
-import { discoverAppIds, runCronBatch } from "@/lib/runCollection";
-import { selectRoundRobinBatch } from "@/lib/batch";
+import { planCronBatch, runCronBatch } from "@/lib/runCollection";
+import { syncCoverage } from "@/lib/batch";
 
 export const maxDuration = 60;
 
-// Rotation cadence must match the cron interval (the Sync workflow fires every 4h) so each tick
-// advances to the next batch. Batch size 4 keeps one invocation ~30s on the current portfolio —
-// account-wide AdMob + intelligence is a fixed ~16s, and per-app cost grows super-linearly with
-// batch size as ASC starts rate-limiting the parallel requests, so a small batch buys real
-// margin under the 60s cap. 4h × 6 runs/day ≥ ceil(apps/4) batches → every app is swept daily.
-// Override either with the CRON_APP_BATCH env var / ?batch= query for manual sweeps.
-const TICK_MS = 4 * 60 * 60 * 1000;
+// Each call does the account-wide work and one bounded batch. A full sweep
+// takes ceil(apps / size) completed calls regardless of when they arrive.
 const DEFAULT_BATCH = 4;
 
 export async function GET(req: Request): Promise<Response> {
@@ -21,22 +16,24 @@ export async function GET(req: Request): Promise<Response> {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // Collecting every app in one invocation exceeds Vercel Hobby's 60s cap on the current
-  // portfolio (FUNCTION_INVOCATION_TIMEOUT / 504). Instead, each cron tick does the cheap
-  // account-wide work (AdMob) + one rotating batch of apps; with a tick every ~4h the whole
-  // portfolio is swept across a day. AdMob — the only near-real-time source — refreshes every
-  // tick. A thrown collection is caught and returned as a real 500 so the Sync workflow log is
-  // debuggable instead of Vercel's empty-body 500.
+  const raw = url.searchParams.get("batch");
+  const override = raw === null ? null : Number(raw);
+  if (override !== null && (!raw?.trim() || !Number.isSafeInteger(override))) {
+    return NextResponse.json({ error: "invalid batch" }, { status: 400 });
+  }
+
   try {
-    const appIds = await discoverAppIds();
-    const batchSize = Number(process.env.CRON_APP_BATCH) || DEFAULT_BATCH;
-    const override = url.searchParams.get("batch");
-    const runIndex = override !== null ? Number(override) : Math.floor(Date.now() / TICK_MS);
-    const batch = selectRoundRobinBatch(appIds, batchSize, runIndex);
+    const configured = Number(process.env.CRON_APP_BATCH);
+    const size = Number.isSafeInteger(configured) && configured > 0 ? configured : DEFAULT_BATCH;
+    const { batch, batchOf } = await planCronBatch(size, override);
     const { status, admob, subscriptions } = await runCronBatch(batch);
-    return NextResponse.json({ ok: true, batch, batchOf: appIds.length, status, admob, subscriptions });
-  } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
-    return NextResponse.json({ ok: false, error }, { status: 500 });
+    // The workflow logs this response. Keep app IDs and service errors in the private store.
+    const { failed } = syncCoverage(batch, status.perApp, Date.now());
+    return NextResponse.json({
+      ok: true, batchSize: batch.length, batchOf, failedApps: failed,
+      admobOk: admob.ok, subscriptionsOk: subscriptions.ok,
+    });
+  } catch {
+    return NextResponse.json({ ok: false, error: "collection failed" }, { status: 500 });
   }
 }

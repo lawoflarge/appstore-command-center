@@ -12,7 +12,8 @@ import { mapReviews, ascFetchReviews } from "@/lib/sources/reviews";
 import { collectRatings } from "@/lib/sources/ratings";
 import { collectKeywordRanks } from "@/lib/sources/keywords";
 import { runIntelligence } from "@/lib/intelligence/engine";
-import { configPath, admobPath, admobCoveragePath, type Config, type RunStatus, type AdMobReportCoverage } from "@/lib/store/paths";
+import { configPath, admobPath, admobCoveragePath, runStatusPath, type Config, type RunStatus, type AdMobReportCoverage } from "@/lib/store/paths";
+import { selectOldestBatch, selectRoundRobinBatch } from "@/lib/batch";
 import { admobConfigured, collectAdmobReport, type AdMobRow } from "@/lib/sources/admob";
 import { fetchEurRates, type EurRates } from "@/lib/fx";
 import { countFromMap } from "@/lib/countFrom";
@@ -101,11 +102,28 @@ function setup() {
   return { e, key: ascKeyFromEnv(e), store: makeStore(ghBackendFromEnv()), day: todayUtc() };
 }
 
-// Discover the current app ids (one ASC call). Used by the cron route to pick the round-robin
-// batch before delegating the heavy per-app work.
-export async function discoverAppIds(): Promise<string[]> {
-  const { key, day } = setup();
-  return (await discoverApps(ascFetchApps(key), day)).map((a) => a.appId);
+export async function planCronBatch(size: number, override: number | null) {
+  const { key, day, store } = setup();
+  countFromMap(await store.readJson<Config>(configPath(), { apps: {} }));
+  const apps = await discoverApps(ascFetchApps(key), day);
+  const ids = apps.map((a) => a.appId);
+  if (override !== null) {
+    return { batch: selectRoundRobinBatch(ids, size, override), batchOf: ids.length };
+  }
+  // Reserve before starting work. A hard timeout never reaches the status
+  // merge, and a concurrent run can change the oldest apps on a 409 retry.
+  let batch: string[] = [];
+  if (!ids.length) return { batch, batchOf: 0 };
+  const empty: RunStatus = { lastRun: "", lastSuccess: "", perApp: {} };
+  await store.writeJson(runStatusPath(), empty, `data: schedule batch ${day}`, (previous) => {
+    const status = previous ?? empty;
+    const cronAttempts = { ...status.cronAttempts };
+    batch = selectOldestBatch(ids, size, status.perApp, cronAttempts);
+    const now = new Date().toISOString();
+    for (const id of batch) cronAttempts[id] = now;
+    return { ...status, cronAttempts };
+  });
+  return { batch, batchOf: ids.length };
 }
 
 // ── Refresh: client-orchestrated phases, each bounded well under the 60s cap ──────────────

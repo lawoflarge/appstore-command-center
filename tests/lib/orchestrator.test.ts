@@ -11,7 +11,9 @@ function memStore() {
       put: async (p, value) => { fs.set(p, value); },
     }),
     readJson: vi.fn(async (p: string, fb: any) => (fs.has(p) ? fs.get(p) : fb)),
-    writeJson: vi.fn(async (p: string, v: any) => { fs.set(p, v); }),
+    writeJson: vi.fn(async (p: string, v: any, _message: string, merge?: (prev: any, incoming: any) => any) => {
+      fs.set(p, merge ? merge(fs.get(p) ?? null, v) : v);
+    }),
     upsertDailyArray: vi.fn(async (p: string, rows: any[]) => {
       const cur = fs.get(p) ?? [];
       const m = new Map(cur.map((r: any) => [r.day, r]));
@@ -76,11 +78,57 @@ test("runDailyCollection writes per-app data + insights + run-status, isolating 
   expect(status.perApp["1"].sales.ok).toBe(true);
 });
 
+test("a retry merges concurrent marks and keeps the more recent result for each source", async () => {
+  const store = memStore();
+  const at = "2099-01-01T00:00:00.000Z";
+  store.writeJson.mockImplementation(async (p, value, _message, merge) => {
+    if (p !== "data/run-status.json") return;
+    const concurrent = {
+      lastRun: at, lastSuccess: "", activeAppIds: ["1", "2"],
+      perApp: { "1": { reviews: { at, ok: false } }, "2": { analytics: { at, ok: true } } },
+    };
+    store.fs.set(p, merge ? merge(concurrent, value) : value);
+  });
+  const status = await runDailyCollection({ day: "2026-05-18", store, deps: okDeps() });
+  expect(status).toEqual(store.fs.get("data/run-status.json"));
+  expect(status.perApp["2"].analytics.ok).toBe(true);
+  expect(status.perApp["1"].reviews.ok).toBe(false);
+  expect(status.perApp["1"].sales.ok).toBe(true);
+  expect(status.lastSuccess).toBe("");
+  expect(status.lastRun).toBe(at);
+  expect(status.activeAppIds).toEqual(["1", "2"]);
+});
+
+test("a failed run-status save is reported instead of returning an unpersisted success", async () => {
+  const store = memStore();
+  store.writeJson.mockImplementation(async (p, value) => {
+    if (p === "data/run-status.json") throw new Error("status write failed");
+    store.fs.set(p, value);
+  });
+  await expect(runDailyCollection({ day: "2026-05-18", store, deps: okDeps() }))
+    .rejects.toThrow("status write failed");
+  expect(store.fs.has("data/1/sales/2026-05.json")).toBe(true);
+});
+
 test("a fully clean run stamps lastSuccess", async () => {
   const store = memStore();
   const status = await runDailyCollection({ day: "2026-05-18", store: store as any, deps: okDeps() });
   expect(status.lastSuccess).not.toBe("");
   expect(Number.isNaN(Date.parse(status.lastSuccess))).toBe(false);
+});
+
+test("retired app failures stay available for history but cannot block a clean current refresh", async () => {
+  const store = memStore();
+  const cronAttempts = { "1": "2026-05-18T09:00:00Z" };
+  store.fs.set("data/run-status.json", {
+    lastRun: "", lastSuccess: "", cronAttempts,
+    perApp: { retired: { analytics: { ok: false, at: "2026-05-01T00:00:00Z" } } },
+  });
+  const status = await runDailyCollection({ day: "2026-05-18", store, deps: okDeps() });
+  expect(status.lastSuccess).not.toBe("");
+  expect(status.perApp.retired.analytics.ok).toBe(false);
+  expect(status.activeAppIds).toEqual(["1"]);
+  expect(status.cronAttempts).toEqual(cronAttempts);
 });
 
 test("any collector failure leaves lastSuccess empty (silent-failure watch)", async () => {

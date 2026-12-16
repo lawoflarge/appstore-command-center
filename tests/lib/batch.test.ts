@@ -1,5 +1,48 @@
 import { test, expect } from "vitest";
-import { chunk, selectRoundRobinBatch } from "@/lib/batch";
+import { chunk, selectOldestBatch, selectRoundRobinBatch, syncCoverage } from "@/lib/batch";
+import type { RunStatus } from "@/lib/store/paths";
+
+const current = { at: "2026-12-16T01:00:00Z", ok: true };
+const older = { at: "2026-12-12T23:50:00Z", ok: true };
+
+test("scheduled batches ignore portfolio-wide intelligence and fill all slots after a missed run", () => {
+  const marks = {
+    a: { analytics: current },
+    b: { analytics: older, intelligence: current },
+    c: { analytics: { ...current, ok: false } },
+    d: { intelligence: current },
+    e: { analytics: { ...current, at: "unknown" } },
+    retired: { analytics: older },
+  };
+  const ids = ["e", "c", "b", "d", "a", "f"];
+  expect(selectOldestBatch(ids, 4, marks)).toEqual(["d", "e", "f", "b"]);
+  expect(ids).toEqual(["e", "c", "b", "d", "a", "f"]);
+  expect(selectOldestBatch([], 4, {})).toEqual([]);
+});
+
+test("a fixed cadence or a repeated failure cannot starve an app", () => {
+  const ids = Array.from({ length: 41 }, (_, i) => String(i));
+  const perApp: RunStatus["perApp"] = {};
+  for (let run = 0; run < 11; run++) {
+    const batch = selectOldestBatch(ids, 4, perApp);
+    expect(batch).toHaveLength(4);
+    for (const id of batch) {
+      perApp[id] = { analytics: { ok: id !== "0", at: new Date(1_790_000_000_000 + run * 86_400_000).toISOString() } };
+    }
+  }
+  expect(Object.keys(perApp).sort()).toEqual([...ids].sort());
+});
+
+test("coverage counts only successful, recent analytics and reports failed app counts separately", () => {
+  const marks = {
+    a: { analytics: current, reviews: { ...current, ok: false } },
+    b: { analytics: older, intelligence: current },
+    c: { analytics: { ...current, ok: false }, reviews: { ...current, ok: false } },
+    hidden: { analytics: { ...current, ok: false } },
+  };
+  expect(syncCoverage(["a", "b", "c", "d"], marks, Date.parse("2026-12-16T01:30:00Z")))
+    .toEqual({ recent: 1, failed: 2 });
+});
 
 test("chunk splits into bounded slices, last one short", () => {
   expect(chunk([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 4)).toEqual([[1, 2, 3, 4], [5, 6, 7, 8], [9, 10]]);

@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import type { RunStatus } from "@/lib/store/paths";
 
 const mocks = vi.hoisted(() => ({
   subscriptions: vi.fn(), admob: vi.fn(), daily: vi.fn(), discover: vi.fn(),
@@ -21,6 +22,41 @@ beforeEach(() => {
   mocks.discover.mockResolvedValue([{ appId: "100" }, { appId: "200" }]);
   mocks.daily.mockResolvedValue({ lastRun: "2026-10-10T12:00:00Z", lastSuccess: "", perApp: {} });
   mocks.subscriptions.mockResolvedValue({ ok: true, reportDate: "2026-10-09", products: 1 });
+});
+
+it("picks the least recently attempted analytics and honors an explicit manual batch", async () => {
+  const { planCronBatch } = await import("@/lib/runCollection");
+  const saved = {
+    lastRun: "", lastSuccess: "",
+    perApp: { "100": { analytics: { ok: true, at: "2026-12-15T08:00:00Z" } } },
+  };
+  mocks.store.writeJson.mockImplementationOnce(async (_path, _value, _message, merge) => merge(saved));
+  expect(await planCronBatch(1, null)).toEqual({ batch: ["200"], batchOf: 2 });
+  expect(await planCronBatch(1, 0)).toEqual({ batch: ["100"], batchOf: 2 });
+  expect(mocks.store.writeJson).toHaveBeenCalledTimes(1);
+});
+
+it("a hard timeout before the first collector finishes cannot pin an entire rotation", async () => {
+  const { planCronBatch } = await import("@/lib/runCollection");
+  let saved: RunStatus = { lastRun: "", lastSuccess: "", perApp: {} };
+  const save = async (_path: string, _value: unknown, _message: string, merge: (previous: RunStatus) => RunStatus) => {
+    saved = merge(saved);
+  };
+  mocks.store.writeJson.mockImplementationOnce(save).mockImplementationOnce(save);
+  expect((await planCronBatch(1, null)).batch).toEqual(["100"]);
+  expect(saved.lastRun).toBe("");
+  expect(saved.perApp).toEqual({});
+  expect((await planCronBatch(1, null)).batch).toEqual(["200"]);
+});
+
+it("a competing reservation reselects the batch when the store retries", async () => {
+  const { planCronBatch } = await import("@/lib/runCollection");
+  mocks.store.writeJson.mockImplementationOnce(async (_path, _value, _message, merge) => {
+    const first = merge(null);
+    const second = merge(first);
+    expect(Object.keys(second.cronAttempts)).toEqual(["100", "200"]);
+  });
+  expect((await planCronBatch(1, null)).batch).toEqual(["200"]);
 });
 
 it("collects subscription stock once at refresh start, never for its per-app batches or finish", async () => {
@@ -62,14 +98,15 @@ it("passes the configured countFrom to the subscription stock collector on every
 
 it("an invalid countFrom stops every entry point before any collector starts", async () => {
   mocks.store.readJson.mockImplementation(async (p: string, fb: unknown) => (p === "data/config.json" ? cfgWith("2026-11-1") : fb));
-  const { runRefreshStart, runCronBatch, runFullCollection } = await import("@/lib/runCollection");
-  for (const run of [() => runRefreshStart(), () => runCronBatch(["100"]), () => runFullCollection()]) {
+  const { runRefreshStart, runCronBatch, runFullCollection, planCronBatch } = await import("@/lib/runCollection");
+  for (const run of [() => runRefreshStart(), () => planCronBatch(4, null), () => runCronBatch(["100"]), () => runFullCollection()]) {
     await expect(run()).rejects.toThrow(/apps\.200\.countFrom/);
   }
   expect(mocks.subscriptions).not.toHaveBeenCalled();
   expect(mocks.admob).not.toHaveBeenCalled();
   expect(mocks.daily).not.toHaveBeenCalled();
   expect(mocks.discover).not.toHaveBeenCalled();
+  expect(mocks.store.writeJson).not.toHaveBeenCalled();
 });
 
 it("does not publish AdMob coverage when a preceding row write fails", async () => {

@@ -6,3 +6,37 @@ test("cron route rejects without CRON_SECRET", async () => {
   const res = await GET(new Request("http://x/api/cron"));
   expect(res.status).toBe(401);
 });
+
+vi.mock("@/lib/runCollection", () => ({ planCronBatch: vi.fn(), runCronBatch: vi.fn() }));
+
+test("cron logs contain counts only and reject invalid overrides before collection", async () => {
+  const { GET } = await import("@/app/api/cron/route");
+  const { planCronBatch, runCronBatch } = await import("@/lib/runCollection");
+  const credential = crypto.randomUUID();
+  vi.stubEnv("CRON_SECRET", credential);
+  vi.stubEnv("CRON_APP_BATCH", "-1");
+  const req = (query = "") => new Request("http://x/api/cron" + query, {
+    headers: { authorization: "Bearer " + credential },
+  });
+  expect((await GET(req("?batch=nan"))).status).toBe(400);
+  expect(planCronBatch).not.toHaveBeenCalled();
+  vi.mocked(planCronBatch).mockResolvedValue({ batch: ["1"], batchOf: 2 });
+  vi.mocked(runCronBatch).mockResolvedValue({
+    status: { lastRun: "", lastSuccess: "", perApp: {
+      "1": { reviews: { ok: false, at: "", error: "internal details" } },
+    } },
+    admob: { ok: false, error: "private service info" },
+    subscriptions: { ok: true, products: 2, reportDate: "2026-12-14" },
+  });
+  const res = await GET(req());
+  expect(planCronBatch).toHaveBeenCalledWith(4, null);
+  expect(await res.json()).toEqual({
+    ok: true, batchSize: 1, batchOf: 2, failedApps: 1, admobOk: false, subscriptionsOk: true,
+  });
+  vi.mocked(runCronBatch).mockRejectedValueOnce(new Error("internal exception"));
+  const failed = await GET(req("?batch=0"));
+  expect(planCronBatch).toHaveBeenLastCalledWith(4, 0);
+  expect(failed.status).toBe(500);
+  expect(await failed.text()).not.toContain("internal exception");
+  vi.unstubAllEnvs();
+});
