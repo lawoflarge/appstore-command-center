@@ -2,15 +2,16 @@
 import type { ChartCard, Metric, SeriesData, Point } from "@/lib/dashboards/types";
 import { isBreakdownCompatible } from "@/lib/dashboards/compatibility";
 import type {
-  SalesDay, AnalyticsDay, RatingPoint, Review, KeywordRank, AppMeta,
+  SalesDay, AnalyticsDay, RatingPoint, Review, KeywordRank, AppMeta, RedownloadHistory,
 } from "@/lib/store/paths";
 
 export interface RawBundle {
   apps: Record<string, Pick<AppMeta, "name">>;
   sales:     Record<string, SalesDay[]>;
+  recovered?: RedownloadHistory;
   analytics: Record<string, AnalyticsDay[]>;
-  ratings:   Record<string, RatingPoint[]>;
-  reviews:   Record<string, Review[]>;
+  ratings:   Record<string, Pick<RatingPoint, "day" | "count" | "avg">[]>;
+  reviews:   Record<string, Pick<Review, "id" | "createdDate" | "responded">[]>;
   keywords:  Record<string, KeywordRank[]>;
   today: string; // YYYY-MM-DD, UTC
 }
@@ -36,12 +37,11 @@ function appIdsFor(card: ChartCard, raw: RawBundle): string[] {
 
 function metricValueFromRow(
   metric: Metric, src: "sales" | "analytics" | "ratings",
-  row: SalesDay | AnalyticsDay | RatingPoint,
+  row: SalesDay | AnalyticsDay | Pick<RatingPoint, "day" | "count" | "avg">,
 ): number {
   if (src === "sales") {
     const r = row as SalesDay;
     if (metric === "downloads") return r.total;
-    if (metric === "redownloads") return r.redownloads;
     if (metric === "proceedsUsd") return r.proceedsEur ?? r.proceedsUsd;
   }
   if (src === "analytics") {
@@ -55,9 +55,7 @@ function metricValueFromRow(
     if (metric === "crashes") return r.crashes;
   }
   if (src === "ratings") {
-    const r = row as RatingPoint;
-    if (metric === "avgRating") return r.avg;
-    if (metric === "ratingsCount") return r.count;
+    if (metric === "ratingsCount" && "count" in row) return row.count;
   }
   return 0;
 }
@@ -69,27 +67,49 @@ function sourceFor(metric: Metric): "sales" | "analytics" | "ratings" | "reviews
   if (metric === "downloads") return "analytics";
   if (["redownloads", "proceedsUsd"].includes(metric)) return "sales";
   if (["impressions", "pageViews", "sessions", "activeDevices", "deletions", "crashes"].includes(metric)) return "analytics";
-  if (["avgRating", "ratingsCount"].includes(metric)) return "ratings";
-  if (["reviewCount", "responseRate"].includes(metric)) return "reviews";
+  if (metric === "ratingsCount") return "ratings";
+  if (metric === "reviewCount") return "reviews";
   if (metric === "keywordRank") return "keywords";
   return "derived";
 }
 
 function dailyRatios(metric: Metric, apps: string[], raw: RawBundle): Map<string, number> {
   const totals = new Map<string, { numerator: number; denominator: number }>();
+  function add(day: string, numerator: number, denominator: number) {
+    const t = totals.get(day) ?? { numerator: 0, denominator: 0 };
+    t.numerator += numerator;
+    t.denominator += denominator;
+    totals.set(day, t);
+  }
   const installs = metric === "convPageToInstall";
   for (const appId of apps) {
+    if (metric === "avgRating") {
+      for (const r of raw.ratings[appId] ?? []) add(r.day, r.avg * r.count, r.count);
+      continue;
+    }
+    if (metric === "responseRate") {
+      for (const r of raw.reviews[appId] ?? []) add(r.createdDate.slice(0, 10), Number(r.responded), 1);
+      continue;
+    }
     for (const r of raw.analytics[appId] ?? []) {
       if (installs && r.downloadsPending) continue;
-      const t = totals.get(r.day) ?? { numerator: 0, denominator: 0 };
-      t.numerator += installs ? r.downloads : r.pageViews;
-      t.denominator += installs ? r.pageViews : r.impressions;
-      totals.set(r.day, t);
+      add(r.day, installs ? r.downloads : r.pageViews, installs ? r.pageViews : r.impressions);
     }
   }
   const ratios = new Map<string, number>();
   for (const [day, t] of totals) if (t.denominator > 0) ratios.set(day, t.numerator / t.denominator);
   return ratios;
+}
+
+function redownloadDays(raw: RawBundle, appId: string): Pick<SalesDay, "day" | "total" | "byCountry">[] {
+  const history = raw.recovered?.[appId] ?? {};
+  const current = (raw.sales[appId] ?? [])
+    .filter(r => !history[r.day])
+    .map(r => ({ day: r.day, total: r.redownloads, byCountry: r.redownloadsByCountry ?? {} }));
+  const recovered = Object.entries(history).map(([day, byCountry]) => ({
+    day, byCountry, total: Object.values(byCountry).reduce((a, b) => a + b, 0),
+  }));
+  return [...current, ...recovered];
 }
 
 function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, number> {
@@ -106,7 +126,9 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
     }
     return out;
   }
-  if (src === "sales") {
+  if (card.metric === "redownloads") {
+    for (const r of redownloadDays(raw, appId)) out.set(r.day, r.total);
+  } else if (src === "sales") {
     for (const r of raw.sales[appId] ?? []) out.set(r.day, metricValueFromRow(card.metric, "sales", r));
   } else if (src === "analytics") {
     for (const r of raw.analytics[appId] ?? []) out.set(r.day, metricValueFromRow(card.metric, "analytics", r));
@@ -115,20 +137,9 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
   } else if (src === "derived") {
     return dailyRatios(card.metric, [appId], raw);
   } else if (src === "reviews") {
-    if (card.metric === "reviewCount") {
-      for (const rv of raw.reviews[appId] ?? []) {
-        const day = rv.createdDate.slice(0, 10);
-        out.set(day, (out.get(day) ?? 0) + 1);
-      }
-    } else if (card.metric === "responseRate") {
-      const counts = new Map<string, number>();
-      const responded = new Map<string, number>();
-      for (const rv of raw.reviews[appId] ?? []) {
-        const day = rv.createdDate.slice(0, 10);
-        counts.set(day, (counts.get(day) ?? 0) + 1);
-        if (rv.responded) responded.set(day, (responded.get(day) ?? 0) + 1);
-      }
-      for (const [day, total] of counts) out.set(day, (responded.get(day) ?? 0) / total);
+    for (const rv of raw.reviews[appId] ?? []) {
+      const day = rv.createdDate.slice(0, 10);
+      out.set(day, (out.get(day) ?? 0) + 1);
     }
   } else if (src === "keywords") {
     for (const r of raw.keywords[appId] ?? []) {
@@ -175,10 +186,10 @@ function breakdownByCountry(card: ChartCard, raw: RawBundle): { key: string; lab
   const window = rangeWindow(card.range, raw.today);
   const perCountry = new Map<string, Map<string, number>>();
   for (const appId of apps) {
-    for (const r of raw.sales[appId] ?? []) {
+    const rows = card.metric === "redownloads" ? redownloadDays(raw, appId) : raw.sales[appId] ?? [];
+    for (const r of rows) {
       if (!inWindow(r.day, window)) continue;
-      const counts = card.metric === "redownloads" ? r.redownloadsByCountry : r.byCountry;
-      for (const [country, v] of Object.entries(counts ?? {})) {
+      for (const [country, v] of Object.entries(r.byCountry)) {
         if (!perCountry.has(country)) perCountry.set(country, new Map());
         const m = perCountry.get(country)!;
         m.set(r.day, (m.get(r.day) ?? 0) + v);

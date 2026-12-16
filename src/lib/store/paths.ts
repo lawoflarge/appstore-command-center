@@ -1,6 +1,9 @@
 const month = (day: string) => day.slice(0, 7);
 
 export const salesPath = (appId: string, day: string) => `data/${appId}/sales/${month(day)}.json`;
+export const redownloadHistoryPath = () => "data/corrections/redownloads.json";
+// App ID → day → country → redownloads from historical Apple sales reports.
+export type RedownloadHistory = Record<string, Record<string, Record<string, number>>>;
 export const analyticsPath = (appId: string, day: string) => `data/${appId}/analytics/${month(day)}.json`;
 export const ratingsPath = (appId: string, day: string) => `data/${appId}/ratings/${month(day)}.json`;
 export const keywordsPath = (appId: string, day: string) => `data/${appId}/keywords/${month(day)}.json`;
