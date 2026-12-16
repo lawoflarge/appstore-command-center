@@ -1,8 +1,6 @@
-// Split work into bounded slices so a single Vercel Hobby invocation (60s cap) never tries
-// to collect the whole portfolio at once — the cause of the chronic FUNCTION_INVOCATION_TIMEOUT
-// on /api/cron and /api/refresh. The refresh button drives `chunk`ed batches from the client;
-// the once-a-cron path walks a rotating `selectRoundRobinBatch` so every app is refreshed over
-// the course of a day without any single run exceeding the time budget.
+import type { RunStatus } from "@/lib/store/paths";
+
+// A manual refresh splits the full list into bounded requests.
 
 export function chunk<T>(items: T[], size: number): T[][] {
   if (size <= 0) return items.length ? [items] : [];
@@ -11,10 +9,7 @@ export function chunk<T>(items: T[], size: number): T[][] {
   return out;
 }
 
-// Deterministically pick one slice of `appIds` for a given run. `runIndex` advances with
-// wall-clock time (e.g. one step per 6h cron tick), so consecutive runs cover different apps
-// and the whole list is swept every ceil(n / batchSize) runs. Sorted first so the rotation is
-// stable regardless of discovery order.
+// Explicit ?batch= overrides use a stable, numbered slice for manual sweeps.
 export function selectRoundRobinBatch(
   appIds: string[], batchSize: number, runIndex: number,
 ): string[] {
@@ -23,4 +18,29 @@ export function selectRoundRobinBatch(
   const numBatches = Math.ceil(sorted.length / batchSize);
   const idx = ((Math.trunc(runIndex) % numBatches) + numBatches) % numBatches;
   return sorted.slice(idx * batchSize, idx * batchSize + batchSize);
+}
+
+// A manual refresh also updates analytics. A scheduled run may time out before
+// reporting its result, so consider the most recent of the two timestamps.
+export function selectOldestBatch(
+  ids: string[], size: number, perApp: RunStatus["perApp"],
+  attempts: NonNullable<RunStatus["cronAttempts"]> = {},
+): string[] {
+  const attempted = (id: string) => Math.max(
+    Date.parse(perApp[id]?.analytics?.at ?? "") || 0, Date.parse(attempts[id]) || 0,
+  );
+  return [...ids].sort((a, b) => attempted(a) - attempted(b) || a.localeCompare(b))
+    .slice(0, Math.max(0, size));
+}
+
+export function syncCoverage(ids: string[], perApp: RunStatus["perApp"], now: number) {
+  let recent = 0;
+  let failed = 0;
+  for (const id of ids) {
+    const marks = perApp[id];
+    const analytics = marks?.analytics;
+    if (analytics?.ok && Date.parse(analytics.at) >= now - 86_400_000) recent++;
+    if (marks && Object.values(marks).some((mark) => !mark.ok)) failed++;
+  }
+  return { recent, failed };
 }

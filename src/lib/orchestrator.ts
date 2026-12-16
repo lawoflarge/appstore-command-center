@@ -69,7 +69,7 @@ function recentMonthStarts(day: string): string[] {
 }
 
 // Build intelligence inputs for EVERY app from the persisted store rather than from the
-// in-memory data collected this run. A cron round-robin batch or a refresh batch only
+// in-memory data collected this run. A scheduled batch or a refresh batch only
 // touches a subset of apps, but insights must still cover the whole portfolio — reading
 // each app's freshly-written analytics + keywords back from the store makes a partial run
 // and a full run converge on the same result. Each month file is filtered to its own month
@@ -126,7 +126,6 @@ export async function runDailyCollection(input: {
     lastSuccess: "",
     perApp: {},
   };
-  let hadFailure = false;
   // Cap recorded errors: run-status.json is read through the GitHub Contents API, which
   // returns empty content for files over 1 MB. One un-truncated GitHub 502 HTML page
   // (~55 kB) recorded per app pushed the file past that limit and 500'd every page.
@@ -135,7 +134,6 @@ export async function runDailyCollection(input: {
     id: string, k: string, ok: boolean,
     opts: { error?: string; rows?: number } = {},
   ) => {
-    if (!ok) hadFailure = true;
     const error = opts.error && opts.error.length > MAX_MARK_ERROR
       ? `${opts.error.slice(0, MAX_MARK_ERROR)}… [truncated]`
       : opts.error;
@@ -268,23 +266,26 @@ export async function runDailyCollection(input: {
     }
   }
 
-  // Merge this run's marks into the existing status so a batch run updates only the apps it
-  // touched and never blanks the others. lastSuccess reflects whole-portfolio health: set
-  // only when no app — including ones collected in an earlier batch — carries a failed mark.
-  // Best-effort: a transient status write never discards the work already done.
-  try {
-    const prev = await store.readJson<RunStatus>(runStatusPath(), { lastRun: "", lastSuccess: "", perApp: {} });
-    const perAppMerged: RunStatus["perApp"] = { ...prev.perApp };
-    for (const [id, marks] of Object.entries(status.perApp)) {
-      perAppMerged[id] = { ...perAppMerged[id], ...marks };
+  // Merge inside the store's retry loop. Another batch may have committed
+  // marks for the same app between our first attempt and a conflict retry.
+  status.lastRun = new Date().toISOString();
+  let merged = status;
+  await store.writeJson(runStatusPath(), status, `data: run-status ${day}`, (previous, incoming) => {
+    const perApp = { ...previous?.perApp };
+    for (const [id, marks] of Object.entries(incoming.perApp)) {
+      const combined = { ...perApp[id] };
+      for (const [source, mark] of Object.entries(marks)) {
+        if (!(Date.parse(combined[source]?.at) > Date.parse(mark.at))) combined[source] = mark;
+      }
+      perApp[id] = combined;
     }
-    const anyFailure = Object.values(perAppMerged).some((m) => Object.values(m).some((x) => !x.ok));
-    const now = new Date().toISOString();
-    const merged: RunStatus = { lastRun: now, lastSuccess: anyFailure ? "" : now, perApp: perAppMerged };
-    await store.writeJson(runStatusPath(), merged, `data: run-status ${day}`);
+    const keepPrevious = previous && Date.parse(previous.lastRun) > Date.parse(incoming.lastRun);
+    const lastRun = keepPrevious ? previous.lastRun : incoming.lastRun;
+    const activeAppIds = keepPrevious && previous.activeAppIds
+      ? previous.activeAppIds : allApps.map((app) => app.appId);
+    const failed = activeAppIds.some((id) => Object.values(perApp[id] ?? {}).some((m) => !m.ok));
+    merged = { ...previous, activeAppIds, lastRun, lastSuccess: failed ? "" : lastRun, perApp };
     return merged;
-  } catch {
-    status.lastSuccess = hadFailure ? "" : new Date().toISOString();
-    return status;
-  }
+  });
+  return merged;
 }

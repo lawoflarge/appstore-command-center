@@ -79,4 +79,12 @@ export interface AppMeta { appId: string; name: string; bundleId: string; sku: s
 // (see lib/countFrom.ts). Not editable from Settings; applyConfigPatch preserves it.
 export interface AppConfig { hidden: boolean; archived: boolean; keywords: { term: string; country: string }[]; goalDownloadsPerMonth?: number; countFrom?: string; }
 export interface Config { apps: Record<string, AppConfig>; }
-export interface RunStatus { lastRun: string; lastSuccess: string; perApp: Record<string, Record<string, { ok: boolean; at: string; error?: string; rows?: number }>>; }
+export interface RunStatus {
+  lastRun: string;
+  lastSuccess: string;
+  perApp: Record<string, Record<string, { ok: boolean; at: string; error?: string; rows?: number }>>;
+  /** Latest discovery list. Retired apps keep their history without blocking sync health. */
+  activeAppIds?: string[];
+  /** Reserved before scheduled work starts. A reservation is never a successful analytics check. */
+  cronAttempts?: Record<string, string>;
+}

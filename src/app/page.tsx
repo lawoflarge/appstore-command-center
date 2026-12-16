@@ -9,6 +9,7 @@ import { runStatusPath, dashboardsPath, insightsPath, type RunStatus } from "@/l
 import type { Insights } from "@/lib/intelligence/engine";
 import { buildActionItems } from "@/lib/intelligence/actions";
 import { ActionCard } from "@/components/insights/ActionCard";
+import { syncCoverage } from "@/lib/batch";
 import { todayUtc } from "@/lib/dates";
 import { ConfigurableDashboard } from "@/components/dashboard/ConfigurableDashboard";
 import { defaultsFor } from "@/lib/dashboards/defaults";
@@ -51,9 +52,12 @@ export default async function Glance() {
   const total = g.apps.reduce((s, a) => s + a.total, 0);
   const portfolio = portfolioDownloads(raw.analytics);
   const rating = g.blendedRating;
+  const active = new Set(status?.activeAppIds ?? ids);
+  const visibleActive = ids.filter((id) => active.has(id));
+  const coverage = syncCoverage(visibleActive, status?.perApp ?? {}, Date.now());
   const lastRunCopy = status
-    ? `Last cron ${fmtAgo(status.lastRun)} · ${ids.length} app${ids.length === 1 ? "" : "s"} discovered`
-    : "First cron hasn't run. Either wait for 06:00 UTC or trigger /api/cron with the secret.";
+    ? `Last sync ${fmtAgo(status.lastRun)} · Analytics checked in the last 24 hours for ${coverage.recent} of ${visibleActive.length} active apps`
+    : "No sync yet. Use Refresh to collect your first reports.";
   const dataThroughCopy = portfolio
     ? `Daily count and 28-day average use first-time downloads through ${fmtDay(portfolio.day)} across ${portfolio.apps} reporting apps. Individual apps may have newer data.`
     : "Waiting for a shared reporting date from App Store Analytics.";
@@ -84,6 +88,11 @@ export default async function Glance() {
       </div>
       <div className="mb-2 flex flex-wrap items-center gap-3">
         <p className="text-xs text-[var(--muted,#666)]">{lastRunCopy}</p>
+        {coverage.failed > 0 && (
+          <p className="text-xs text-[var(--bad)]">
+            {coverage.failed} {coverage.failed === 1 ? "app has" : "apps have"} a failed sync. Some results may be out of date.
+          </p>
+        )}
       </div>
       {dataThroughCopy && <p className="mb-4 text-xs text-[var(--ink-2)]">{dataThroughCopy}</p>}
       <div className="grid gap-3">
