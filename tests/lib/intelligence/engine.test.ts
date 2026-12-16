@@ -1,6 +1,23 @@
 import { test, expect } from "vitest";
 import { runIntelligence } from "@/lib/intelligence/engine";
 
+test("anomalies and forecasts use the latest reported day when Apple is behind", async () => {
+  const insights = await runIntelligence({
+    day: "2026-05-20",
+    apps: [{
+      appId: "1", name: "A", releases: [], keywords: [],
+      downloads: [
+        { day: "2026-04-27", value: 10 }, { day: "2026-05-04", value: 10 },
+        { day: "2026-05-11", value: 10 }, { day: "2026-05-18", value: 70 },
+      ],
+      funnelToday: { impressions: 0, pageViews: 0, downloads: 0 },
+      funnelBaseline: { impressions: 0, pageViews: 0, downloads: 0 },
+    }],
+  });
+  expect(insights.apps["1"].anomaly?.day).toBe("2026-05-18");
+  expect(insights.apps["1"].forecast.projected).toBe(155);
+});
+
 test("runIntelligence aggregates anomalies + opportunities + forecast per app", async () => {
   const insights = await runIntelligence({
     day: "2026-05-18",

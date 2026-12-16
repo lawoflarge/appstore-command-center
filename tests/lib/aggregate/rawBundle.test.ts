@@ -1,5 +1,18 @@
 import { test, expect } from "vitest";
 import { loadRawBundle } from "@/lib/aggregate/rawBundle";
+import { makeStore } from "@/lib/store/store";
+
+test("a two-month dashboard on March 31 includes February and counts March once", async () => {
+  const store = makeStore({
+    get: async () => null, put: async () => {},
+    snapshot: async () => new Map([
+      ["data/1/analytics/2026-02.json", [{ day: "2026-02-28", downloads: 5 }]],
+      ["data/1/analytics/2026-03.json", [{ day: "2026-03-31", downloads: 2 }]],
+    ]),
+  }, { cacheReads: true });
+  const raw = await loadRawBundle(store, ["1"], "2026-03-31", 2);
+  expect(raw.analytics["1"].map(r => r.downloads)).toEqual([2, 5]);
+});
 
 // Every chart, funnel and breakdown on Glance and the per-app page reads through loadRawBundle,
 // so the countFrom cutoff (app transfer) is applied here once for all of them.

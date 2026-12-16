@@ -9,7 +9,7 @@ import type { RawBundle } from "./series";
 
 function lastNMonths(today: string, n: number): string[] {
   const out: string[] = [];
-  const d = new Date(today + "T00:00:00Z");
+  const d = new Date(today.slice(0, 7) + "-01T00:00:00Z");
   for (let i = 0; i < n; i++) {
     out.push(d.toISOString().slice(0, 7) + "-01");
     d.setUTCMonth(d.getUTCMonth() - 1);

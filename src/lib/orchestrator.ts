@@ -32,6 +32,7 @@ function sumFunnel(rows: AnalyticsDay[]): FunnelStage {
 export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): AnalyticsDay {
   return {
     ...inc,
+    downloadsPending: inc.downloadsPending && prev.downloadsPending,
     downloads: inc.downloads > 0 ? inc.downloads : prev.downloads,
     impressions: inc.impressions > 0 ? inc.impressions : prev.impressions,
     pageViews: inc.pageViews > 0 ? inc.pageViews : prev.pageViews,
@@ -45,7 +46,7 @@ export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): Analyt
 function buildAppInput(
   app: AppMeta, analytics: AnalyticsDay[], keywords: KeywordRank[],
 ): AppInput {
-  const sorted = [...analytics].sort((a, b) => a.day.localeCompare(b.day));
+  const sorted = analytics.filter(r => !r.downloadsPending).sort((a, b) => a.day.localeCompare(b.day));
   const downloads = sorted.map((r) => ({ day: r.day, value: r.downloads }));
   const last14 = sorted.slice(-14);
   const funnelToday = sumFunnel(last14.slice(-7));
@@ -62,7 +63,7 @@ function buildAppInput(
 // boundary, without fanning out into many file reads.
 function recentMonthStarts(day: string): string[] {
   const cur = day.slice(0, 7) + "-01";
-  const d = new Date(day + "T00:00:00.000Z");
+  const d = new Date(cur + "T00:00:00.000Z");
   d.setUTCMonth(d.getUTCMonth() - 1);
   return [d.toISOString().slice(0, 7) + "-01", cur];
 }
@@ -94,7 +95,7 @@ export interface OrchestratorDeps {
   collectAnalytics: (appId: string) => Promise<Record<string, any>>;
   collectReviews: (appId: string) => Promise<Review[]>;
   collectRatings: (appId: string, day: string) => Promise<any>;
-  collectKeywords: (appId: string, day: string) => Promise<any[]>;
+  collectKeywords: (appId: string, day: string) => Promise<{ rows: KeywordRank[]; error?: string }>;
   runIntelligence: (args: { day: string; apps: AppInput[] }) => Promise<unknown>;
 }
 
@@ -175,9 +176,8 @@ export async function runDailyCollection(input: {
     }
   }
 
-  // Per-app work runs in parallel — each app writes to distinct paths so there's no
-  // contention, and the GitHub Contents API handles concurrent commits. Serial loop
-  // blew the 60s Hobby function cap once analytics started doing real CSV downloads.
+  // Keep network collection parallel within the function budget. The store queues
+  // commits because even distinct paths advance the same GitHub branch.
   const perApp = apps.map(async (a) => {
     const id = a.appId;
     const from = cf[id];
@@ -239,11 +239,13 @@ export async function runDailyCollection(input: {
     catch (e: any) { mark(id, "ratings", false, { error: String(e?.message ?? e) }); }
 
     try {
-      const watch = config.apps[id]?.keywords ?? [];
-      const kr = onOrAfter(await deps.collectKeywords(id, day), from);
-      if (kr.length) await store.upsertDailyArray(keywordsPath(id, day), kr, `data: keywords ${id} ${day}`);
-      void watch;
-      mark(id, "keywords", true, { rows: kr.length });
+      const { rows, error } = await deps.collectKeywords(id, day);
+      const kr = onOrAfter(rows, from);
+      if (kr.length) await store.upsertKeyedArray(
+        keywordsPath(id, day), kr, (r) => JSON.stringify([r.day, r.country, r.term]),
+        `data: keywords ${id} ${day}`,
+      );
+      mark(id, "keywords", !error, { rows: kr.length, error });
     } catch (e: any) { mark(id, "keywords", false, { error: String(e?.message ?? e) }); }
   });
   await Promise.all(perApp);

@@ -23,7 +23,7 @@ function perAppCards(appId: string): ChartCard[] {
       appIds: [appId], range: "30d", bucket: "day", breakdown: "none", compare: "prevPeriod" },
     { id: id(), title: "Conversion funnel", metric: "downloads", viz: "funnel",
       appIds: [appId], range: "30d", bucket: "day", breakdown: "none", compare: "none" },
-    { id: id(), title: "Traffic by source", metric: "pageViews", viz: "stackedArea",
+    { id: id(), title: "First-time downloads by source", metric: "downloads", viz: "stackedArea",
       appIds: [appId], range: "30d", bucket: "day", breakdown: "source", compare: "none" },
     { id: id(), title: "Activity heatmap", metric: "downloads", viz: "heatmap",
       appIds: [appId], range: "90d", bucket: "day", breakdown: "none", compare: "none" },

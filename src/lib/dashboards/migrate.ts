@@ -16,6 +16,9 @@ export const DEAD_METRICS: ReadonlySet<Metric> = new Set<Metric>([
 const DEAD_TITLE = /active devices|sessions|deletions|crashes/i;
 
 function migrateCard(card: ChartCard): ChartCard {
+  if (card.title === "Traffic by source" && card.metric === "pageViews" && card.breakdown === "source") {
+    return { ...card, metric: "downloads", title: "First-time downloads by source" };
+  }
   if (!DEAD_METRICS.has(card.metric)) return card;
   return {
     ...card,

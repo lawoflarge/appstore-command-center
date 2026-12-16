@@ -1,5 +1,6 @@
 // src/lib/aggregate/series.ts
 import type { ChartCard, Metric, SeriesData, Point } from "@/lib/dashboards/types";
+import { isBreakdownCompatible } from "@/lib/dashboards/compatibility";
 import type {
   SalesDay, AnalyticsDay, RatingPoint, Review, KeywordRank, AppMeta,
 } from "@/lib/store/paths";
@@ -74,6 +75,23 @@ function sourceFor(metric: Metric): "sales" | "analytics" | "ratings" | "reviews
   return "derived";
 }
 
+function dailyRatios(metric: Metric, apps: string[], raw: RawBundle): Map<string, number> {
+  const totals = new Map<string, { numerator: number; denominator: number }>();
+  const installs = metric === "convPageToInstall";
+  for (const appId of apps) {
+    for (const r of raw.analytics[appId] ?? []) {
+      if (installs && r.downloadsPending) continue;
+      const t = totals.get(r.day) ?? { numerator: 0, denominator: 0 };
+      t.numerator += installs ? r.downloads : r.pageViews;
+      t.denominator += installs ? r.pageViews : r.impressions;
+      totals.set(r.day, t);
+    }
+  }
+  const ratios = new Map<string, number>();
+  for (const [day, t] of totals) if (t.denominator > 0) ratios.set(day, t.numerator / t.denominator);
+  return ratios;
+}
+
 function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, number> {
   const src = sourceFor(card.metric);
   const out = new Map<string, number>();
@@ -82,7 +100,7 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
   if (card.metric === "downloads") {
     const analytics = raw.analytics[appId] ?? [];
     if (analytics.length) {
-      for (const r of analytics) out.set(r.day, r.downloads);
+      for (const r of analytics) if (!r.downloadsPending) out.set(r.day, r.downloads);
     } else {
       for (const r of raw.sales[appId] ?? []) out.set(r.day, r.total);
     }
@@ -95,11 +113,7 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
   } else if (src === "ratings") {
     for (const r of raw.ratings[appId] ?? []) out.set(r.day, metricValueFromRow(card.metric, "ratings", r));
   } else if (src === "derived") {
-    for (const r of raw.analytics[appId] ?? []) {
-      const num = card.metric === "convPageToInstall" ? r.downloads : r.pageViews;
-      const den = card.metric === "convPageToInstall" ? r.pageViews  : r.impressions;
-      if (den > 0) out.set(r.day, num / den);
-    }
+    return dailyRatios(card.metric, [appId], raw);
   } else if (src === "reviews") {
     if (card.metric === "reviewCount") {
       for (const rv of raw.reviews[appId] ?? []) {
@@ -128,14 +142,17 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
 function summedDailySeries(card: ChartCard, raw: RawBundle): Point[] {
   const apps = appIdsFor(card, raw);
   const window = rangeWindow(card.range, raw.today);
-  const merged = new Map<string, number>();
-  for (const appId of apps) {
-    for (const [day, val] of appDayMap(card, appId, raw)) {
-      if (!inWindow(day, window)) continue;
-      merged.set(day, (merged.get(day) ?? 0) + val);
+  const derived = sourceFor(card.metric) === "derived";
+  const merged = derived ? dailyRatios(card.metric, apps, raw) : new Map<string, number>();
+  if (!derived) {
+    for (const appId of apps) {
+      for (const [day, val] of appDayMap(card, appId, raw)) {
+        merged.set(day, (merged.get(day) ?? 0) + val);
+      }
     }
   }
   return [...merged.entries()]
+    .filter(([day]) => inWindow(day, window))
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([day, value]) => ({ day, value }));
 }
@@ -160,7 +177,8 @@ function breakdownByCountry(card: ChartCard, raw: RawBundle): { key: string; lab
   for (const appId of apps) {
     for (const r of raw.sales[appId] ?? []) {
       if (!inWindow(r.day, window)) continue;
-      for (const [country, v] of Object.entries(r.byCountry)) {
+      const counts = card.metric === "redownloads" ? r.redownloadsByCountry : r.byCountry;
+      for (const [country, v] of Object.entries(counts ?? {})) {
         if (!perCountry.has(country)) perCountry.set(country, new Map());
         const m = perCountry.get(country)!;
         m.set(r.day, (m.get(r.day) ?? 0) + v);
@@ -195,6 +213,7 @@ function breakdownBySource(card: ChartCard, raw: RawBundle): { key: string; labe
 
 function multiSeries(card: ChartCard, raw: RawBundle): { key: string; label: string; points: Point[] }[] {
   if (card.viz === "smallMultiples") return breakdownByApp({ ...card, appIds: "all" }, raw);
+  if (!isBreakdownCompatible(card.metric, card.breakdown)) return breakdownByApp(card, raw);
   if (card.breakdown === "country") return breakdownByCountry(card, raw);
   if (card.breakdown === "source")  return breakdownBySource(card, raw);
   return breakdownByApp(card, raw);
@@ -206,7 +225,7 @@ function funnelStages(card: ChartCard, raw: RawBundle): { label: string; value: 
   let impressions = 0, pageViews = 0, downloads = 0;
   for (const appId of apps) {
     for (const r of raw.analytics[appId] ?? []) {
-      if (!inWindow(r.day, window)) continue;
+      if (!inWindow(r.day, window) || r.downloadsPending) continue;
       impressions += r.impressions;
       pageViews   += r.pageViews;
       downloads   += r.downloads;
@@ -223,7 +242,7 @@ function funnelStages(card: ChartCard, raw: RawBundle): { label: string; value: 
   ];
 }
 
-function previousPeriodSeries(card: ChartCard, raw: RawBundle): Point[] {
+function previousPeriodSeries(card: ChartCard, raw: RawBundle, rankKey?: string): Point[] {
   const cur = rangeWindow(card.range, raw.today);
   const from = new Date(cur.from + "T00:00:00Z");
   const to   = new Date(cur.to   + "T00:00:00Z");
@@ -231,9 +250,12 @@ function previousPeriodSeries(card: ChartCard, raw: RawBundle): Point[] {
   const prevTo = new Date(from.getTime() - 86_400_000);
   const prevFrom = new Date(prevTo.getTime() - (spanDays - 1) * 86_400_000);
   const shifted: ChartCard = { ...card, range: "all", compare: "none" };
-  const all = summedDailySeries(shifted, { ...raw, today: prevTo.toISOString().slice(0, 10) });
   const fromIso = prevFrom.toISOString().slice(0, 10);
   const prevToIso = prevTo.toISOString().slice(0, 10);
+  const prevRaw = { ...raw, today: prevToIso };
+  const all = card.metric === "keywordRank"
+    ? rankSeries(shifted, prevRaw).find(s => s.key === rankKey)?.points ?? []
+    : summedDailySeries(shifted, prevRaw);
   return all
     .filter((p) => p.day >= fromIso && p.day <= prevToIso)
     .map((p) => {
@@ -243,11 +265,34 @@ function previousPeriodSeries(card: ChartCard, raw: RawBundle): Point[] {
     });
 }
 
+// A position is meaningful only for one app, search term, and storefront.
+function rankSeries(card: ChartCard, raw: RawBundle) {
+  const window = rangeWindow(card.range, raw.today);
+  const groups = new Map<string, { key: string; label: string; points: Point[] }>();
+  for (const id of appIdsFor(card, raw)) {
+    for (const r of raw.keywords[id] ?? []) {
+      if (card.keywordTerm && r.term !== card.keywordTerm) continue;
+      if (r.rank == null || !inWindow(r.day, window)) continue;
+      const key = JSON.stringify([id, r.country, r.term]);
+      if (!groups.has(key)) groups.set(key, {
+        key, label: `${raw.apps[id]?.name ?? id} · ${r.term} (${r.country.toUpperCase()})`, points: [],
+      });
+      groups.get(key)!.points.push({ day: r.day, value: r.rank });
+    }
+  }
+  for (const group of groups.values()) group.points.sort((a, b) => a.day.localeCompare(b.day));
+  return [...groups.values()];
+}
+
 export function buildSeries(card: ChartCard, raw: RawBundle): SeriesData {
+  const ranks = card.metric === "keywordRank" ? rankSeries(card, raw) : undefined;
+  if (ranks && (ranks.length > 1 || card.viz === "multiLine")) {
+    return { kind: "multiLine", series: ranks };
+  }
   if (card.viz === "area" || card.viz === "bar" || card.viz === "heatmap") {
-    const points = summedDailySeries(card, raw);
+    const points = ranks ? ranks[0]?.points ?? [] : summedDailySeries(card, raw);
     if (card.viz !== "heatmap" && card.compare === "prevPeriod") {
-      const compare = previousPeriodSeries(card, raw);
+      const compare = previousPeriodSeries(card, raw, ranks?.[0]?.key);
       return { kind: card.viz, points, compare };
     }
     return { kind: card.viz, points };

@@ -38,7 +38,8 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
     if (list) list.push(g); else byReport.set(g.report, [g]);
   }
   const acc: Record<string, AnalyticsDay> = {};
-  for (const insts of byReport.values()) {
+  let downloadsThrough = "";
+  for (const [report, insts] of byReport) {
     const newestFirst = [...insts].sort((a, b) => b.processingDate.localeCompare(a.processingDate));
     const claimed = new Set<string>();
     for (const inst of newestFirst) {
@@ -47,9 +48,15 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
       for (const day of Object.keys(one)) {
         if (claimed.has(day)) continue; // a newer instance of this report already supplied this date
         claimed.add(day);
+        if (report === "App Downloads Standard" && day > downloadsThrough) downloadsThrough = day;
         mergeDayInto(acc, one[day]);
       }
     }
+  }
+  // The independent Discovery report may arrive first. Its most recent
+  // impressions are real, but can't establish a day with zero downloads.
+  for (const row of Object.values(acc)) {
+    if (row.day > downloadsThrough && !row.downloads) row.downloadsPending = true;
   }
   return acc;
 }

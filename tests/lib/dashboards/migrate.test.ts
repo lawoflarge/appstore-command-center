@@ -8,6 +8,14 @@ const card = (over: Partial<ChartCard>): ChartCard => ({
   ...over,
 });
 
+test("the old source chart keeps displaying its actual metric", () => {
+  const legacy = card({ title: "Traffic by source", metric: "pageViews", viz: "stackedArea", breakdown: "source" });
+  const custom = card({ title: "My page views", metric: "pageViews", breakdown: "source" });
+  const out = migrateSlice({ updatedAt: "t", cards: [legacy, custom] });
+  expect(out.cards[0]).toMatchObject({ title: "First-time downloads by source", metric: "downloads" });
+  expect(out.cards[1]).toBe(custom);
+});
+
 test("the dead 'Active devices' glance card is healed to downloads", () => {
   const slice: DashboardSlice = {
     updatedAt: "2026-05-26T08:53:16.815Z",

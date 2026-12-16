@@ -13,6 +13,37 @@ function fakeGh() {
   };
 }
 
+test("only one write advances the repository branch at a time, even on different paths", async () => {
+  let active = 0, peak = 0;
+  const store = makeStore({
+    get: async () => null,
+    put: async (path) => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      if (path === "a") throw new Error("GH PUT 403 a");
+    },
+  });
+  const results = await Promise.allSettled([
+    store.writeJson("a", {}, "meta"),
+    store.upsertDailyArray("b", [{ day: "2026-12-15" }], "sales"),
+    store.upsertKeyedArray("c", ["term"], (r) => r, "keywords"),
+  ]);
+  expect(results.map(r => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
+  expect(peak).toBe(1);
+});
+
+test("a refresh skips unchanged files, including merged daily and keyed rows", async () => {
+  const gh = fakeGh();
+  const store = makeStore(gh);
+  for (let i = 0; i < 2; i++) {
+    await store.writeJson("a", { app: "same" }, "meta");
+    await store.upsertDailyArray("b", [{ day: "2026-12-15" }], "sales");
+    await store.upsertKeyedArray("c", ["term"], (r) => r, "keywords");
+  }
+  expect(gh.put).toHaveBeenCalledTimes(3);
+});
+
 test("upsertDailyArray merges by day idempotently", async () => {
   const gh = fakeGh();
   const store = makeStore(gh as any);
@@ -55,8 +86,19 @@ test("writeJson re-runs its merge against a newer value after a concurrent 409",
     previous && previous.reportDate > incoming.reportDate ? previous : incoming);
   await makeStore(gh as any).writeJson(path, { reportDate: "2026-10-08", count: 3 }, "update", merge);
   expect(merge).toHaveBeenCalledTimes(2);
-  expect(gh.put.mock.calls[1][2]).toBe("concurrent");
+  expect(gh.get).toHaveBeenCalledTimes(2);
+  expect(gh.put).toHaveBeenCalledTimes(1);
   expect(gh.fs.get(path)!.value).toEqual({ reportDate: "2026-10-09", count: 7 });
+});
+
+test("a conflicting update retries a changed value with the refreshed SHA", async () => {
+  const gh = fakeGh();
+  gh.put.mockImplementationOnce(async () => {
+    gh.fs.set("a", { value: { other: 2 }, sha: "new" });
+    throw new Error("GH PUT 409 conflict");
+  });
+  await makeStore(gh).writeJson("a", { mine: 1 }, "merge", (old, next) => ({ ...old, ...next }));
+  expect(gh.put).toHaveBeenLastCalledWith("a", { other: 2, mine: 1 }, "new", "merge");
 });
 
 // --- Snapshot reads -----------------------------------------------------------

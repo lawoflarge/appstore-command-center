@@ -1,5 +1,6 @@
 import { test, expect } from "vitest";
-import { downloadsSeries, totals, analyticsTotals } from "@/lib/aggregate/downloads";
+import { downloadsSeries, totals, analyticsTotals, portfolioDownloads } from "@/lib/aggregate/downloads";
+import { addDays } from "@/lib/dates";
 import type { AnalyticsDay, SalesDay } from "@/lib/store/paths";
 
 const sales: SalesDay[] = [
@@ -29,4 +30,18 @@ test("totals returns today=null when the requested day has no row (distinguish '
 test("analyticsTotals returns today=null when the requested day has no row", () => {
   expect(analyticsTotals(analytics, "2026-05-18").today).toBe(8);
   expect(analyticsTotals(analytics, "2026-05-19").today).toBeNull();
+});
+
+test("portfolio uses one shared analytics date and an exact 28-day window", () => {
+  const a = Array.from({ length: 30 }, (_, i) => ({ day: addDays("2026-11-15", i), downloads: 3 }));
+  const b = [{ day: "2026-12-13", downloads: 0 }, { day: "2026-12-12", downloads: 8 }];
+  expect(portfolioDownloads({ a, b, unlisted: [] })).toEqual({
+    day: "2026-12-13", downloads: 3, apps: 2, total28: 92,
+  });
+  expect(portfolioDownloads({ a, b: [b[0], { ...b[1], day: "2026-12-11" }] })?.total28).toBeNull();
+  expect(portfolioDownloads({ a: [], b: [] })).toBeNull();
+  expect(portfolioDownloads({ a: [a[0]], b })).toBeNull();
+  const delayed = [{ ...b[0], downloadsPending: true as const }, b[1]];
+  expect(portfolioDownloads({ a, b: delayed })?.day).toBe("2026-12-12");
+  expect(portfolioDownloads({ a, b: delayed.slice(0, 1) })).toEqual(portfolioDownloads({ a }));
 });

@@ -2,20 +2,26 @@ import type { KeywordRank } from "@/lib/store/paths";
 
 export async function collectKeywordRanks(
   appId: string, watch: { term: string; country: string }[], day: string,
-): Promise<KeywordRank[]> {
-  const out: KeywordRank[] = [];
+): Promise<{ rows: KeywordRank[]; error?: string }> {
+  const rows: KeywordRank[] = [];
+  let error: string | undefined;
   for (const w of watch) {
     const q = new URLSearchParams({
       term: w.term, country: w.country, entity: "software", limit: "200",
     });
-    const res = await fetch(`https://itunes.apple.com/search?${q}`, { cache: "no-store" });
-    let rank: number | null = null;
-    if (res.ok) {
+    try {
+      const res = await fetch(`https://itunes.apple.com/search?${q}`, { cache: "no-store" });
+      if (!res.ok) {
+        error = `Apple search returned HTTP ${res.status}`;
+        if (res.status === 429) break;
+        continue;
+      }
       const j = (await res.json()) as { results: { trackId: number }[] };
       const idx = j.results.findIndex((r) => String(r.trackId) === appId);
-      rank = idx >= 0 ? idx + 1 : null;
+      rows.push({ day, term: w.term, country: w.country, rank: idx >= 0 ? idx + 1 : null });
+    } catch {
+      error = "Apple search failed to return a valid result";
     }
-    out.push({ day, term: w.term, country: w.country, rank });
   }
-  return out;
+  return { rows, error };
 }

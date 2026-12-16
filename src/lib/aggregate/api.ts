@@ -41,6 +41,7 @@ export async function buildGlance(store: Store, appIds: string[], month: string)
     // headline "data through" date now, no longer the per-app reference — see pass 2).
     let ownLatest = "";
     for (const r of useAnalytics ? analytics : sales) {
+      if ("downloadsPending" in r && r.downloadsPending) continue;
       if (r.day > ownLatest) ownLatest = r.day;
       if (r.day > latestDay) latestDay = r.day;
     }

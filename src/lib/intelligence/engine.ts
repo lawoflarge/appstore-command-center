@@ -30,12 +30,13 @@ export async function runIntelligence(input: {
 }): Promise<Insights> {
   const apps: Record<string, AppInsight> = {};
   for (const a of input.apps) {
+    const reportedDay = a.downloads.map(r => r.day).filter(day => day <= input.day).sort().at(-1) ?? input.day;
     apps[a.appId] = {
       name: a.name,
-      anomaly: detectAnomalies({ appId: a.appId, metric: "downloads", series: a.downloads, day: input.day, releases: a.releases }),
+      anomaly: detectAnomalies({ appId: a.appId, metric: "downloads", series: a.downloads, day: reportedDay, releases: a.releases }),
       funnel: diagnoseFunnel(a.funnelToday, a.funnelBaseline),
       opportunities: keywordOpportunities(a.keywords, input.day),
-      forecast: forecastMonth(a.downloads, input.day),
+      forecast: forecastMonth(a.downloads, reportedDay.slice(0, 7) === input.day.slice(0, 7) ? reportedDay : input.day),
     };
   }
   return { generatedAt: input.day, apps };

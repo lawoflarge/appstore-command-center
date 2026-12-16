@@ -1,5 +1,29 @@
 import type { SalesDay, AnalyticsDay } from "@/lib/store/paths";
 import type { Point } from "@/lib/intelligence/baseline";
+import { addDays, dayRange } from "@/lib/dates";
+
+// Apple reports apps on different schedules. Use the latest day all reporting
+// apps share. A new app contributes from its first report, never before transfer.
+export function portfolioDownloads(analytics: Record<string, Pick<AnalyticsDay, "day" | "downloads" | "downloadsPending">[]>) {
+  const apps = Object.values(analytics).map(rows => {
+    const byDay = new Map(rows.filter(r => !r.downloadsPending).map(r => [r.day, r.downloads]));
+    return { byDay, first: [...byDay.keys()].sort()[0] };
+  }).filter(app => app.byDay.size > 0);
+  if (!apps.length) return null;
+  const day = [...apps[0].byDay.keys()].sort().reverse().find(d => apps.every(a => a.byDay.has(d)));
+  if (!day) return null;
+  const downloads = apps.reduce((sum, a) => sum + a.byDay.get(day)!, 0);
+  const days = dayRange(addDays(day, -27), day);
+  let total28 = 0;
+  for (const d of days) {
+    const active = apps.filter(a => a.first <= d);
+    if (!active.length || active.some(a => !a.byDay.has(d))) {
+      return { day, apps: apps.length, downloads, total28: null };
+    }
+    for (const a of active) total28 += a.byDay.get(d)!;
+  }
+  return { day, apps: apps.length, downloads, total28 };
+}
 
 export function downloadsSeries(sales: SalesDay[]): Point[] {
   return [...sales].sort((a, b) => a.day.localeCompare(b.day))
@@ -22,12 +46,12 @@ export function totals(sales: SalesDay[], day: string) {
 // finance report; for free apps it's commonly empty and always lags ~24h, so
 // callers should prefer analytics whenever it has rows.
 export function analyticsDownloadsSeries(rows: AnalyticsDay[]): Point[] {
-  return [...rows].sort((a, b) => a.day.localeCompare(b.day))
+  return rows.filter(r => !r.downloadsPending).sort((a, b) => a.day.localeCompare(b.day))
     .map((r) => ({ day: r.day, value: r.downloads }));
 }
 
 export function analyticsTotals(rows: AnalyticsDay[], day: string) {
-  const sorted = [...rows].sort((a, b) => a.day.localeCompare(b.day));
+  const sorted = rows.filter(r => !r.downloadsPending).sort((a, b) => a.day.localeCompare(b.day));
   const total = sorted.reduce((s, d) => s + d.downloads, 0);
   const idx = sorted.findIndex((r) => r.day === day);
   // null (not 0) when the app has no report for `day` — see totals() above.

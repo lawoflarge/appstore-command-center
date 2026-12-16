@@ -46,7 +46,7 @@ export function ChartCardFrame({
             </button>
           ))}
         </div>
-        {(card.viz === "area" || card.viz === "bar") && (
+        {(series.kind === "area" || series.kind === "bar") && (
           <label className="flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
             <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
             vs. previous period

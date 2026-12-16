@@ -49,6 +49,18 @@ const READ_TTL_MS = 300_000;
 const readCache = new Map<string, { value: unknown; at: number }>();
 
 export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
+  // Every Contents API commit advances the same branch, even for different files.
+  // Queue only PUTs. A failed write still rejects its caller and can retry on 409.
+  let writeTail = Promise.resolve();
+  async function putIfChanged(
+    path: string, value: unknown, existing: { value: unknown; sha: string } | null, message: string,
+  ) {
+    if (existing && JSON.stringify(existing.value) === JSON.stringify(value)) return;
+    const write = writeTail.then(() => gh.put(path, value, existing?.sha ?? null, message));
+    writeTail = write.catch(() => {});
+    await write;
+  }
+
   // One tarball carries every JSON file in the repo, and GitHub serves it via codeload,
   // which bills no API quota — so a whole render costs zero of the hourly budget instead
   // of ~700 requests. It is deliberately scoped to this store (one render) rather than
@@ -100,7 +112,7 @@ export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
     ): Promise<void> {
       await retryOn409(async () => {
         const existing = await gh.get<T>(path);
-        await gh.put(path, merge ? merge(existing?.value ?? null, value) : value, existing?.sha ?? null, message);
+        await putIfChanged(path, merge ? merge(existing?.value ?? null, value) : value, existing, message);
       });
       dropCaches(path);
     },
@@ -123,7 +135,7 @@ export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
           map.set(r.day, prev && merge ? merge(prev, r) : r);
         }
         const merged = [...map.values()].sort((a, b) => a.day.localeCompare(b.day));
-        await gh.put(path, merged, existing?.sha ?? null, message);
+        await putIfChanged(path, merged, existing, message);
       });
       dropCaches(path);
     },
@@ -137,7 +149,7 @@ export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
         for (const r of existing?.value ?? []) map.set(keyOf(r), r);
         for (const r of rows) map.set(keyOf(r), r);
         const merged = [...map.values()].sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
-        await gh.put(path, merged, existing?.sha ?? null, message);
+        await putIfChanged(path, merged, existing, message);
       });
       dropCaches(path);
     },
