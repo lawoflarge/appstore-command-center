@@ -27,6 +27,24 @@ const baseCard: ChartCard = {
   appIds: ["1"], range: "7d", bucket: "day", breakdown: "none", compare: "none",
 };
 
+it("weights portfolio star ratings and reply rates by their sample sizes", () => {
+  const raw = fakeBundle();
+  const day = raw.today;
+  raw.ratings["1"] = [{ day, avg: 5, count: 1 }];
+  raw.ratings["2"] = [{ day, avg: 3, count: 3 }];
+  const review = (responded: boolean, id: string) => ({
+    id, rating: 4, title: "", body: "", reviewer: "", territory: "US", createdDate: day, responded,
+  });
+  raw.reviews["1"] = [review(true, "a")];
+  raw.reviews["2"] = [review(false, "b"), review(true, "c"), review(false, "d")];
+  const series = (metric: "avgRating" | "responseRate") => buildSeries({ ...baseCard, metric, appIds: "all" }, raw);
+  expect(series("avgRating")).toEqual({ kind: "area", points: [{ day, value: 3.5 }] });
+  expect(series("responseRate")).toEqual({ kind: "area", points: [{ day, value: 0.5 }] });
+  raw.ratings["1"][0].count = 0;
+  raw.ratings["2"][0].count = 0;
+  expect(series("avgRating")).toEqual({ kind: "area", points: [] });
+});
+
 it("rank history stays separate by storefront, term, and app", () => {
   const raw = fakeBundle();
   const record = { day: "2026-05-21", term: "game", country: "us", rank: 3 };

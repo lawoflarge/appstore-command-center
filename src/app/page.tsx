@@ -44,7 +44,7 @@ export default async function Glance() {
   const g = await buildGlance(store, ids, todayUtc().slice(0, 7));
   const dashboards = await store.readJson<DashboardsFile>(dashboardsPath(), { byId: {} });
   const glanceSlice = migrateSlice(dashboards.byId["glance"] ?? defaultsFor("glance"));
-  const raw = await loadRawBundle(store, ids, todayUtc(), 4);
+  const raw = await loadRawBundle(store, ids, todayUtc());
   const insights = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
   const topActions = buildActionItems(insights).slice(0, 3);
   const dashboardApps = ids.map((id) => ({ id, name: raw.apps[id]?.name ?? id }));

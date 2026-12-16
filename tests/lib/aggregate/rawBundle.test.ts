@@ -1,6 +1,92 @@
 import { test, expect } from "vitest";
 import { loadRawBundle } from "@/lib/aggregate/rawBundle";
+import { buildSeries } from "@/lib/aggregate/series";
+import type { ChartCard } from "@/lib/dashboards/types";
 import { makeStore } from "@/lib/store/store";
+
+test("the default dashboard includes the first tracked month and sends only chart fields", async () => {
+  const store = makeStore({
+    get: async () => null, put: async () => {},
+    snapshot: async () => new Map<string, unknown>([
+      ["data/1/meta.json", { name: "App", firstSeen: "2026-03-15" }],
+      ["data/1/sales/2026-03.json", [{
+        day: "2026-03-16", total: 2, redownloads: 0, proceedsUsd: 4, byCountry: { CA: 2 },
+        collectedAt: "2026-03-18", proceedsByCcy: { USD: 4 },
+      }]],
+      ["data/1/analytics/2026-03.json", [{ day: "2026-03-16", downloads: 2 }]],
+      ["data/1/ratings/2026-03.json", [{ day: "2026-03-16", avg: 4, count: 5, byCountry: { CA: {} } }]],
+      ["data/1/reviews.json", [{
+        id: "a", createdDate: "2026-03-16", responded: false, reviewer: "User", body: "Review",
+      }]],
+    ]),
+  }, { cacheReads: true });
+  const raw = await loadRawBundle(store, ["1"], "2026-12-16");
+  expect(raw.analytics["1"].map(r => r.downloads)).toEqual([2]);
+  expect(raw.sales["1"]).toEqual([{
+    day: "2026-03-16", total: 2, redownloads: 0, proceedsUsd: 4, byCountry: { CA: 2 },
+  }]);
+  expect(raw.reviews["1"]).toEqual([{ id: "a", createdDate: "2026-03-16", responded: false }]);
+  expect(raw.ratings["1"]).toEqual([{ day: "2026-03-16", avg: 4, count: 5 }]);
+});
+
+test("historical redownloads fill legacy gaps without changing first downloads or revenue", async () => {
+  const sale = { day: "2026-03-03", total: 12, byCountry: { US: 12 }, redownloads: 0, proceedsUsd: 3 };
+  const sales = [
+    sale,
+    { ...sale, day: "2026-03-04", redownloads: 2, redownloadsByCountry: { JP: 2 } },
+    { ...sale, day: "2026-03-05", redownloadsByCountry: {} },
+    { ...sale, day: "2026-03-06", redownloads: 1 },
+  ];
+  const store = makeStore({
+    get: async () => null, put: async () => {},
+    snapshot: async () => new Map<string, unknown>([
+      ["data/config.json", { apps: { "1": { countFrom: "2026-03-02" } } }],
+      ["data/1/sales/2026-03.json", sales],
+      ["data/corrections/redownloads.json", {
+        "1": {
+          "2026-03-01": { US: 50 }, "2026-03-02": { GB: 4 }, "2026-03-03": { GB: 1, CA: 2 },
+          "2026-03-04": { JP: 8 }, "2026-03-05": { ES: 3 }, "2026-03-06": { GB: 5 },
+        },
+        "2": { "2026-02-28": { DE: 90 } },
+        "3": { "2026-03-02": { FR: 40 } },
+      }],
+    ]),
+  }, { cacheReads: true });
+  const raw = await loadRawBundle(store, ["1", "2"], "2026-03-08", 1);
+  const card: ChartCard = {
+    id: "re", title: "Redownloads", metric: "redownloads", appIds: "all", viz: "area",
+    range: "all", bucket: "day", breakdown: "none", compare: "none",
+  };
+  expect(buildSeries(card, raw)).toEqual({ kind: "area", points: [
+    { day: "2026-03-02", value: 4 }, { day: "2026-03-03", value: 3 },
+    { day: "2026-03-04", value: 2 }, { day: "2026-03-05", value: 0 }, { day: "2026-03-06", value: 1 },
+  ] });
+  const countries = buildSeries({ ...card, breakdown: "country", viz: "stackedArea" }, raw);
+  if (countries.kind !== "stackedArea") throw new Error("Expected country breakdown");
+  expect(Object.fromEntries(countries.series.map(s => [s.key, s.points.map(p => p.value)])))
+    .toEqual({ GB: [4, 1], CA: [2], JP: [2] });
+  expect(raw.sales["1"]).toEqual(sales);
+  expect(sale.redownloads).toBe(0);
+  for (const [metric, value] of [["downloads", 12], ["proceedsUsd", 3]] as const) {
+    expect(buildSeries({ ...card, metric }, raw)).toEqual({
+      kind: "area", points: sales.map(({ day }) => ({ day, value })),
+    });
+  }
+});
+
+test.each([undefined, "2026-04-01"])("keeps recent backfilled history for firstSeen %s", async firstSeen => {
+  const store = makeStore({
+    get: async () => null, put: async () => {},
+    snapshot: async () => new Map<string, unknown>([
+      ["data/1/meta.json", firstSeen ? { name: "New", firstSeen } : null],
+      ["data/1/analytics/2026-03.json", [{ day: "2026-03-30", downloads: 5 }]],
+      ["data/corrections/redownloads.json", { "1": { "2026-03-30": { US: 2 } } }],
+    ]),
+  }, { cacheReads: true });
+  const raw = await loadRawBundle(store, ["1"], "2026-04-01");
+  expect(raw.analytics["1"].map(r => r.downloads)).toEqual([5]);
+  expect(raw.recovered?.["1"]["2026-03-30"]).toEqual({ US: 2 });
+});
 
 test("a two-month dashboard on March 31 includes February and counts March once", async () => {
   const store = makeStore({

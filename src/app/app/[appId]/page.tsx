@@ -16,7 +16,7 @@ export default async function AppDetail({ params }: { params: Promise<{ appId: s
   const meta = await store.readJson<AppMeta | null>(appMetaPath(appId), null);
   const dashboards = await store.readJson<DashboardsFile>(dashboardsPath(), { byId: {} });
   const slice = migrateSlice(dashboards.byId[`app:${appId}`] ?? defaultsFor(`app:${appId}`));
-  const raw = await loadRawBundle(store, [appId], todayUtc(), 4);
+  const raw = await loadRawBundle(store, [appId], todayUtc());
   const apps = [{ id: appId, name: meta?.name ?? appId }];
   return (
     <main>

@@ -46,7 +46,7 @@ export function parseSalesRows(
   const acc: Record<string, SalesDay> = {};
   const ensure = (appId: string) =>
     (acc[appId] ??= {
-      day, byCountry: {}, total: 0, redownloads: 0, proceedsUsd: 0, proceedsByCcy: {},
+      day, byCountry: {}, total: 0, redownloads: 0, redownloadsByCountry: {}, proceedsUsd: 0, proceedsByCcy: {},
       proceedsByType: { oneTime: {}, subscription: {}, other: {} }, otherProductTypes: [],
       reportAvailable: true, collectedAt,
     });

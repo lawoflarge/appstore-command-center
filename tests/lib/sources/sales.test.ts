@@ -49,6 +49,7 @@ describe("sales revenue classification and coverage", () => {
   it("advances a zero-sale app only when an account report is actually available", () => {
     const out = parseSalesRows([sale("IA1", "1", "3")], apps, "2026-10-08", "2026-10-10T12:00:00Z");
     convertSalesDayToEur(out["200"], {});
+    expect(out["200"].redownloadsByCountry).toEqual({});
     expect(out["200"]).toMatchObject({ reportAvailable: true, collectedAt: "2026-10-10T12:00:00Z", proceedsEur: 0, proceedsEurByType: { oneTime: 0, subscription: 0, other: 0 } });
     expect(parseSalesRows([], apps, "2026-10-09")).toEqual({});
   });
