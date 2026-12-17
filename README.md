@@ -95,7 +95,8 @@ Copy `.env.example` to `.env.local` (server-side only: none are exposed to the c
 ## Known limitations
 
 - **Vercel Hobby 60s function cap.** Comfortable for ~10 apps. Beyond that, split the cron.
-- **Cron timing is approximate.** Hobby crons fire roughly once per day near the scheduled time, not at exact 6:00 UTC. Acceptable: the goal is daily cadence, not precision.
+- **Dashboard time** follows `Europe/Berlin`, including daylight saving time. The calendar rolls over at Berlin midnight. Reviews use their actual timestamp for ordering and their Berlin date for display and charts. Apple and Google reporting days, transfer cutoffs, and stored timestamps keep their source meaning.
+- **Refresh timing** is approximate. GitHub Actions requests a rotating batch every four hours. The daily Vercel run is scheduled for 07:00 CET in winter and 08:00 CEST in summer.
 - **Analytics funnel grows forward only.** Apple's ONGOING reports have ~365-day retention; no way to backfill funnel/conversion history. Sales history backfills ~365 days immediately on first run.
 - **Published Apple developer legal name** is associated with the `.p8` key and visible in App Store listings: Apple platform constraint, not something this dashboard controls.
 

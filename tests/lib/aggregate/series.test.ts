@@ -27,6 +27,17 @@ const baseCard: ChartCard = {
   appIds: ["1"], range: "7d", bucket: "day", breakdown: "none", compare: "none",
 };
 
+it("groups review counts and response rates into the same Berlin day", () => {
+  const raw = fakeBundle();
+  raw.reviews["1"] = [
+    { id: "a", createdDate: "2026-05-21T22:01:00Z", responded: true },
+    { id: "b", createdDate: "2026-05-22", responded: false },
+  ];
+  const series = (metric: "reviewCount" | "responseRate") => buildSeries({ ...baseCard, metric }, raw);
+  expect(series("reviewCount")).toEqual({ kind: "area", points: [{ day: raw.today, value: 2 }] });
+  expect(series("responseRate")).toEqual({ kind: "area", points: [{ day: raw.today, value: 0.5 }] });
+});
+
 it("weights portfolio star ratings and reply rates by their sample sizes", () => {
   const raw = fakeBundle();
   const day = raw.today;

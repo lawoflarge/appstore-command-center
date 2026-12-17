@@ -1,5 +1,5 @@
 import { env, type Env } from "@/env";
-import { todayUtc } from "@/lib/dates";
+import { berlinDay, ymd } from "@/lib/dates";
 import { makeStore, ghBackendFromEnv, type Store } from "@/lib/store/store";
 import { runDailyCollection, type OrchestratorDeps } from "@/lib/orchestrator";
 import { ascKeyFromEnv, type AscKey } from "@/lib/asc/jwt";
@@ -30,14 +30,14 @@ export interface CollectionResult {
 // Shared by every entry point (full run, cron batch, refresh batch, finish) so they behave
 // identically — only WHICH apps and WHETHER intelligence runs differ, via runDailyCollection's
 // `appIds` / `intelligence` options.
-function makeDeps(e: Env, key: AscKey, config: Config): OrchestratorDeps {
+function makeDeps(e: Env, key: AscKey, config: Config, day: string, reportDay: string): OrchestratorDeps {
   return {
-    discoverApps: () => discoverApps(ascFetchApps(key), todayUtc()),
-    // Apple's DAILY sales report for `day` doesn't exist yet (it publishes ~24-48h later, longer
+    discoverApps: () => discoverApps(ascFetchApps(key), day),
+    // Apple's DAILY sales report for `reportDay` doesn't exist yet (it publishes ~24-48h later, longer
     // over weekends), so collect the whole trailing window day-5…day-1 — every day that has rows,
     // not just the newest (see collectSalesWindow for the days the old walk lost).
-    collectSales: async (apps, day) => {
-      const byApp = await collectSalesWindow(ascFetchSalesTsv(key, e.ASC_VENDOR_NUMBER), apps, day);
+    collectSales: async (apps) => {
+      const byApp = await collectSalesWindow(ascFetchSalesTsv(key, e.ASC_VENDOR_NUMBER), apps, reportDay);
       // Convert each sale's mixed-currency proceeds to EUR with that report day's ECB rates so the
       // revenue surfaces stop counting e.g. 18.49 BRL as 18.49 €. Best-effort: a failed FX fetch
       // falls back to the static table in toEur; a row whose currency wasn't captured (empty
@@ -99,7 +99,10 @@ async function collectAdmobInto(e: Env, store: Store, day: string): Promise<Admo
 
 function setup() {
   const e = env();
-  return { e, key: ascKeyFromEnv(e), store: makeStore(ghBackendFromEnv()), day: todayUtc() };
+  const now = new Date();
+  // Stamp our own snapshots in Berlin while keeping the providers' rolling
+  // request windows unchanged, even in the hours before midnight UTC.
+  return { e, key: ascKeyFromEnv(e), store: makeStore(ghBackendFromEnv()), day: berlinDay(now), reportDay: ymd(now) };
 }
 
 export async function planCronBatch(size: number, override: number | null) {
@@ -132,13 +135,13 @@ export async function planCronBatch(size: number, override: number | null) {
 // Phase 1: cheap account-wide work the user most wants fresh on a manual refresh — AdMob is
 // near-real-time. Returns the app list so the client can drive the per-app batches.
 export async function runRefreshStart(): Promise<{ appIds: string[]; admob: AdmobResult; subscriptions: SubscriptionsResult }> {
-  const { e, key, store, day } = setup();
+  const { e, key, store, day, reportDay } = setup();
   const config = await store.readJson<Config>(configPath(), { apps: {} });
   const countFrom = countFromMap(config); // throws on an invalid value before any collector starts
   const [apps, admob, subscriptions] = await Promise.all([
     discoverApps(ascFetchApps(key), day),
-    collectAdmobInto(e, store, day),
-    collectSubscriptionsInto(ascFetchSubscriptionsTsv(key, e.ASC_VENDOR_NUMBER), store, day, { countFrom }),
+    collectAdmobInto(e, store, reportDay),
+    collectSubscriptionsInto(ascFetchSubscriptionsTsv(key, e.ASC_VENDOR_NUMBER), store, reportDay, { countFrom }),
   ]);
   return { appIds: apps.map((a) => a.appId), admob, subscriptions };
 }
@@ -146,28 +149,28 @@ export async function runRefreshStart(): Promise<{ appIds: string[]; admob: Admo
 // Phase 2: per-app collection for one batch. No intelligence (deferred to finish) so each call
 // stays small.
 export async function runCollectBatch(appIds: string[]): Promise<RunStatus> {
-  const { e, key, store, day } = setup();
+  const { e, key, store, day, reportDay } = setup();
   const config = await store.readJson<Config>(configPath(), { apps: {} });
-  return runDailyCollection({ day, store, deps: makeDeps(e, key, config), appIds, intelligence: false });
+  return runDailyCollection({ day, store, deps: makeDeps(e, key, config, day, reportDay), appIds, intelligence: false });
 }
 
 // Phase 3: recompute intelligence across ALL apps from the persisted store + finalize status.
 // Collects no per-app data itself (appIds: []).
 export async function runFinish(): Promise<RunStatus> {
-  const { e, key, store, day } = setup();
+  const { e, key, store, day, reportDay } = setup();
   const config = await store.readJson<Config>(configPath(), { apps: {} });
-  return runDailyCollection({ day, store, deps: makeDeps(e, key, config), appIds: [], intelligence: true });
+  return runDailyCollection({ day, store, deps: makeDeps(e, key, config, day, reportDay), appIds: [], intelligence: true });
 }
 
 // ── Cron: one bounded invocation = account-wide AdMob + a rotating app batch + intelligence ──
 export async function runCronBatch(appIds: string[]): Promise<CollectionResult> {
-  const { e, key, store, day } = setup();
+  const { e, key, store, day, reportDay } = setup();
   const config = await store.readJson<Config>(configPath(), { apps: {} });
   const countFrom = countFromMap(config); // throws on an invalid value before any collector starts
   const [admob, subscriptions, status] = await Promise.all([
-    collectAdmobInto(e, store, day),
-    collectSubscriptionsInto(ascFetchSubscriptionsTsv(key, e.ASC_VENDOR_NUMBER), store, day, { countFrom }),
-    runDailyCollection({ day, store, deps: makeDeps(e, key, config), appIds, intelligence: true }),
+    collectAdmobInto(e, store, reportDay),
+    collectSubscriptionsInto(ascFetchSubscriptionsTsv(key, e.ASC_VENDOR_NUMBER), store, reportDay, { countFrom }),
+    runDailyCollection({ day, store, deps: makeDeps(e, key, config, day, reportDay), appIds, intelligence: true }),
   ]);
   return { status, admob, subscriptions };
 }
@@ -176,13 +179,13 @@ export async function runCronBatch(appIds: string[]): Promise<CollectionResult> 
 // NOT used by the cron or refresh routes anymore: on the current portfolio it exceeds the 60s
 // Hobby cap (FUNCTION_INVOCATION_TIMEOUT / 504). Prefer the batched paths above.
 export async function runFullCollection(): Promise<CollectionResult> {
-  const { e, key, store, day } = setup();
+  const { e, key, store, day, reportDay } = setup();
   const config = await store.readJson<Config>(configPath(), { apps: {} });
   const countFrom = countFromMap(config); // throws on an invalid value before any collector starts
   const [status, admob, subscriptions] = await Promise.all([
-    runDailyCollection({ day, store, deps: makeDeps(e, key, config), intelligence: true }),
-    collectAdmobInto(e, store, day),
-    collectSubscriptionsInto(ascFetchSubscriptionsTsv(key, e.ASC_VENDOR_NUMBER), store, day, { countFrom }),
+    runDailyCollection({ day, store, deps: makeDeps(e, key, config, day, reportDay), intelligence: true }),
+    collectAdmobInto(e, store, reportDay),
+    collectSubscriptionsInto(ascFetchSubscriptionsTsv(key, e.ASC_VENDOR_NUMBER), store, reportDay, { countFrom }),
   ]);
   return { status, admob, subscriptions };
 }

@@ -4,7 +4,7 @@ import { Card } from "@/components/glass/Card";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
 import { visibleAppIds, buildGlance } from "@/lib/aggregate/api";
 import { rankPortfolio, attentionScore } from "@/lib/aggregate/portfolio";
-import { todayUtc } from "@/lib/dates";
+import { berlinDay } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ function fmtDay(iso: string): string {
 export default async function Portfolio() {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
   const ids = await visibleAppIds(store);
-  const g = await buildGlance(store, ids, todayUtc().slice(0, 7));
+  const g = await buildGlance(store, ids, berlinDay().slice(0, 7));
   const rows = rankPortfolio(g.apps.map((a) => ({
     ...a, score: attentionScore({ anomalyDrop: a.anomaly?.direction === "drop", ratingDelta: 0, unresponded: 0 }),
   })));

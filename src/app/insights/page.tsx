@@ -85,7 +85,7 @@ export default async function InsightsPage() {
       )}
 
       {entries.length === 0 && (
-        <Card>No insights yet — the first daily run hasn&apos;t produced signal. Trigger <code>/api/cron</code> or wait for 06:00 UTC.</Card>
+        <Card>No insights yet. We check for new data about every four hours.</Card>
       )}
     </main>
   );

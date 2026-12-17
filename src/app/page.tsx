@@ -10,7 +10,7 @@ import type { Insights } from "@/lib/intelligence/engine";
 import { buildActionItems } from "@/lib/intelligence/actions";
 import { ActionCard } from "@/components/insights/ActionCard";
 import { syncCoverage } from "@/lib/batch";
-import { todayUtc } from "@/lib/dates";
+import { berlinDay, berlinTime } from "@/lib/dates";
 import { ConfigurableDashboard } from "@/components/dashboard/ConfigurableDashboard";
 import { defaultsFor } from "@/lib/dashboards/defaults";
 import { migrateSlice } from "@/lib/dashboards/migrate";
@@ -42,10 +42,11 @@ export default async function Glance() {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
   const status = await store.readJson<RunStatus | null>(runStatusPath(), null);
   const ids = await visibleAppIds(store);
-  const g = await buildGlance(store, ids, todayUtc().slice(0, 7));
+  const today = berlinDay();
+  const g = await buildGlance(store, ids, today.slice(0, 7));
   const dashboards = await store.readJson<DashboardsFile>(dashboardsPath(), { byId: {} });
   const glanceSlice = migrateSlice(dashboards.byId["glance"] ?? defaultsFor("glance"));
-  const raw = await loadRawBundle(store, ids, todayUtc());
+  const raw = await loadRawBundle(store, ids, today);
   const insights = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
   const topActions = buildActionItems(insights).slice(0, 3);
   const dashboardApps = ids.map((id) => ({ id, name: raw.apps[id]?.name ?? id }));
@@ -55,8 +56,9 @@ export default async function Glance() {
   const active = new Set(status?.activeAppIds ?? ids);
   const visibleActive = ids.filter((id) => active.has(id));
   const coverage = syncCoverage(visibleActive, status?.perApp ?? {}, Date.now());
-  const lastRunCopy = status
-    ? `Last sync ${fmtAgo(status.lastRun)} · Analytics checked in the last 24 hours for ${coverage.recent} of ${visibleActive.length} active apps`
+  const syncedAt = status?.lastRun && berlinTime(status.lastRun);
+  const lastRunCopy = status && syncedAt
+    ? `Last sync ${syncedAt} in Berlin (${fmtAgo(status.lastRun)}) · Analytics checked in the last 24 hours for ${coverage.recent} of ${visibleActive.length} active apps`
     : "No sync yet. Use Refresh to collect your first reports.";
   const dataThroughCopy = portfolio
     ? `Daily count and 28-day average use first-time downloads through ${fmtDay(portfolio.day)} across ${portfolio.apps} reporting apps. Individual apps may have newer data.`
@@ -125,15 +127,13 @@ export default async function Glance() {
         {g.apps.length === 0 && status && (
           <Card>
             <div className="text-sm">
-              Cron ran successfully but the data is still <strong>all zeros</strong>. This is expected
-              on day-0: Apple&apos;s Sales/Analytics reports have a ~24h publication lag, ratings
-              update as users rate. Tomorrow&apos;s 06:00 UTC run will pick up yesterday&apos;s
-              numbers.
+              No apps to show yet. Apple&apos;s sales and analytics reports can take a day or
+              two to arrive. The dashboard checks for updates about every four hours.
             </div>
           </Card>
         )}
         {g.apps.length === 0 && !status && (
-          <Card>No cron run yet. Trigger <code>/api/cron</code> with the bearer secret or wait until 06:00 UTC.</Card>
+          <Card>No sync yet. Select Refresh or wait for the next scheduled check.</Card>
         )}
       </div>
       <ConfigurableDashboard id="glance" initial={glanceSlice} raw={raw} apps={dashboardApps} />

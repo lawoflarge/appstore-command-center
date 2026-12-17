@@ -83,6 +83,22 @@ test("buildGlance sums LIFETIME downloads across all months since firstSeen, not
   expect(g.latestDay).toBe("2026-06-06");
 });
 
+test("keeps lagged reports and the latest rating over the first Berlin month boundary", async () => {
+  const rows = new Map<string, unknown>([
+    ["data/1/meta.json", { appId: "1", name: "Own", firstSeen: "2026-07-01" }],
+    ["data/1/analytics/2026-06.json", [{ day: "2026-06-30", downloads: 17 }]],
+    ["data/1/ratings/2026-06.json", [{ day: "2026-06-30", avg: 4.5, count: 4 }]],
+  ]);
+  const store = { readJson: async (key: string, fallback: unknown) => rows.get(key) ?? fallback };
+  const glance = await buildGlance(store as any, ["1"], "2026-07");
+  expect(glance.apps[0]).toMatchObject({
+    total: 17, latestDay: "2026-06-30", rating: { avg: 4.5, count: 4 },
+  });
+  rows.set("data/config.json", { apps: { "1": { countFrom: "2026-07-01" } } });
+  const transferred = await buildGlance(store as any, ["1"], "2026-07");
+  expect(transferred.apps[0]).toMatchObject({ total: 0, rating: null });
+});
+
 test("visibleAppIds returns all discovered apps when config is empty (day-0 default)", async () => {
   const store = {
     readJson: async (p: string, fb: any) => {

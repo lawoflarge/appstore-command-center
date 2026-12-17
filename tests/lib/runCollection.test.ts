@@ -24,6 +24,24 @@ beforeEach(() => {
   mocks.subscriptions.mockResolvedValue({ ok: true, reportDate: "2026-10-09", products: 1 });
 });
 
+it("pins the Berlin snapshot at invocation without shifting upstream report windows", async () => {
+  const { runCronBatch } = await import("@/lib/runCollection");
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-06-30T22:15:00Z"));
+    await runCronBatch(["100"]);
+    const [{ day, deps }] = mocks.daily.mock.calls[0];
+    expect(day).toBe("2026-07-01");
+    expect(mocks.admob.mock.calls[0][2]).toBe("2026-06-30");
+    expect(mocks.subscriptions.mock.calls[0][2]).toBe("2026-06-30");
+    vi.setSystemTime(new Date("2026-07-01T22:15:00Z"));
+    await deps.discoverApps();
+    expect(mocks.discover.mock.calls[0][1]).toBe(day);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("picks the least recently attempted analytics and honors an explicit manual batch", async () => {
   const { planCronBatch } = await import("@/lib/runCollection");
   const saved = {

@@ -5,7 +5,7 @@ import {
   type SalesDay, type AnalyticsDay, type RatingPoint, type Review, type KeywordRank, type AppMeta,
 } from "@/lib/store/paths";
 import { monthsBetween, rowsInMonth } from "@/lib/dates";
-import { lifetimeFrom, loadCountFrom, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
+import { firstReportMonth, loadCountFrom, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
 import type { RawBundle } from "./series";
 
 function lastNMonths(today: string, n: number): string[] {
@@ -40,9 +40,9 @@ export async function loadRawBundle(
     const from = cf[id];
     // Apple's rolling reports can predate discovery. Keep recent months even for
     // new apps, and extend older apps to Glance's lifetime range for YTD and All.
-    const first = lifetimeFrom(meta?.firstSeen || today, from);
-    const monthStarts = months === undefined && first < recent[recent.length - 1]
-      ? monthsBetween(first.slice(0, 7), today.slice(0, 7)).reverse().map(m => m + "-01")
+    const first = firstReportMonth(meta?.firstSeen || today, from);
+    const monthStarts = months === undefined && first < recent[recent.length - 1].slice(0, 7)
+      ? monthsBetween(first, today.slice(0, 7)).reverse().map(m => m + "-01")
       : recent;
     const [s, a, r, k] = await Promise.all([
       Promise.all(monthStarts.map((m) => store.readJson<SalesDay[]>(salesPath(id, m), []))),
