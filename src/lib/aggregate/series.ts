@@ -1,6 +1,7 @@
 // src/lib/aggregate/series.ts
 import type { ChartCard, Metric, SeriesData, Point } from "@/lib/dashboards/types";
 import { isBreakdownCompatible } from "@/lib/dashboards/compatibility";
+import { reviewDay } from "@/lib/dates";
 import type {
   SalesDay, AnalyticsDay, RatingPoint, Review, KeywordRank, AppMeta, RedownloadHistory,
 } from "@/lib/store/paths";
@@ -13,7 +14,7 @@ export interface RawBundle {
   ratings:   Record<string, Pick<RatingPoint, "day" | "count" | "avg">[]>;
   reviews:   Record<string, Pick<Review, "id" | "createdDate" | "responded">[]>;
   keywords:  Record<string, KeywordRank[]>;
-  today: string; // YYYY-MM-DD, UTC
+  today: string; // YYYY-MM-DD in Europe/Berlin
 }
 
 function rangeWindow(range: ChartCard["range"], today: string): { from: string; to: string } {
@@ -88,7 +89,7 @@ function dailyRatios(metric: Metric, apps: string[], raw: RawBundle): Map<string
       continue;
     }
     if (metric === "responseRate") {
-      for (const r of raw.reviews[appId] ?? []) add(r.createdDate.slice(0, 10), Number(r.responded), 1);
+      for (const r of raw.reviews[appId] ?? []) add(reviewDay(r.createdDate), Number(r.responded), 1);
       continue;
     }
     for (const r of raw.analytics[appId] ?? []) {
@@ -138,7 +139,7 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
     return dailyRatios(card.metric, [appId], raw);
   } else if (src === "reviews") {
     for (const rv of raw.reviews[appId] ?? []) {
-      const day = rv.createdDate.slice(0, 10);
+      const day = reviewDay(rv.createdDate);
       out.set(day, (out.get(day) ?? 0) + 1);
     }
   } else if (src === "keywords") {

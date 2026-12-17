@@ -1,11 +1,12 @@
 import type { SubscriptionSnapshot } from "@/lib/store/paths";
+import { BERLIN_TIME_ZONE } from "@/lib/dates";
 
 export function ActiveSubscriptions({ snapshot }: { snapshot: SubscriptionSnapshot | null }) {
   const products = snapshot?.products ?? [];
   const count = (key: keyof NonNullable<SubscriptionSnapshot>["products"][number]["counts"]) =>
     products.reduce((sum, product) => sum + product.counts[key], 0);
   const asOf = snapshot ? new Date(`${snapshot.reportDate}T12:00:00Z`)
-    .toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : null;
+    .toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: BERLIN_TIME_ZONE }) : null;
 
   return (
     <section aria-labelledby="active-subscriptions-heading" className="mb-8">

@@ -13,11 +13,15 @@ export function mapReviews(rows: any[]): Review[] {
   }));
 }
 
+export function newestFirst(a: Review, b: Review): number {
+  return Date.parse(b.createdDate) - Date.parse(a.createdDate);
+}
+
 export function mergeReviews(existing: Review[], incoming: Review[]): Review[] {
   const map = new Map<string, Review>();
   for (const r of existing) map.set(r.id, r);
   for (const r of incoming) map.set(r.id, r);
-  return [...map.values()].sort((a, b) => b.createdDate.localeCompare(a.createdDate));
+  return [...map.values()].sort(newestFirst);
 }
 
 export const ascFetchReviews = (key: import("@/lib/asc/jwt").AscKey, appId: string) =>

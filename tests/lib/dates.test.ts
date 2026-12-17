@@ -1,5 +1,29 @@
 import { test, expect } from "vitest";
-import { ymd, addDays, dayRange, rowsInMonth, monthsBetween } from "@/lib/dates";
+import { ymd, addDays, dayRange, rowsInMonth, monthsBetween, berlinDay, reviewDay, berlinTime } from "@/lib/dates";
+
+test("Berlin rolls over at the correct winter and summer midnights", () => {
+  expect(berlinDay(new Date("2026-12-31T22:59:59Z"))).toBe("2026-12-31");
+  expect(berlinDay(new Date("2026-12-31T23:00:00Z"))).toBe("2027-01-01");
+  expect(berlinDay(new Date("2026-06-30T21:59:59Z"))).toBe("2026-06-30");
+  expect(berlinDay(new Date("2026-06-30T22:00:00Z"))).toBe("2026-07-01");
+});
+
+test("Berlin skips the missing spring hour and distinguishes both fall hours", () => {
+  expect(berlinTime("2026-03-29T00:59:00Z")).toContain("01:59");
+  expect(berlinTime("2026-03-29T01:00:00Z")).toContain("03:00");
+  const first = berlinTime("2026-10-25T00:30:00Z");
+  const second = berlinTime("2026-10-25T01:30:00Z");
+  expect(first).toContain("02:30");
+  expect(second).toContain("02:30");
+  expect(first).not.toBe(second);
+  expect(berlinTime("")).toBe("");
+});
+
+test("review instants carry a zone while legacy calendar days remain unchanged", () => {
+  expect(reviewDay("2026-10-04T22:30:00-07:00")).toBe("2026-10-05");
+  expect(reviewDay("2026-08-03T02:05:00+09:00")).toBe("2026-08-02");
+  expect(reviewDay("2026-03-30")).toBe("2026-03-30");
+});
 
 test("ymd formats a UTC date", () => {
   expect(ymd(new Date("2026-05-19T23:30:00Z"))).toBe("2026-05-19");

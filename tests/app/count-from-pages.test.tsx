@@ -67,6 +67,36 @@ it("revenue page counts a transferred app's proceeds and subscription stock only
   expect(screen.queryByText("Transferred App Weekly", { exact: false })).toBeNull();
 });
 
+it("uses the current Berlin month while leaving previous Apple report dates intact", async () => {
+  vi.setSystemTime(new Date("2026-10-31T23:10:00Z"));
+  records.set("data/100/sales/2026-10.json", [sale("2026-10-31", 3)]);
+  render(await RevenuePage({ searchParams: Promise.resolve({}) }));
+  const monthly = JSON.parse(screen.getByTestId("monthly").textContent!);
+  expect(monthly).toMatchObject({ month: "2026-11", isCurrentMonth: true, byDay: [] });
+  expect(screen.getByText("IAP & subs total", { exact: true }).parentElement).toHaveTextContent("3.00 EUR");
+  expect(screen.queryByText(/06:00 UTC/)).toBeNull();
+});
+
+it("orders reviews by instant and shows the Berlin date even with mixed offsets", async () => {
+  records.set("data/100/reviews.json", [
+    review("a", "Later", "2026-10-04T23:30:00-07:00"),
+    review("b", "Earlier", "2026-10-05T00:00:00+09:00"),
+  ]);
+  render(await ReviewsPage());
+  expect(screen.getAllByText(/^(Later|Earlier)$/).map((el) => el.textContent)).toEqual(["Later", "Earlier"]);
+  expect(screen.getByText("Later").parentElement).toHaveTextContent("2026-10-05");
+  expect(screen.getByText("Earlier").parentElement).toHaveTextContent("2026-10-04");
+});
+
+it("keeps a newly appended review when more than 20 older records are stored", async () => {
+  const old = Array.from({ length: 20 }, (_, i) =>
+    review(String(i), "Old " + i, "2026-10-05T00:00:00+09:00"));
+  records.set("data/100/reviews.json", [...old, review("z", "Newest", "2026-10-04T23:30:00-07:00")]);
+  render(await ReviewsPage());
+  expect(screen.getByText("Newest")).toBeInTheDocument();
+  expect(screen.getAllByText(/^Old /)).toHaveLength(19);
+});
+
 it("reviews page hides a transferred app's reviews from before its countFrom", async () => {
   records.set("data/100/reviews.json", [review("a", "Own old review", "2026-09-01T10:00:00-07:00")]);
   records.set("data/200/reviews.json", [
@@ -79,7 +109,28 @@ it("reviews page hides a transferred app's reviews from before its countFrom", a
   expect(screen.queryByText("Previous owner review")).toBeNull();
 });
 
+it("keeps keyword watches visible until the first Berlin month sync", async () => {
+  vi.setSystemTime(new Date("2026-06-30T22:15:00Z"));
+  const keywords = [{ term: "wifi", country: "us" }, { term: "wifi", country: "de" }];
+  records.set("data/config.json", { apps: { "100": { keywords } } });
+  records.set("data/100/keywords/2026-07.json", [
+    { day: "2026-07-01", term: "wifi", country: "us", rank: 6 },
+    { day: "2026-07-01", term: "removed", country: "us", rank: 5 },
+  ]);
+  render(await AsoPage());
+  expect(screen.getByText("2 keywords tracked")).toBeInTheDocument();
+  expect(screen.getAllByText("wifi")).toHaveLength(2);
+  expect(screen.getByText("#6")).toBeInTheDocument();
+  expect(screen.queryByText("removed")).toBeNull();
+  expect(screen.getByText("Awaiting sync")).toBeInTheDocument();
+});
+
 it("ASO page ignores a transferred app's keyword ranks from before its countFrom", async () => {
+  const watch = (term: string) => ({ term, country: "us" });
+  records.set("data/config.json", { apps: {
+    "100": { keywords: [watch("own term")] },
+    "200": { countFrom: CUTOFF, keywords: [watch("old owner term"), watch("new term")] },
+  } });
   records.set("data/100/keywords/2026-10.json", [{ day: "2026-10-01", term: "own term", country: "us", rank: 4 }]);
   records.set("data/200/keywords/2026-10.json", [
     { day: "2026-10-04", term: "old owner term", country: "us", rank: 1 },
@@ -88,7 +139,8 @@ it("ASO page ignores a transferred app's keyword ranks from before its countFrom
   render(await AsoPage());
   expect(screen.getByText("own term")).toBeInTheDocument();
   expect(screen.getByText("new term")).toBeInTheDocument();
-  expect(screen.queryByText("old owner term")).toBeNull();
+  expect(screen.getByText("old owner term").parentElement).toHaveTextContent("Awaiting sync");
+  expect(screen.queryByText("#1")).toBeNull();
 });
 
 it("revenue page does not let a transferred app awaiting its first report block the Apple forecast", async () => {

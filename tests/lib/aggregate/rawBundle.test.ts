@@ -74,6 +74,16 @@ test("historical redownloads fill legacy gaps without changing first downloads o
   }
 });
 
+test("charts retain the preceding report month long after Berlin discovery", async () => {
+  const files = new Map<string, unknown>([
+    ["data/1/meta.json", { name: "New", firstSeen: "2026-07-01" }],
+    ["data/1/analytics/2026-06.json", [{ day: "2026-06-30", downloads: 17 }]],
+  ]);
+  const store = { readJson: async (key: string, fallback: unknown) => files.get(key) ?? fallback };
+  const raw = await loadRawBundle(store as any, ["1"], "2026-12-01");
+  expect(raw.analytics["1"]).toEqual([{ day: "2026-06-30", downloads: 17 }]);
+});
+
 test.each([undefined, "2026-04-01"])("keeps recent backfilled history for firstSeen %s", async firstSeen => {
   const store = makeStore({
     get: async () => null, put: async () => {},

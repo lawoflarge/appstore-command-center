@@ -15,8 +15,30 @@ export function dayRange(from: string, to: string): string[] {
   return out;
 }
 
-export function todayUtc(): string {
-  return ymd(new Date());
+// Instants belong on the operator's Berlin calendar. Apple and Google day keys
+// already describe reporting periods. Never reinterpret them as local instants.
+export const BERLIN_TIME_ZONE = "Europe/Berlin";
+const calendar = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: BERLIN_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
+});
+const clock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: BERLIN_TIME_ZONE, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  hourCycle: "h23", timeZoneName: "short",
+});
+
+export function berlinDay(instant = new Date()): string {
+  return calendar.format(instant);
+}
+
+export function berlinTime(iso: string): string {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? clock.format(at) : "";
+}
+
+export function reviewDay(createdDate: string): string {
+  if (createdDate.length === 10) return createdDate;
+  const at = new Date(createdDate);
+  return Number.isFinite(at.getTime()) ? berlinDay(at) : createdDate.slice(0, 10);
 }
 
 /**

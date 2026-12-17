@@ -4,7 +4,7 @@ import { Card } from "@/components/glass/Card";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
 import { admobPath, kickbacksPath, salesPath, appMetaPath, subscriptionsPath, admobCoveragePath, type AdMobReportCoverage, type SalesDay, type AppMeta, type KickbacksDay, type SubscriptionSnapshot } from "@/lib/store/paths";
 import type { AdMobRow } from "@/lib/sources/admob";
-import { rowsInMonth, addDays } from "@/lib/dates";
+import { rowsInMonth, addDays, berlinDay, BERLIN_TIME_ZONE } from "@/lib/dates";
 import { visibleAppIds } from "@/lib/aggregate/api";
 import { buildRevenue, buildIapBreakdown } from "@/lib/aggregate/revenue";
 import { buildMonthlyRevenue } from "@/lib/aggregate/revenue-monthly";
@@ -58,7 +58,7 @@ function fmtDay(iso: string): string {
 export default async function Revenue({ searchParams }: { searchParams?: Promise<{ month?: string | string[] }> }) {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
   const currentTime = new Date();
-  const now = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(currentTime);
+  const now = berlinDay(currentTime);
   const curMonth = now.slice(0, 7);
   const months = lastMonths(curMonth, 18);
   const [arrays, kbArrays, ids, storedSnapshot, adCoverage, cf] = await Promise.all([
@@ -87,7 +87,7 @@ export default async function Revenue({ searchParams }: { searchParams?: Promise
   ])].filter((month) => months.includes(month)).sort().reverse();
   const requestedMonth = (await searchParams)?.month;
   const month = typeof requestedMonth === "string" && availableMonths.includes(requestedMonth) ? requestedMonth : curMonth;
-  const monthLabel = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  const monthLabel = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: BERLIN_TIME_ZONE });
   const reportingTimeZone = adCoverage?.reportingTimeZone ?? [...all].sort((a, b) => b.day.localeCompare(a.day)).find((row) => row.reportingTimeZone)?.reportingTimeZone;
   let admobToday: string | null = null;
   if (reportingTimeZone) {
@@ -219,8 +219,8 @@ export default async function Revenue({ searchParams }: { searchParams?: Promise
           <div className="text-sm">
             No AdMob data yet. Once <code>ADMOB_CLIENT_ID</code> / <code>ADMOB_CLIENT_SECRET</code> /{" "}
             <code>ADMOB_REFRESH_TOKEN</code> are set in the environment, the daily cron pulls earnings
-            into <code>data/admob/&lt;YYYY-MM&gt;.json</code>. Trigger <code>/api/cron</code> with the
-            bearer secret or wait for 06:00 UTC. Estimated earnings also have AdMob&apos;s own reporting
+            into <code>data/admob/&lt;YYYY-MM&gt;.json</code>. Select Refresh on the home page or wait
+            for the next sync. Estimated earnings also have AdMob&apos;s own reporting
             lag.
           </div>
         </Card>

@@ -1,11 +1,11 @@
 import { Nav } from "@/components/glass/Nav";
 import { Card } from "@/components/glass/Card";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
-import { insightsPath, keywordsPath, type KeywordRank } from "@/lib/store/paths";
+import { configPath, insightsPath, keywordsPath, type Config, type KeywordRank } from "@/lib/store/paths";
 import { visibleAppIds } from "@/lib/aggregate/api";
-import { todayUtc } from "@/lib/dates";
+import { berlinDay } from "@/lib/dates";
 import type { Insights, AppInsight } from "@/lib/intelligence/engine";
-import { loadCountFrom, onOrAfter } from "@/lib/countFrom";
+import { countFromMap, onOrAfter } from "@/lib/countFrom";
 
 export const dynamic = "force-dynamic";
 
@@ -31,17 +31,22 @@ function rankColor(rank: number | null): string {
 
 export default async function Aso() {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
-  const month = todayUtc().slice(0, 7);
+  const month = berlinDay().slice(0, 7);
   const ids = await visibleAppIds(store);
   const insights = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
-  const cf = await loadCountFrom(store);
+  const config = await store.readJson<Config>(configPath(), { apps: {} });
+  const cf = countFromMap(config, "countNothing");
   const perApp = await Promise.all(
-    ids.map(async (id) => ({
-      id,
-      // Keyword ranks before a transferred app's countFrom are ignored (lib/countFrom.ts).
-      ranks: latestRanks(onOrAfter(await store.readJson<KeywordRank[]>(keywordsPath(id, `${month}-01`), []), cf[id])),
-      insight: insights.apps[id] as AppInsight | undefined,
-    })),
+    ids.map(async (id) => {
+      // Watches persist across the Berlin month boundary, even before the next batch.
+      const watches = config.apps[id]?.keywords ?? [];
+      const active = new Map(watches.map((w) => [`${w.term}|${w.country}`, w]));
+      const tracked = active.size;
+      const history = tracked ? await store.readJson<KeywordRank[]>(keywordsPath(id, `${month}-01`), []) : [];
+      const ranks = latestRanks(onOrAfter(history, cf[id])).filter((r) => active.has(`${r.term}|${r.country}`));
+      const pending = [...active.values()].filter((w) => !ranks.some((r) => r.term === w.term && r.country === w.country));
+      return { id, ranks, pending, tracked, insight: insights.apps[id] as AppInsight | undefined };
+    }),
   );
 
   return (
@@ -54,15 +59,15 @@ export default async function Aso() {
       </p>
 
       <div className="grid gap-4">
-        {perApp.map(({ id, ranks, insight }) => (
+        {perApp.map(({ id, ranks, pending, tracked, insight }) => (
           <Card key={id}>
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold">{insight?.name ?? id}</span>
-              <span className="text-xs text-[var(--ink-2)]">{ranks.length} keyword{ranks.length === 1 ? "" : "s"} tracked</span>
+              <span className="text-xs text-[var(--ink-2)]">{tracked} keyword{tracked === 1 ? "" : "s"} tracked</span>
             </div>
             <div className="mt-1 text-sm text-[var(--ink-2)]">{insight?.funnel?.message ?? "Funnel data warming up."}</div>
 
-            {ranks.length > 0 ? (
+            {ranks.length + pending.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-2">
                 {ranks.map((r) => (
                   <span key={`${r.term}|${r.country}`} className="flex items-center gap-1.5 rounded-full bg-[var(--chart-grid)] px-2.5 py-1 text-xs">
@@ -71,13 +76,20 @@ export default async function Aso() {
                     <span className={`num font-semibold ${rankColor(r.rank)}`}>{r.rank == null ? "—" : `#${r.rank}`}</span>
                   </span>
                 ))}
+                {pending.map((w) => (
+                  <span key={`${w.term}|${w.country}`} className="flex items-center gap-1.5 rounded-full bg-[var(--chart-grid)] px-2.5 py-1 text-xs">
+                    <span>{w.term}</span>
+                    <span className="uppercase opacity-60">{w.country}</span>
+                    <span>Awaiting sync</span>
+                  </span>
+                ))}
               </div>
             ) : (
               <div className="mt-3 text-sm text-[var(--ink-2)]">No keywords watched yet. Add terms on the Settings page.</div>
             )}
           </Card>
         ))}
-        {perApp.length === 0 && <Card>No apps yet. Trigger <code>/api/cron</code> or wait for 06:00 UTC.</Card>}
+        {perApp.length === 0 && <Card>No apps yet. Check back after the next sync or select Refresh on the home page.</Card>}
       </div>
     </main>
   );

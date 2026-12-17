@@ -7,14 +7,15 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import type { MonthlyRevenue } from "@/lib/aggregate/revenue-monthly";
+import { BERLIN_TIME_ZONE } from "@/lib/dates";
 
 const euro = (value: number) => new Intl.NumberFormat("en-IE", {
   style: "currency", currency: "EUR", minimumFractionDigits: 2,
 }).format(value);
 const monthName = (month: string) => new Date(`${month}-01T12:00:00Z`)
-  .toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  .toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: BERLIN_TIME_ZONE });
 const dateName = (day: string | null) => day
-  ? new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })
+  ? new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: BERLIN_TIME_ZONE })
   : "No report";
 const COLORS = { oneTime: "var(--accent)", subscriptions: "#16866b", ads: "#be791f", other: "#858aa1" };
 

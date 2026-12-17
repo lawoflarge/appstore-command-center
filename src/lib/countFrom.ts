@@ -1,5 +1,6 @@
 import { configPath, type Config, type Review, type SubscriptionSnapshot } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
+import { addDays } from "@/lib/dates";
 
 // Per-app counting cutoff: `countFrom` (YYYY-MM-DD, inclusive) in data/config.json.
 //
@@ -66,6 +67,13 @@ export function reviewsOnOrAfter(reviews: Review[], from: string | undefined): R
 /** First day of an app's lifetime totals: the later of firstSeen and countFrom. */
 export function lifetimeFrom(firstSeen: string, from: string | undefined): string {
   return from && from > firstSeen ? from : firstSeen;
+}
+
+// Apple can return the prior month's rows on the very first collection.
+// Discovery is a Berlin date, not an ownership cutoff.
+export function firstReportMonth(firstSeen: string, from: string | undefined): string {
+  const earliest = isCalendarDay(firstSeen) ? addDays(firstSeen.slice(0, 7) + "-01", -1) : firstSeen;
+  return lifetimeFrom(earliest, from).slice(0, 7);
 }
 
 /** The stock snapshot without products of apps whose countFrom is after the report date. */

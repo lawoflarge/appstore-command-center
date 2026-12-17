@@ -5,7 +5,7 @@ import { appMetaPath, dashboardsPath, type AppMeta } from "@/lib/store/paths";
 import { defaultsFor } from "@/lib/dashboards/defaults";
 import { migrateSlice } from "@/lib/dashboards/migrate";
 import { loadRawBundle } from "@/lib/aggregate/rawBundle";
-import { todayUtc } from "@/lib/dates";
+import { berlinDay } from "@/lib/dates";
 import type { DashboardsFile } from "@/lib/dashboards/types";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ export default async function AppDetail({ params }: { params: Promise<{ appId: s
   const meta = await store.readJson<AppMeta | null>(appMetaPath(appId), null);
   const dashboards = await store.readJson<DashboardsFile>(dashboardsPath(), { byId: {} });
   const slice = migrateSlice(dashboards.byId[`app:${appId}`] ?? defaultsFor(`app:${appId}`));
-  const raw = await loadRawBundle(store, [appId], todayUtc());
+  const raw = await loadRawBundle(store, [appId], berlinDay());
   const apps = [{ id: appId, name: meta?.name ?? appId }];
   return (
     <main>
