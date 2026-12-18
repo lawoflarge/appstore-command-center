@@ -37,6 +37,23 @@ describe("ConfigurableDashboard", () => {
     globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ updatedAt: "x" }), { status: 200 })) as unknown as typeof fetch;
   });
 
+  it("keeps the same range text on a server with formatRange and a browser without it", () => {
+    const original = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "formatRange");
+    const grouped: DashboardSlice = { ...slice, cards: slice.cards.map(card => ({ ...card, bucket: "week" })) };
+    const dashboard = <ConfigurableDashboard id="app:1" initial={grouped} raw={raw} apps={[{ id: "1", name: "Alpha" }]} />;
+    const server = render(dashboard);
+    const labels = server.getAllByText(/Weeks start Monday/).map(node => node.textContent);
+    server.unmount();
+    try {
+      Object.defineProperty(Intl.DateTimeFormat.prototype, "formatRange", { configurable: true, value: undefined });
+      const ui = render(dashboard);
+      expect(ui.getAllByText(/Weeks start Monday/).map(node => node.textContent)).toEqual(labels);
+      expect(ui.getAllByText(/May 16, 2026.*May 22, 2026/)).toHaveLength(2);
+    } finally {
+      if (original) Object.defineProperty(Intl.DateTimeFormat.prototype, "formatRange", original);
+    }
+  });
+
   it("renders one card per slice entry", () => {
     const { getByText } = render(
       <ConfigurableDashboard id="app:1" initial={slice} raw={raw} apps={[{ id: "1", name: "Alpha" }]} />

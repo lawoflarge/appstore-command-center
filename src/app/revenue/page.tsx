@@ -142,7 +142,7 @@ export default async function Revenue({ searchParams }: { searchParams?: Promise
 
   return (
     <main>
-      <Nav />
+      <Nav asOf={now} />
       <h1 className="mb-1 text-2xl font-bold tracking-tight">Revenue</h1>
       <p className="mb-5 text-xs text-[var(--ink-2)]">
         Total revenue across every app — AdMob ads, App Store in-app purchases &amp; subscriptions,

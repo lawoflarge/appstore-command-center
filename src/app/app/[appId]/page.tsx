@@ -20,7 +20,7 @@ export default async function AppDetail({ params }: { params: Promise<{ appId: s
   const apps = [{ id: appId, name: meta?.name ?? appId }];
   return (
     <main>
-      <Nav />
+      <Nav asOf={raw.today} />
       <h1 className="mb-5 text-2xl font-bold tracking-tight">{meta?.name ?? appId}</h1>
       <ConfigurableDashboard id={`app:${appId}`} initial={slice} raw={raw} apps={apps} />
     </main>

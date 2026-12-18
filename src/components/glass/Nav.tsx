@@ -10,7 +10,7 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(href + "/");
 }
 
-export function Nav() {
+export function Nav({ asOf }: { asOf?: string }) {
   const pathname = usePathname() ?? "/";
   return (
     <nav className="glass mb-6 flex flex-wrap gap-1 p-2 text-sm">
@@ -28,7 +28,7 @@ export function Nav() {
         );
       })}
       <span className="ml-auto flex items-center">
-        <RefreshButton />
+        <RefreshButton asOf={asOf} />
       </span>
     </nav>
   );
