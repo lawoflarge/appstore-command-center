@@ -14,3 +14,21 @@ test("mergeReviews dedupes by id keeping newest mapping", () => {
   expect(mergeReviews(a, b)).toHaveLength(1);
   expect(mergeReviews(a, b)[0].responded).toBe(true);
 });
+
+test("a full snapshot archives missing reviews without losing them, and relists a returning review", () => {
+  const [a, b] = mapReviews(raw);
+  const next = mergeReviews([a, b], [b]);
+  expect(next).toEqual([{ ...a, archived: true }, b]);
+  expect(mergeReviews(next, [a, b])).toEqual([a, b]);
+  expect(a).not.toHaveProperty("archived");
+});
+
+test("incomplete or duplicate rows cannot be treated as a full snapshot", () => {
+  for (const corrupt of [
+    [...raw, raw[0]], [{ ...raw[0], relationships: {} }],
+    [{ ...raw[1], attributes: { ...raw[1].attributes, rating: 6 } }],
+    [{ ...raw[1], attributes: { ...raw[1].attributes, createdDate: "bad" } }],
+    [{ ...raw[1], attributes: { ...raw[1].attributes, createdDate: "July 1, 2025" } }],
+    [{ ...raw[1], attributes: { ...raw[1].attributes, createdDate: "2026-02-31T12:00:00+02:00" } }],
+  ]) expect(() => mapReviews(corrupt)).toThrow(/review/i);
+});

@@ -82,7 +82,7 @@ it("orders reviews by instant and shows the Berlin date even with mixed offsets"
     review("a", "Later", "2026-10-04T23:30:00-07:00"),
     review("b", "Earlier", "2026-10-05T00:00:00+09:00"),
   ]);
-  render(await ReviewsPage());
+  render(await ReviewsPage({}));
   expect(screen.getAllByText(/^(Later|Earlier)$/).map((el) => el.textContent)).toEqual(["Later", "Earlier"]);
   expect(screen.getByText("Later").parentElement).toHaveTextContent("2026-10-05");
   expect(screen.getByText("Earlier").parentElement).toHaveTextContent("2026-10-04");
@@ -92,9 +92,9 @@ it("keeps a newly appended review when more than 20 older records are stored", a
   const old = Array.from({ length: 20 }, (_, i) =>
     review(String(i), "Old " + i, "2026-10-05T00:00:00+09:00"));
   records.set("data/100/reviews.json", [...old, review("z", "Newest", "2026-10-04T23:30:00-07:00")]);
-  render(await ReviewsPage());
+  render(await ReviewsPage({}));
   expect(screen.getByText("Newest")).toBeInTheDocument();
-  expect(screen.getAllByText(/^Old /)).toHaveLength(19);
+  expect(screen.getAllByText(/^Old /)).toHaveLength(20);
 });
 
 it("reviews page hides a transferred app's reviews from before its countFrom", async () => {
@@ -103,7 +103,7 @@ it("reviews page hides a transferred app's reviews from before its countFrom", a
     review("b", "Previous owner review", "2026-10-04T10:00:00-07:00"),
     review("c", "Post transfer review", "2026-10-05T08:00:00-07:00"),
   ]);
-  render(await ReviewsPage());
+  render(await ReviewsPage({}));
   expect(screen.getByText("Own old review")).toBeInTheDocument();
   expect(screen.getByText("Post transfer review")).toBeInTheDocument();
   expect(screen.queryByText("Previous owner review")).toBeNull();
@@ -148,4 +148,58 @@ it("revenue page does not let a transferred app awaiting its first report block 
   render(await RevenuePage({ searchParams: Promise.resolve({}) }));
   const monthly = JSON.parse(screen.getByTestId("monthly").textContent!);
   expect(monthly.forecast).toMatchObject({ appleThrough: "2026-10-08", appleDays: 8 });
+});
+
+it("identifies each app, keeps its historical reviews separate and escapes feedback", async () => {
+  const instant = "2026-10-05T13:00:00Z";
+  records.set("data/100/reviews.json", [
+    { ...review("1", "<b>Useful</b>", instant), reviewer: "private reviewer" },
+    { ...review("2", "No longer listed", instant), archived: true },
+  ]);
+  records.set("data/200/reviews.json", [review("3", "Fine", instant)]);
+  const { container } = render(await ReviewsPage({}));
+  expect(screen.getByRole("link", { name: "Own App" })).toHaveAttribute("href", "/app/100");
+  expect(screen.getByRole("link", { name: "Transferred App" })).toHaveAttribute("href", "/app/200");
+  expect(screen.getByText("<b>Useful</b>")).toBeInTheDocument();
+  expect(container.innerHTML).not.toContain("private reviewer");
+  expect(screen.queryByText("No longer listed")).toBeNull();
+  expect(screen.getByText("All (2)")).toBeInTheDocument();
+  expect(screen.getByText("Archived (1)")).toBeInTheDocument();
+});
+
+it("combines the app, star and reply filters and flags a failed review sync", async () => {
+  const instant = "2026-10-05T13:00:00Z";
+  records.set("data/run-status.json", { perApp: { "100": { reviews: { ok: false } } } });
+  records.set("data/100/reviews.json", [
+    { ...review("1", "Crashes", instant), rating: 1 },
+    { ...review("2", "Already answered", instant), rating: 2, responded: true },
+    { ...review("3", "Very good", instant), rating: 4 },
+  ]);
+  records.set("data/200/reviews.json", [{ ...review("4", "Other app", instant), rating: 3 }]);
+  render(await ReviewsPage({ searchParams: Promise.resolve({ app: "100", view: "unanswered", low: "1" }) }));
+  expect(screen.getByText("Crashes")).toBeInTheDocument();
+  expect(screen.queryByText(/Already answered|Very good|Other app/)).toBeNull();
+  expect(screen.getByText(/last review sync failed/i)).toBeInTheDocument();
+  expect(screen.getByText("Unanswered (1)")).toBeInTheDocument();
+  expect(screen.getByText("All (2)")).toBeInTheDocument();
+});
+
+it("does not allow a query to expose unlisted apps or prior ownership in the archive", async () => {
+  records.set("data/200/reviews.json", [
+    { ...review("1", "Prior owner", "2026-10-04T22:00:00Z"), archived: true },
+    { ...review("2", "Previously listed", "2026-10-05T08:00:00Z"), archived: true },
+  ]);
+  records.set("data/300/reviews.json", [{ ...review("3", "Hidden", "2026-10-05T08:00:00Z"), archived: true }]);
+  render(await ReviewsPage({ searchParams: Promise.resolve({ app: "300", view: "archived" }) }));
+  expect(screen.getByText("Previously listed")).toBeInTheDocument();
+  expect(screen.queryByText(/Prior owner|Hidden/)).toBeNull();
+});
+
+it("updates both controls when navigating back to the full portfolio", async () => {
+  const { rerender } = render(await ReviewsPage({ searchParams: Promise.resolve({ app: "200", low: "1" }) }));
+  expect(screen.getByRole("combobox")).toHaveValue("200");
+  expect(screen.getByRole("checkbox")).toBeChecked();
+  rerender(await ReviewsPage({}));
+  expect(screen.getByRole("combobox")).toHaveValue("");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
 });

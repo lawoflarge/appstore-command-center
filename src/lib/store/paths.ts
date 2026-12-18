@@ -71,7 +71,12 @@ export interface AdMobReportCoverage {
 export interface KickbacksDay { day: string; earningsUsd: number; earningsEur: number; lifetimeUsd?: number; lifetimeEur?: number; rateUsd?: number; updatedMs?: number; }
 export interface AnalyticsDay { day: string; impressions: number; pageViews: number; downloads: number; downloadsPending?: true; sessions: number; activeDevices: number; deletions: number; crashes: number; bySource: Record<string, number>; }
 export interface RatingPoint { day: string; byCountry: Record<string, { avg: number; count: number }>; avg: number; count: number; }
-export interface Review { id: string; rating: number; title: string; body: string; reviewer: string; territory: string; createdDate: string; responded: boolean; }
+export interface Review {
+  id: string; rating: number; title: string; body: string; reviewer: string;
+  territory: string; createdDate: string; responded: boolean;
+  /** Previously saved, absent from the last complete App Store Connect response. */
+  archived?: true;
+}
 export interface KeywordRank { day: string; term: string; country: string; rank: number | null; }
 export interface AppMeta { appId: string; name: string; bundleId: string; sku: string; firstSeen: string; hidden: boolean; archived: boolean; releases: { version: string; date: string }[]; }
 // countFrom (YYYY-MM-DD, inclusive): the first day this app counts in ANY metric. Set by hand for

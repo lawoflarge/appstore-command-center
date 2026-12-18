@@ -440,3 +440,16 @@ test("countFrom: intelligence ignores pre-cutoff rows already sitting in the sto
   // A review merge rewrites reviews.json; a stale pre-cutoff review must not survive it.
   expect(store.fs.get("data/1/reviews.json").map((r: any) => r.id)).toEqual(["new"]);
 });
+
+test("failed review collection keeps the last snapshot, a verified empty one archives it", async () => {
+  const store = memStore();
+  const day = "2026-05-18";
+  const review = { id: "present", createdDate: day, rating: 2, responded: false };
+  store.fs.set("data/1/reviews.json", [review]);
+  await runDailyCollection({ day, store, deps: okDeps({ collectReviews: async () => { throw new Error("truncated"); } }) });
+  expect(store.fs.get("data/1/reviews.json")).toEqual([review]);
+  expect(store.fs.get("data/run-status.json").perApp["1"].reviews.ok).toBe(false);
+  await runDailyCollection({ day, store, deps: okDeps() });
+  expect(store.fs.get("data/1/reviews.json")).toEqual([{ ...review, archived: true }]);
+  expect(store.fs.get("data/run-status.json").perApp["1"].reviews).toMatchObject({ ok: true, rows: 0 });
+});
