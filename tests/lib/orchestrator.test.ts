@@ -1,7 +1,32 @@
 import { test, expect, vi } from "vitest";
-import { runDailyCollection } from "@/lib/orchestrator";
+import { mergeAnalyticsDay, runDailyCollection } from "@/lib/orchestrator";
 import { runIntelligence } from "@/lib/intelligence/engine";
 import { makeStore } from "@/lib/store/store";
+
+test("daily merges only keep traffic splits from a single matching Discovery revision", () => {
+  const row = (impressions: number, pageViews: number, source: string) => ({
+    day: "2026-06-02", impressions, pageViews, downloads: 0,
+    sessions: 0, activeDevices: 0, deletions: 0, crashes: 0, bySource: {},
+    trafficBySource: { [source]: { impressions, pageViews } },
+  });
+  const prior = row(120, 25, "App Store browse");
+  const downloadOnly = { ...row(0, 0, "Web referrer"), downloads: 6, trafficBySource: undefined };
+  expect(mergeAnalyticsDay(prior, downloadOnly)).toMatchObject({
+    impressions: 120, pageViews: 25, downloads: 6, trafficBySource: prior.trafficBySource,
+  });
+  const next = row(100, 19, "App Store search");
+  expect(mergeAnalyticsDay(prior, next).trafficBySource).toEqual(next.trafficBySource);
+  const partial = mergeAnalyticsDay(prior, row(100, 0, "App Store search"));
+  expect(partial).toMatchObject({ impressions: 100, pageViews: 25 });
+  expect(partial.trafficBySource).toBeUndefined();
+  // An inconsistent incoming split must not become valid by coincidence after fallback.
+  expect(mergeAnalyticsDay(prior, { ...next, pageViews: 0,
+    trafficBySource: row(100, 25, "App Store search").trafficBySource,
+  }).trafficBySource).toBeUndefined();
+  expect(mergeAnalyticsDay(prior, row(0, 30, "App referrer")).trafficBySource).toBeUndefined();
+  expect(mergeAnalyticsDay(prior, { ...next, trafficBySource: undefined }).trafficBySource).toBeUndefined();
+  expect(mergeAnalyticsDay({ ...prior, pageViews: 20 }, downloadOnly).trafficBySource).toBeUndefined();
+});
 
 function memStore() {
   const fs = new Map<string, any>();

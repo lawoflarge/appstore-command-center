@@ -69,3 +69,18 @@ test("never reuse a snapshot from a different transfer window", async () => {
   expect(currentInsights(transferred, config("2026-07-15")).apps).toEqual({});
   expect(currentInsights(transferred, ownership).apps["1"].forecast.projected).toBe(24);
 });
+
+test("a cached diagnosis cannot blame a later release or assume there was none", async () => {
+  const cached = await snapshot();
+  const app = cached.apps["1"];
+  for (const cause of ["No release nearby", "Near the 2.0 release (2026-07-18)"]) {
+    app.anomaly = {
+      appId: "1", day: "2026-07-17", value: 8, baseline: 18, metric: "downloads",
+      direction: "drop", z: -3, nearRelease: true, cause,
+    };
+    const seen = currentInsights(cached, config()).apps["1"].anomaly!;
+    expect(seen.cause).not.toMatch(/no release|2\.0/i);
+    expect(seen.nearRelease).toBe(false);
+    expect(app.anomaly.cause).toBe(cause);
+  }
+});

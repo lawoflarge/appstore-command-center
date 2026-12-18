@@ -1,5 +1,36 @@
 import type { AnalyticsDay } from "@/lib/store/paths";
 
+// Keep category names only. Apple can add new values, and Source Info may
+// contain referrer or campaign details that do not belong in this breakdown.
+const SOURCE_TYPES = new Set([
+  "App Store search", "App Store browse", "App referrer", "Web referrer",
+  "Institutional purchase", "Unavailable",
+]);
+
+type TrafficDay = Pick<AnalyticsDay, "impressions" | "pageViews" | "trafficBySource">;
+
+export function reconciledTraffic(row: TrafficDay): AnalyticsDay["trafficBySource"] {
+  const split = row.trafficBySource;
+  if (!split || (!row.impressions && !row.pageViews) ||
+      !Number.isSafeInteger(row.impressions) || !Number.isSafeInteger(row.pageViews)) return;
+  let impressions = 0, pageViews = 0;
+  for (const [source, counts] of Object.entries(split)) {
+    if (!SOURCE_TYPES.has(source) || !counts ||
+        !Number.isSafeInteger(counts.impressions) || counts.impressions < 0 ||
+        !Number.isSafeInteger(counts.pageViews) || counts.pageViews < 0) return;
+    impressions += counts.impressions;
+    pageViews += counts.pageViews;
+  }
+  if (impressions === row.impressions && pageViews === row.pageViews) return split;
+}
+
+function reconcileDays(rows: Record<string, AnalyticsDay>) {
+  for (const row of Object.values(rows)) {
+    if (!reconciledTraffic(row)) delete row.trafficBySource;
+  }
+  return rows;
+}
+
 // ASC's analytics CSVs are long-format (one row per dimension combination, value
 // in `Counts`). Two report shapes we care about:
 //   - "App Downloads Standard": has `Download Type` + `Source Type` + `Counts`.
@@ -14,13 +45,11 @@ import type { AnalyticsDay } from "@/lib/store/paths";
 export function parseAnalyticsCsvs(chunks: string[]): Record<string, AnalyticsDay> {
   const acc: Record<string, AnalyticsDay> = {};
   for (const text of chunks) mergeChunkInto(acc, text);
-  return acc;
+  return reconcileDays(acc);
 }
 
 export function parseAnalyticsCsv(text: string): Record<string, AnalyticsDay> {
-  const acc: Record<string, AnalyticsDay> = {};
-  mergeChunkInto(acc, text);
-  return acc;
+  return parseAnalyticsCsvs([text]);
 }
 
 export interface AnalyticsCsvGroup { report: string; processingDate: string; segments: string[] }
@@ -58,7 +87,7 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
   for (const row of Object.values(acc)) {
     if (row.day > downloadsThrough && !row.downloads) row.downloadsPending = true;
   }
-  return acc;
+  return reconcileDays(acc);
 }
 
 function mergeDayInto(acc: Record<string, AnalyticsDay>, d: AnalyticsDay): void {
@@ -67,6 +96,16 @@ function mergeDayInto(acc: Record<string, AnalyticsDay>, d: AnalyticsDay): void 
   t.pageViews += d.pageViews;
   t.downloads += d.downloads;
   for (const [src, n] of Object.entries(d.bySource)) t.bySource[src] = (t.bySource[src] ?? 0) + n;
+  for (const [source, counts] of Object.entries(d.trafficBySource ?? {})) {
+    const bucket = trafficBucket(t, source);
+    bucket.impressions += counts.impressions;
+    bucket.pageViews += counts.pageViews;
+  }
+}
+
+function trafficBucket(day: AnalyticsDay, source: string) {
+  day.trafficBySource ??= {};
+  return (day.trafficBySource[source] ??= { impressions: 0, pageViews: 0 });
 }
 
 function mergeChunkInto(acc: Record<string, AnalyticsDay>, text: string): void {
@@ -85,20 +124,22 @@ function mergeChunkInto(acc: Record<string, AnalyticsDay>, text: string): void {
   for (let i = 1; i < lines.length; i++) {
     const cells = splitLine(lines[i], delim);
     const day = cells[iDate];
-    if (!day) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
     const n = num(cells[iCounts]);
     if (n === 0) continue;
     const d = (acc[day] ??= emptyDay(day));
+    const source = cells[iSource]?.trim();
     if (iDownloadType >= 0) {
       if (cells[iDownloadType] === "First-time download") {
         d.downloads += n;
-        const src = iSource >= 0 ? cells[iSource] : "";
-        if (src) d.bySource[src] = (d.bySource[src] ?? 0) + n;
+        if (SOURCE_TYPES.has(source)) d.bySource[source] = (d.bySource[source] ?? 0) + n;
       }
     } else if (iEvent >= 0) {
       const ev = cells[iEvent];
-      if (ev === "Impression") d.impressions += n;
-      else if (ev === "Page view") d.pageViews += n;
+      if (ev !== "Impression" && ev !== "Page view") continue;
+      const metric = ev === "Impression" ? "impressions" : "pageViews";
+      d[metric] += n;
+      if (SOURCE_TYPES.has(source)) trafficBucket(d, source)[metric] += n;
     }
   }
 }

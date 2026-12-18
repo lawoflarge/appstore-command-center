@@ -1,3 +1,4 @@
+import { anomalyDetail } from "./anomaly";
 import type { Insights, AppInsight } from "./engine";
 
 export type Severity = "critical" | "opportunity" | "good";
@@ -30,22 +31,19 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
   if (a.anomaly) {
     const z = Math.abs(a.anomaly.z);
     if (a.anomaly.direction === "drop") {
-      const nearRelease = a.anomaly.nearRelease;
       items.push({
         appId, appName: a.name, kind: "anomaly_drop", severity: "critical",
         title: "Downloads dropped sharply",
-        detail: `${a.anomaly.value.toLocaleString()} vs a baseline of ${Math.round(a.anomaly.baseline).toLocaleString()}. ${a.anomaly.cause}.`,
-        recommendation: nearRelease
-          ? "Downloads fell right after a recent release. Diff that release — a regression or store-listing change is the likely cause."
-          : "No release nearby. Check App Store availability and look for an external cause (seasonality, a lost feature or ASA campaign).",
+        detail: anomalyDetail(a.anomaly),
+        recommendation: "Check storefront availability and compare download sources. Verify when the decline began against the release date.",
         score: 1000 + z * 10,
       });
     } else {
       items.push({
         appId, appName: a.name, kind: "anomaly_spike", severity: "good",
         title: "Downloads spiked",
-        detail: `${a.anomaly.value.toLocaleString()} vs a baseline of ${Math.round(a.anomaly.baseline).toLocaleString()}. ${a.anomaly.cause}.`,
-        recommendation: "Find what drove it (press, a feature, an ASA campaign) and double down while it lasts.",
+        detail: anomalyDetail(a.anomaly),
+        recommendation: "Check which sources and countries gained downloads before repeating a campaign.",
         score: 100 + z,
       });
     }
@@ -62,7 +60,7 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
       detail: a.funnel.message,
       recommendation: byView
         ? "Check downloads by source. Direct installs can bypass the product page."
-        : "Compare search and browse traffic by source before testing a new icon or screenshot.",
+        : "Referral views can arrive without a store impression. Compare search and browse separately before changing the listing.",
       score: 550 + Math.min(400, comparison.baselineDownloads - comparison.downloads),
     });
   }

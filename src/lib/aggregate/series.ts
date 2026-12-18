@@ -266,11 +266,20 @@ function breakdownBySource(card: ChartCard, raw: RawBundle): { key: string; labe
   const key = bucketKey(card, raw.today);
   const perSource = new Map<string, Map<string, number>>();
   for (const appId of apps) {
-    for (const r of raw.analytics[appId] ?? []) {
+    const analytics = raw.analytics[appId] ?? [];
+    // The total falls back to Sales and Trends only for apps with no analytics.
+    // These records have no channel, even when the download count is known.
+    const rows = analytics.length ? analytics : Array.from(appDayMap(card, appId, raw),
+      ([day, downloads]) => ({ day, downloads, downloadsPending: false, bySource: { Unattributed: downloads } }));
+    for (const r of rows) {
       if (r.downloadsPending) continue;
       const day = key(r.day);
       if (!day) continue;
-      for (const [source, v] of Object.entries(r.bySource)) {
+      // Keep undisclosed sources in the chart without attributing them to a known channel.
+      const counts = { ...r.bySource };
+      const missing = r.downloads - Object.values(counts).reduce((sum, n) => sum + n, 0);
+      if (missing > 0) counts.Unattributed = (counts.Unattributed ?? 0) + missing;
+      for (const [source, v] of Object.entries(counts)) {
         if (!perSource.has(source)) perSource.set(source, new Map());
         const m = perSource.get(source)!;
         m.set(day, (m.get(day) ?? 0) + v);

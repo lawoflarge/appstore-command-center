@@ -69,8 +69,13 @@ export interface AdMobReportCoverage {
 // row per day. earningsUsd/lifetimeUsd come from the Kickbacks API; earningsEur/lifetimeEur are
 // the ECB-converted (lib/fx) values written by the data repo's kickbacks-sync collector.
 export interface KickbacksDay { day: string; earningsUsd: number; earningsEur: number; lifetimeUsd?: number; lifetimeEur?: number; rateUsd?: number; updatedMs?: number; }
-export interface AnalyticsDay { day: string; impressions: number; pageViews: number; downloads: number; downloadsPending?: true; sessions: number; activeDevices: number; deletions: number; crashes: number; bySource: Record<string, number>; }
-export interface RatingPoint { day: string; byCountry: Record<string, { avg: number; count: number }>; avg: number; count: number; }
+export interface AnalyticsDay { day: string; impressions: number; pageViews: number; downloads: number; downloadsPending?: true; sessions: number; activeDevices: number; deletions: number; crashes: number; bySource: Record<string, number>;
+  trafficBySource?: Record<string, { impressions: number; pageViews: number }>;
+}
+export interface RatingPoint {
+  day: string; byCountry: Record<string, { avg: number; count: number }>; avg: number; count: number;
+  release?: { version: string; date: string };
+}
 export interface Review {
   id: string; rating: number; title: string; body: string; reviewer: string;
   territory: string; createdDate: string; responded: boolean;
