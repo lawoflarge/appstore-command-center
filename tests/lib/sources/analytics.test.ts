@@ -1,6 +1,6 @@
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { ensureOngoingRequest, parseAnalyticsCsv, parseAnalyticsCsvs, parseAnalyticsGroups } from "@/lib/sources/analytics";
+import { ensureOngoingRequest, parseAnalyticsCsv, parseAnalyticsCsvs, parseAnalyticsGroups, reconciledTraffic } from "@/lib/sources/analytics";
 
 const engagementCsv = readFileSync(__dirname + "/../../fixtures/analytics-app-store-engagement.csv", "utf8");
 const downloadsCsv = readFileSync(__dirname + "/../../fixtures/analytics-app-downloads.csv", "utf8");
@@ -12,6 +12,10 @@ test("parseAnalyticsCsv handles long-format engagement CSV (impressions + page v
     impressions: 1600,
     pageViews: 390,
     downloads: 0,
+    trafficBySource: {
+      "App Store search": { impressions: 1200, pageViews: 300 },
+      "App Store browse": { impressions: 400, pageViews: 90 },
+    },
   });
   expect(days["2026-05-19"]).toMatchObject({
     day: "2026-05-19", impressions: 800, pageViews: 200, downloads: 0,
@@ -66,6 +70,74 @@ test("ensureOngoingRequest reuses existing", async () => {
 // bug: 2026-06-01 showed 26 = 13+13). Per report, each date must come from its newest instance.
 const DL = "App Downloads Standard";
 const ENG = "App Store Discovery and Engagement Standard";
+
+test("Discovery keeps all segments of the newest day and separates referral views from search", () => {
+  const header = "Date,Counts,Event,Source Type,Source Info\n";
+  const groups = [
+    { report: ENG, processingDate: "2026-06-02", segments: [
+      header + "2026-06-01,800,Impression,App Store browse,\n",
+    ] },
+    { report: ENG, processingDate: "2026-06-03", segments: [
+      header + "2026-06-01,40,Impression,App Store search,\n2026-06-01,3,Page view,App referrer,unneeded\n",
+      header + "2026-06-01,20,Impression,App Store search,\n2026-06-01,4,Page view,App Store search,\n",
+    ] },
+    { report: DL, processingDate: "2026-06-02", segments: [
+      "Date,Counts,Download Type,Source Type\n2026-06-01,2,First-time download,Web referrer\n",
+    ] },
+  ];
+  const expected = {
+    impressions: 60, pageViews: 7, downloads: 2, bySource: { "Web referrer": 2 },
+    trafficBySource: {
+      "App Store search": { impressions: 60, pageViews: 4 },
+      "App referrer": { impressions: 0, pageViews: 3 },
+    },
+  };
+  for (const reports of [groups, [...groups].reverse()]) {
+    const row = parseAnalyticsGroups(reports)["2026-06-01"];
+    expect(row).toMatchObject(expected);
+    expect(row.trafficBySource).toEqual(expected.trafficBySource);
+    expect(JSON.stringify(row)).not.toContain("unneeded");
+  }
+});
+
+test.each(["", "  ", "__proto__", "constructor", "toString", "unrecognized vendor"])(
+  "missing or unrecognized source %j keeps totals and suppresses an incomplete traffic split",
+  (source) => {
+    const csv = "Date,Counts,Event,Source Type\n" +
+      "2026-06-01,30,Impression,App Store search\n" +
+      "2026-06-01,2,Page view," + source + "\n" +
+      "2026-06-01,3,Page view,Web referrer\n";
+    const day = parseAnalyticsCsvs([csv,
+      "Date,Counts,Download Type,Source Type\n2026-06-01,4,First-time download," + source + "\n",
+    ])["2026-06-01"];
+    expect(day).toMatchObject({ impressions: 30, pageViews: 5, downloads: 4 });
+    expect(day.trafficBySource).toBeUndefined();
+    expect(Object.keys(day.bySource)).toEqual([]);
+    expect(({} as { pageViews?: number }).pageViews).toBeUndefined();
+  },
+);
+
+test("a missing Source Type column cannot imply zero views from referrals", () => {
+  const day = parseAnalyticsCsvs([
+    "Date,Counts,Event\n2026-06-01,7,Page view\n",
+    "Date,Counts,Event,Source Type\n2026-06-01,4,Impression,App Store browse\n",
+  ])["2026-06-01"];
+  expect(day).toMatchObject({ pageViews: 7, impressions: 4 });
+  expect(day.trafficBySource).toBeUndefined();
+});
+
+test("cached traffic needs safe categories and exact integer counts for both metrics", () => {
+  const search = { impressions: 12, pageViews: 4 };
+  const row = { ...search, trafficBySource: { "App Store search": search } };
+  expect(reconciledTraffic(row)).toEqual(row.trafficBySource);
+  expect(reconciledTraffic({ ...row, impressions: 15 })).toBeUndefined();
+  expect(reconciledTraffic({ ...row, pageViews: 3 })).toBeUndefined();
+  expect(reconciledTraffic({ ...row, trafficBySource: { ["__proto__"]: search } })).toBeUndefined();
+  for (const n of [-1, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+    const bad = { impressions: n, pageViews: 4 };
+    expect(reconciledTraffic({ ...bad, trafficBySource: { "App referrer": bad } })).toBeUndefined();
+  }
+});
 
 test("parseAnalyticsGroups dedupes overlapping daily instances (newest wins per date)", () => {
   const days = parseAnalyticsGroups([

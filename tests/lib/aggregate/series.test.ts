@@ -362,6 +362,28 @@ describe("calendar buckets", () => {
     expect(value({ ...card, viz: "smallMultiples" })).toEqual([{ day: "2026-06-29", value: 60 }]);
   });
 
+  it("uses the same unattributed sales fallback as the total when an app has no analytics", () => {
+    const raw = fakeBundle();
+    const card: ChartCard = { ...baseCard, bucket: "week", appIds: ["1", "2"] };
+    const total = buildSeries(card, raw);
+    expect(total).toEqual({ kind: "area", points: [{ day: "2026-05-18", value: 40 }] });
+    const data = buildSeries({ ...card, viz: "stackedArea", breakdown: "source" }, raw);
+    expect(data).toEqual({ kind: "stackedArea", series: [
+      { key: "Unattributed", label: "Unattributed", points: [{ day: "2026-05-18", value: 40 }] },
+    ] });
+  });
+
+  it("keeps downloads with undisclosed sources without mutating stored rows", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"][0].bySource = {};
+    raw.analytics["1"][1].bySource = { Search: 12, Unattributed: 3 };
+    const data = buildSeries({ ...baseCard, viz: "stackedArea", breakdown: "source", bucket: "week" }, raw);
+    if (data.kind !== "stackedArea") throw new Error();
+    expect(data.series.find(s => s.key === "Unattributed")?.points).toEqual([{ day: "2026-06-29", value: 18 }]);
+    expect(data.series.find(s => s.key === "Search")?.points).toEqual([{ day: "2026-06-29", value: 42 }]);
+    expect(raw.analytics["1"][0].bySource).toEqual({});
+  });
+
   it("omits a pending download report even if source counts are present", () => {
     const raw = calendarBundle();
     raw.analytics["1"][1].downloadsPending = true;

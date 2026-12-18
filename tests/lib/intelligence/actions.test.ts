@@ -37,6 +37,8 @@ test("drop anomaly becomes a critical item with a release-aware recommendation",
   expect(items[0].severity).toBe("critical");
   expect(items[0].appName).toBe("Alpha");
   expect(items[0].recommendation).toContain("release");
+  expect(items[0].recommendation).not.toMatch(/likely cause|regression/i);
+  expect(items[0].detail).toContain("2026-06-01");
 });
 
 test("funnel pvd leak outranks a keyword opportunity which outranks a spike", () => {
@@ -110,6 +112,7 @@ test("drop anomaly with no nearby release produces availability/seasonality reco
   expect(items).toHaveLength(1);
   expect(items[0].kind).toBe("anomaly_drop");
   expect(items[0].recommendation).toContain("availability");
+  expect(items[0].detail + items[0].recommendation).not.toMatch(/No release nearby/i);
 });
 
 test("flat keyword trends are not surfaced", () => {

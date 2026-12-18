@@ -5,7 +5,10 @@ export interface FunnelDiagnosis {
   leak: "impression_to_pageView" | "pageView_to_install" | "none";
   message: string;
   rates: { ipv: number | null; pvd: number | null; baselineIpv: number | null; baselinePvd: number | null };
-  comparison?: { through: string; downloads: number; baselineDownloads: number };
+  comparison?: {
+    through: string; downloads: number; baselineDownloads: number;
+    traffic?: { views: number; impressions: number; priorViews: number; priorImpressions: number };
+  };
 }
 
 // Apple's daily Discovery report can take three days to settle. Report dates
@@ -63,7 +66,11 @@ export function diagnoseFunnel(
   const baselineIpv = ratio(baseline.pageViews, baseline.impressions);
   const baselinePvd = ratio(baseline.downloads, baseline.pageViews);
   const rates = { ipv, pvd, baselineIpv, baselinePvd };
-  const comparison = { through, downloads: today.downloads, baselineDownloads: baseline.downloads };
+  const comparison = {
+    through, downloads: today.downloads, baselineDownloads: baseline.downloads,
+    traffic: { views: today.pageViews, impressions: today.impressions,
+      priorViews: baseline.pageViews, priorImpressions: baseline.impressions },
+  };
   const summary = `Week through ${through}. First downloads went from ${baseline.downloads} to ${today.downloads}.`;
   if (today.downloads + 1 < baseline.downloads) {
     const viewsDrop = drop(today.pageViews, today.impressions, baseline.pageViews, baseline.impressions);

@@ -1,3 +1,5 @@
+import { addAlertContext } from "./alert-context";
+import { releaseContext } from "./anomaly";
 import { countFromMap } from "@/lib/countFrom";
 import { configPath, insightsPath, type Config } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
@@ -18,7 +20,13 @@ export function currentInsights(saved: Insights, config: Config): Insights {
       watches.some((w) => w.term === row.term && w.country === row.country));
     // Older snapshots mixed different calendar windows. Keep their other metrics.
     const funnel = insight.funnel?.comparison ? insight.funnel : pendingFunnel();
-    apps[id] = { ...insight, funnel, opportunities };
+    const anomaly = insight.anomaly;
+    apps[id] = {
+      ...insight, funnel, opportunities,
+      anomaly: anomaly?.cause
+        ? { ...anomaly, ...releaseContext(anomaly.day, anomaly.release ? [anomaly.release] : [], starts[id]) }
+        : anomaly,
+    };
   }
   return { generatedAt: saved.generatedAt, apps };
 }
@@ -26,5 +34,8 @@ export function currentInsights(saved: Insights, config: Config): Insights {
 export async function readInsights(store: Pick<Store, "readJson">, config?: Config) {
   const saved = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
   const settings = config ?? await store.readJson<Config>(configPath(), { apps: {} });
-  return currentInsights(saved, settings);
+  const current = currentInsights(saved, settings);
+  await Promise.all(Object.entries(current.apps).map(([id, insight]) =>
+    addAlertContext(store, id, current.generatedAt, insight)));
+  return current;
 }

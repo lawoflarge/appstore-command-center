@@ -1,30 +1,51 @@
+import { isCalendarDay } from "@/lib/countFrom";
 import { zScore, type Point } from "./baseline";
+
+type Release = { version: string; date: string };
 
 export interface Anomaly {
   appId: string; metric: string; day: string;
   direction: "spike" | "drop"; z: number; value: number; baseline: number; cause: string;
   nearRelease: boolean;
+  weekdayCount?: number;
+  release?: Release;
+}
+
+// Older snapshots inferred causality from releases up to two days in the future.
+// Rebuild the text from dated observations, never from that cached conclusion.
+export function releaseContext(day: string, releases: Release[], countFrom?: string) {
+  const release = releases.filter(r => {
+    if (!isCalendarDay(day) || !isCalendarDay(r?.date) || typeof r.version !== "string" ||
+        (countFrom && r.date < countFrom)) return false;
+    const age = (Date.parse(day) - Date.parse(r.date)) / 86400000;
+    return age >= 0 && age <= 2 && /^\d+(?:\.\d+){0,2}$/.test(r.version);
+  }).sort((a, b) => b.date.localeCompare(a.date))[0];
+  const cause = release
+    ? `Apple lists the ${release.version} release on ${release.date} (Berlin)`
+    : "Release timing is unverified";
+  return { cause, nearRelease: !!release, release };
+}
+
+export function anomalyDetail(a: Anomaly) {
+  const days = a.weekdayCount
+    ? `the previous ${a.weekdayCount} matching weekdays`
+    : "matching weekdays";
+  const baseline = a.baseline.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  const context = releaseContext(a.day, a.release ? [a.release] : []);
+  return `${a.day} had ${a.value.toLocaleString("en-US")} first downloads. The average for ${days} was ${baseline}. ${context.cause}.`;
 }
 
 export function detectAnomalies(input: {
   appId: string; metric: string; series: Point[]; day: string;
-  releases: { version: string; date: string }[];
+  releases: Release[];
 }): Anomaly | null {
   const z = zScore(input.series, input.day);
   if (!z || Math.abs(z.z) < 2.5) return null;
   const value = input.series.find((p) => p.day === input.day)!.value;
-  const direction = z.z < 0 ? "drop" : "spike";
-  const nearRelease = input.releases.find(
-    (r) => Math.abs(daysBetween(r.date, input.day)) <= 2,
-  );
-  const cause = nearRelease
-    ? `Near the ${nearRelease.version} release (${nearRelease.date})`
-    : direction === "drop"
-      ? "No release nearby — check storefront availability / external event"
-      : "Unusual positive movement — check press/feature/ASA";
-  return { appId: input.appId, metric: input.metric, day: input.day, direction, z: z.z, value, baseline: z.baseline, cause, nearRelease: nearRelease !== undefined };
-}
-
-function daysBetween(a: string, b: string): number {
-  return (Date.parse(b) - Date.parse(a)) / 86400000;
+  return {
+    appId: input.appId, metric: input.metric, day: input.day,
+    direction: z.z < 0 ? "drop" : "spike", z: z.z, value,
+    baseline: z.baseline, weekdayCount: z.weekdayCount,
+    ...releaseContext(input.day, input.releases),
+  };
 }
