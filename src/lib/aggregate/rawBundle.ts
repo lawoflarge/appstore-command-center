@@ -56,8 +56,8 @@ export async function loadRawBundle(
     // Then drop anything before the app's countFrom (app transfer, see lib/countFrom.ts): every
     // chart, funnel and breakdown on Glance and the per-app page reads through here.
     sales[id] = onOrAfter(s.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from)
-      .map(({ day, total, byCountry, redownloads, redownloadsByCountry, proceedsUsd, proceedsEur }) =>
-        ({ day, total, byCountry, redownloads, redownloadsByCountry, proceedsUsd, proceedsEur }));
+      .map(({ day, total, byCountry, redownloads, redownloadsByCountry, proceedsUsd, proceedsEur, reportAvailable }) =>
+        ({ day, total, byCountry, redownloads, redownloadsByCountry, proceedsUsd, proceedsEur, reportAvailable }));
     // Older sales reports omitted redownloads. Keep their recovery separate so a
     // missing sales day never becomes a report of zero revenue or zero first installs.
     if (history[id]) {

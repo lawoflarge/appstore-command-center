@@ -1,4 +1,14 @@
-import type { KeywordRank } from "@/lib/store/paths";
+import type { AppConfig, KeywordRank } from "@/lib/store/paths";
+
+type Watch = AppConfig["keywords"][number];
+
+/** A malformed saved watch should not prevent a portfolio refresh. */
+export function keywordWatches(value: unknown): Watch[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((w): w is Watch =>
+    w != null && typeof w.term === "string" && w.term.trim().length > 0 &&
+    typeof w.country === "string" && /^[a-z]{2}$/i.test(w.country));
+}
 
 export interface Opportunity {
   term: string; country: string; rank: number;

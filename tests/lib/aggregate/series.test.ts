@@ -77,6 +77,20 @@ it("one visible rank compares only the same app, term and storefront", () => {
   expect(r).toEqual({ kind: "area", points: [{ day: record.day, value: 3 }], compare: [{ day: record.day, value: 7 }] });
 });
 
+it("compares the same unranked keyword with its own former position", () => {
+  const raw = fakeBundle();
+  const watch = { day: raw.today, term: "game", country: "us", rank: null };
+  const prior = { ...watch, day: "2026-05-15", rank: 7 };
+  raw.keywords["1"] = [watch, { ...prior, country: "ca", rank: 11 }, prior, { ...prior, term: "other", rank: 2 }];
+  raw.keywords["2"] = [{ ...prior, rank: 1 }];
+  const card = { ...baseCard, appIds: "all", metric: "keywordRank", compare: "prevPeriod" } as const;
+  expect(buildSeries(card, raw)).toEqual({
+    kind: "area", points: [], compare: [{ day: raw.today, value: 7 }],
+  });
+  raw.keywords["1"].push({ ...watch, country: "ca" });
+  expect(buildSeries(card, raw)).toEqual({ kind: "area", points: [], compare: [], unranked: [raw.today] });
+});
+
 it("a country split of redownloads never substitutes first-time downloads", () => {
   const raw = fakeBundle();
   Object.assign(raw.sales["1"][0], { redownloadsByCountry: { CA: 1 } });
@@ -224,5 +238,187 @@ describe("buildSeries — compare=prevPeriod", () => {
     const r = buildSeries(card, fakeBundle());
     if (r.kind !== "area") throw new Error();
     expect(Array.isArray(r.compare)).toBe(true);
+  });
+});
+
+describe("calendar buckets", () => {
+  const analytics = (day: string, value: number) => ({
+    day, impressions: value, pageViews: value, downloads: value, bySource: { Search: value },
+    sessions: 0, activeDevices: 0, deletions: 0, crashes: 0,
+  });
+
+  function calendarBundle(): RawBundle {
+    const raw = fakeBundle();
+    raw.today = "2026-07-01";
+    raw.analytics["1"] = [
+      analytics("2026-06-29", 10), analytics("2026-06-30", 20), analytics("2026-07-01", 30),
+    ];
+    return raw;
+  }
+
+  it("uses Monday weeks and month boundaries while preserving provider days", () => {
+    const raw = calendarBundle();
+    const card = { ...baseCard, viz: "bar", metric: "impressions" } as const;
+    expect(buildSeries({ ...card, bucket: "week" }, raw)).toEqual({
+      kind: "bar", points: [{ day: "2026-06-29", value: 60 }],
+    });
+    expect(buildSeries({ ...card, bucket: "month" }, raw)).toEqual({
+      kind: "bar", points: [{ day: "2026-06-25", value: 30 }, { day: "2026-07-01", value: 30 }],
+    });
+    expect(buildSeries(card, raw)).toEqual({
+      kind: "bar", points: [
+        { day: "2026-06-29", value: 10 }, { day: "2026-06-30", value: 20 }, { day: "2026-07-01", value: 30 },
+      ],
+    });
+  });
+
+  it("clips calendar weeks to the chosen range without inventing missing weeks", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"].push(analytics("2026-06-01", 100), analytics("2026-06-03", 2), analytics("2026-07-02", 200));
+    expect(buildSeries({ ...baseCard, range: "30d", bucket: "week" }, raw)).toEqual({
+      kind: "area", points: [{ day: "2026-06-02", value: 2 }, { day: "2026-06-29", value: 60 }],
+    });
+  });
+
+  it.each([
+    ["2026-03-28", "2026-03-29T21:59:59Z", "2026-03-29T22:00:00Z", "2026-03-30"],
+    ["2026-10-24", "2026-10-25T22:59:59Z", "2026-10-25T23:00:00Z", "2026-10-26"],
+  ])("groups Berlin review instants over the clock change after %s", (sat, before, after, monday) => {
+    const raw = calendarBundle();
+    raw.today = monday;
+    raw.reviews["1"] = [
+      { id: "0", createdDate: sat, responded: true },
+      { id: "1", createdDate: before, responded: true },
+      { id: "2", createdDate: after, responded: true },
+      { id: "3", createdDate: monday, responded: false },
+    ];
+    const result = buildSeries({ ...baseCard, bucket: "week", metric: "responseRate" }, raw);
+    if (result.kind !== "area") throw new Error();
+    expect(result.points.map(p => p.value)).toEqual([1, 0.5]);
+    expect(result.points[1].day).toBe(monday);
+  });
+
+  it("combines counts before dividing and skips unreported downloads", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"][0].downloads = 9;
+    raw.analytics["1"][1].downloads = 0;
+    raw.analytics["1"][2].downloadsPending = true;
+    raw.analytics["2"] = [{ ...analytics("2026-07-01", 70), downloads: 1 }];
+    const card = { ...baseCard, metric: "convPageToInstall", bucket: "week", appIds: "all" } as const;
+    expect(buildSeries(card, raw)).toEqual({ kind: "area", points: [{ day: "2026-06-29", value: 0.1 }] });
+    const lines = buildSeries({ ...card, viz: "multiLine" }, raw);
+    if (lines.kind !== "multiLine") throw new Error();
+    expect(lines.series.map(s => s.points.map(p => p.value))).toEqual([[0.3], [1 / 70]]);
+  });
+
+  it("uses each app's last rating snapshot and weights by its ending count", () => {
+    const raw = calendarBundle();
+    raw.ratings["1"] = [{ day: raw.today, count: 8, avg: 4 }, { day: "2026-06-29", count: 5, avg: 2 }];
+    raw.ratings["2"] = [{ day: "2026-06-30", count: 2, avg: 5 }, { day: raw.today, count: 0, avg: 0 }];
+    const card = { ...baseCard, appIds: "all", bucket: "week" } as const;
+    expect(buildSeries({ ...card, metric: "ratingsCount" }, raw)).toEqual({
+      kind: "area", points: [{ day: "2026-06-29", value: 10 }],
+    });
+    expect(buildSeries({ ...card, metric: "avgRating" }, raw)).toEqual({
+      kind: "area", points: [{ day: "2026-06-29", value: 4.2 }],
+    });
+  });
+
+  it("uses the last rank per app, term and country, including an unranked last check", () => {
+    const raw = calendarBundle();
+    const rank = { term: "game", country: "us", rank: 7, day: "2026-06-29" };
+    raw.keywords["1"] = [
+      { ...rank, day: "2026-07-01", rank: 5 }, rank, { ...rank, country: "ca" },
+      { ...rank, day: "2026-06-30", country: "ca", rank: null },
+    ];
+    expect(buildSeries({ ...baseCard, metric: "keywordRank", bucket: "week" }, raw)).toEqual({
+      kind: "area", points: [{ day: "2026-06-29", value: 5 }],
+    });
+  });
+
+  it("groups breakdowns and small multiples using the same period starts", () => {
+    const raw = calendarBundle();
+    raw.sales["1"] = raw.sales["1"].map((r, i) => ({ ...r, day: raw.analytics["1"][i].day }));
+    const card = { ...baseCard, viz: "stackedArea", bucket: "week" } as const;
+    const value = (config: ChartCard) => {
+      const data = buildSeries(config, raw);
+      if (!("series" in data)) throw new Error();
+      return data.series[0].points;
+    };
+    expect(value({ ...card, breakdown: "source" })).toEqual([{ day: "2026-06-29", value: 60 }]);
+    expect(value({ ...card, breakdown: "country" })).toEqual([{ day: "2026-06-29", value: 36 }]);
+    expect(value({ ...card, viz: "smallMultiples" })).toEqual([{ day: "2026-06-29", value: 60 }]);
+  });
+
+  it("omits a pending download report even if source counts are present", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"][1].downloadsPending = true;
+    raw.analytics["1"][1].bySource = { Search: 500, Web: 200 };
+    const data = buildSeries({ ...baseCard, viz: "stackedArea", breakdown: "source", bucket: "week" }, raw);
+    expect(data).toEqual({ kind: "stackedArea", series: [
+      { key: "Search", label: "Search", points: [{ day: "2026-06-29", value: 40 }] },
+    ] });
+  });
+
+  it("distinguishes confirmed zero downloads from pending rows and missing reports", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"] = [
+      { ...analytics("2026-06-30", 25), downloads: 0 },
+      { ...analytics(raw.today, 4), downloads: 0, downloadsPending: true },
+    ];
+    expect(buildSeries(baseCard, raw)).toEqual({ kind: "area", points: [{ day: "2026-06-30", value: 0 }] });
+    expect(buildSeries({ ...baseCard, metric: "crashes" }, raw)).toEqual({ kind: "area", points: [] });
+    raw.analytics["1"] = [{ ...analytics(raw.today, 0), downloads: 7 }];
+    expect(buildSeries({ ...baseCard, metric: "impressions" }, raw)).toEqual({ kind: "area", points: [] });
+    raw.ratings["1"] = [{ day: raw.today, count: 0, avg: 0 }];
+    expect(buildSeries({ ...baseCard, metric: "ratingsCount" }, raw)).toEqual({ kind: "area", points: [] });
+  });
+
+  it("aligns prior days before grouping, even across a partial first month", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"].push(analytics("2026-06-17", 500), analytics("2026-06-18", 2),
+      analytics("2026-06-23", 3), analytics("2026-06-24", 8));
+    expect(buildSeries({ ...baseCard, compare: "prevPeriod", bucket: "month" }, raw)).toEqual({
+      kind: "area", points: [{ day: "2026-06-25", value: 30 }, { day: "2026-07-01", value: 30 }],
+      compare: [{ day: "2026-06-25", value: 5 }, { day: "2026-07-01", value: 8 }],
+    });
+  });
+
+  it("keeps the calendar heatmap daily and a funnel range-wide for old saved cards", () => {
+    const raw = calendarBundle();
+    for (const viz of ["heatmap", "funnel"] as const) {
+      expect(buildSeries({ ...baseCard, viz, bucket: "week" }, raw)).toEqual(buildSeries({ ...baseCard, viz }, raw));
+    }
+  });
+
+  it("uses the last available active-device snapshot for each app", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"][0].activeDevices = 8;
+    raw.analytics["1"][2].activeDevices = 4;
+    raw.analytics["2"] = [{ ...analytics("2026-06-30", 30), activeDevices: 3 }];
+    expect(buildSeries({ ...baseCard, appIds: "all", metric: "activeDevices", bucket: "week" }, raw)).toEqual({
+      kind: "area", points: [{ day: "2026-06-29", value: 7 }],
+    });
+  });
+
+  it("does not offer an artificial period before all available history", () => {
+    expect(buildSeries({ ...baseCard, range: "all", compare: "prevPeriod", bucket: "month" }, calendarBundle())).toEqual({
+      kind: "area", points: [{ day: "2026-06-01", value: 30 }, { day: "2026-07-01", value: 30 }],
+    });
+  });
+
+  it("weights each aligned prior group by impressions across the year boundary", () => {
+    const raw = calendarBundle();
+    raw.today = "2027-01-03";
+    raw.analytics["1"] = [
+      { ...analytics("2026-12-21", 100), pageViews: 9 },
+      { ...analytics("2026-12-24", 10), pageViews: 2 },
+      { ...analytics("2026-12-31", 1), pageViews: 1 },
+      { ...analytics("2027-01-01", 99), pageViews: 9 },
+    ];
+    const card = { ...baseCard, metric: "convImpressionToPage", bucket: "week", compare: "prevPeriod" } as const;
+    expect(buildSeries(card, raw)).toEqual({
+      kind: "area", points: [{ day: "2026-12-28", value: 0.1 }], compare: [{ day: "2026-12-28", value: 0.1 }],
+    });
   });
 });

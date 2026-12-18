@@ -6,6 +6,7 @@ import {
 } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
+import { keywordWatches } from "@/lib/intelligence/keywords";
 import type { FunnelStage } from "@/lib/intelligence/funnel";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
@@ -76,15 +77,21 @@ function recentMonthStarts(day: string): string[] {
 // (rolling-window days can spill across the boundary) so a day is never double-counted, and to
 // the app's countFrom (app transfer) so anomaly / funnel / forecast never see an earlier day.
 async function buildIntelInputsFromStore(
-  store: Store, apps: AppMeta[], day: string, cf: CountFromMap,
+  store: Store, apps: AppMeta[], day: string, cf: CountFromMap, config: Config,
 ): Promise<AppInput[]> {
   const months = recentMonthStarts(day);
   return Promise.all(apps.map(async (a) => {
     const files = await Promise.all(
       months.map((m) => store.readJson<AnalyticsDay[]>(analyticsPath(a.appId, m), [])));
-    const analytics = onOrAfter(files.flatMap((rows, i) => rowsInMonth(rows, months[i])), cf[a.appId]);
-    const keywords = onOrAfter(await store.readJson<KeywordRank[]>(keywordsPath(a.appId, day), []), cf[a.appId]);
-    return buildAppInput(a, analytics, keywords);
+    const analytics = onOrAfter(files.flatMap((rows, i) => rowsInMonth(rows, months[i])), cf[a.appId])
+      .filter((row) => row.day <= day);
+    const watches = keywordWatches(config.apps[a.appId]?.keywords);
+    const rankFiles = watches.length ? await Promise.all(
+      months.map((m) => store.readJson<KeywordRank[]>(keywordsPath(a.appId, m), []))) : [];
+    const ranks = rankFiles.flatMap((rows, i) => rowsInMonth(rows, months[i]));
+    const keywords = onOrAfter(ranks, cf[a.appId]).filter((rank) =>
+      watches.some((w) => w.country === rank.country && w.term === rank.term));
+    return { ...buildAppInput(a, analytics, keywords), countFrom: cf[a.appId] };
   }));
 }
 
@@ -254,7 +261,7 @@ export async function runDailyCollection(input: {
   // batch run converge on the same insights.
   if (runIntel) {
     try {
-      const intelInputs = await buildIntelInputsFromStore(store, allApps, day, cf);
+      const intelInputs = await buildIntelInputsFromStore(store, allApps, day, cf, config);
       const insights = await deps.runIntelligence({ day, apps: intelInputs });
       await store.writeJson(insightsPath(), insights, `data: insights ${day}`);
       // Mark success explicitly — without it, a stale failed mark (and its error string)

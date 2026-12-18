@@ -1,10 +1,11 @@
 "use client";
 import { AreaChart, Area as A, XAxis, YAxis, Tooltip, ResponsiveContainer, Line } from "recharts";
 import type { SeriesData } from "@/lib/dashboards/types";
+import { comparisonRows } from "@/lib/aggregate/series";
+import { isolatedDot } from "./isolatedDot";
 
 export function Area({ data }: { data: Extract<SeriesData, { kind: "area" }> }) {
-  const compareMap = new Map((data.compare ?? []).map((p) => [p.day, p.value]));
-  const rows = data.points.map((p) => ({ day: p.day, value: p.value, compare: compareMap.get(p.day) }));
+  const rows = comparisonRows(data);
   return (
     <ResponsiveContainer width="100%" height={220}>
       <AreaChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
@@ -18,9 +19,11 @@ export function Area({ data }: { data: Extract<SeriesData, { kind: "area" }> }) 
         <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} width={36} />
         <Tooltip />
         {data.compare && (
-          <Line type="monotone" dataKey="compare" stroke="var(--ink-2)" strokeDasharray="4 3" strokeWidth={1.5} dot={false} />
+          <Line type="monotone" dataKey="compare" name="Previous" stroke="var(--ink-2)" strokeDasharray="4 3" strokeWidth={1.5}
+            dot={rows.length > data.compare.length ? isolatedDot : false} />
         )}
-        <A type="monotone" dataKey="value" stroke="var(--accent)" strokeWidth={2.5} fill="url(#g-area)" />
+        <A type="monotone" dataKey="value" name="Current" stroke="var(--accent)" strokeWidth={2.5} fill="url(#g-area)"
+          dot={rows.length > data.points.length ? isolatedDot : false} />
       </AreaChart>
     </ResponsiveContainer>
   );

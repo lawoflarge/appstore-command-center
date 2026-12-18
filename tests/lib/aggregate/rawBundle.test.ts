@@ -29,6 +29,26 @@ test("the default dashboard includes the first tracked month and sends only char
   expect(raw.ratings["1"]).toEqual([{ day: "2026-03-16", avg: 4, count: 5 }]);
 });
 
+test("the dashboard keeps a confirmed sales zero separate from an unverified placeholder", async () => {
+  const sale = { total: 0, redownloads: 0, byCountry: {}, proceedsUsd: 0 };
+  const store = makeStore({
+    get: async () => null, put: async () => {},
+    snapshot: async () => new Map<string, unknown>([
+      ["data/1/sales/2026-03.json", [
+        { ...sale, day: "2026-03-16" }, { ...sale, day: "2026-03-17", reportAvailable: true },
+      ]],
+    ]),
+  }, { cacheReads: true });
+  const raw = await loadRawBundle(store, ["1"], "2026-03-18", 1);
+  expect(raw.sales["1"][1].reportAvailable).toBe(true);
+  for (const metric of ["downloads", "proceedsUsd", "redownloads"] as const) {
+    expect(buildSeries({
+      id: "c", title: "Test", metric, appIds: ["1"], viz: "area",
+      range: "7d", bucket: "day", breakdown: "none", compare: "none",
+    }, raw)).toEqual({ kind: "area", points: [{ day: "2026-03-17", value: 0 }] });
+  }
+});
+
 test("historical redownloads fill legacy gaps without changing first downloads or revenue", async () => {
   const sale = { day: "2026-03-03", total: 12, byCountry: { US: 12 }, redownloads: 0, proceedsUsd: 3 };
   const sales = [

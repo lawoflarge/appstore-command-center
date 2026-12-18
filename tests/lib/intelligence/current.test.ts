@@ -1,0 +1,58 @@
+import { expect, test } from "vitest";
+import { runIntelligence } from "@/lib/intelligence/engine";
+import { currentInsights } from "@/lib/intelligence/current";
+import type { Config } from "@/lib/store/paths";
+
+const current = { term: "meter", country: "us" };
+const config = (countFrom?: string): Config => ({
+  apps: { "1": { hidden: false, archived: false, keywords: [current], countFrom } },
+});
+
+async function snapshot(countFrom?: string) {
+  const day = "2026-07-17";
+  const funnel = { impressions: 0, pageViews: 0, downloads: 0 };
+  return runIntelligence({
+    day,
+    apps: [{
+      appId: "1", name: "One", countFrom, releases: [],
+      downloads: [{ day, value: 3 }], funnelToday: funnel, funnelBaseline: funnel,
+      keywords: [
+        { ...current, day, rank: 10 },
+        { ...current, country: "ca", day, rank: 11 },
+        { ...current, term: "removed", day, rank: 12 },
+      ],
+    }],
+  });
+}
+
+test("a cached recommendation disappears immediately when a watch changes", async () => {
+  const cached = await snapshot();
+  const shown = currentInsights(cached, config());
+  expect(shown.apps["1"].opportunities).toEqual([{ ...current, rank: 10, trend: "flat" }]);
+  expect(cached.apps["1"].opportunities).toHaveLength(3);
+  expect(currentInsights(cached, { apps: {} }).apps["1"].opportunities).toEqual([]);
+});
+
+test("invalid saved watch entries do not break a good watch or undo its transfer cutoff", async () => {
+  const cached = await snapshot("2026-07-16");
+  const ownership = config("2026-07-16");
+  for (const keywords of [{}, [null, 1, { term: 9, country: "us" }], "noise"]) {
+    const saved = { ...ownership.apps["1"], keywords };
+    const malformed = { apps: { "1": saved } } as unknown as Config;
+    expect(currentInsights(cached, malformed).apps["1"].opportunities).toEqual([]);
+    expect(currentInsights(await snapshot(), malformed).apps).toEqual({});
+  }
+  const mixed = config("2026-07-16");
+  mixed.apps["1"].keywords = JSON.parse('[null,{"term":"meter","country":"us"},{"term":" ","country":"unlisted"}]');
+  expect(currentInsights(cached, mixed).apps["1"].opportunities).toEqual([{ ...current, rank: 10, trend: "flat" }]);
+});
+
+test("never reuse a snapshot from a different transfer window", async () => {
+  const legacy = await snapshot();
+  const transferred = await snapshot("2026-07-16");
+  const ownership = config("2026-07-16");
+  expect(currentInsights(legacy, ownership).apps).toEqual({});
+  expect(currentInsights(transferred, config()).apps).toEqual({});
+  expect(currentInsights(transferred, config("2026-07-15")).apps).toEqual({});
+  expect(currentInsights(transferred, ownership).apps["1"].forecast.projected).toBe(24);
+});

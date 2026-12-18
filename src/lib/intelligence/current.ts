@@ -1,0 +1,27 @@
+import { countFromMap } from "@/lib/countFrom";
+import { configPath, insightsPath, type Config } from "@/lib/store/paths";
+import type { Store } from "@/lib/store/store";
+import type { Insights } from "./engine";
+import { keywordWatches } from "@/lib/intelligence/keywords";
+
+// Watch lists and ownership can change between collection runs. A cached forecast,
+// anomaly or funnel cannot be re-sliced here once the underlying days are gone.
+export function currentInsights(saved: Insights, config: Config): Insights {
+  const starts = countFromMap(config, "countNothing");
+  const apps: Insights["apps"] = {};
+  for (const [id, insight] of Object.entries(saved.apps)) {
+    const settings = config.apps[id];
+    if (settings?.hidden || settings?.archived || insight.countFrom !== starts[id]) continue;
+    const watches = keywordWatches(settings?.keywords);
+    const opportunities = (insight.opportunities ?? []).filter((row) =>
+      watches.some((w) => w.term === row.term && w.country === row.country));
+    apps[id] = { ...insight, opportunities };
+  }
+  return { generatedAt: saved.generatedAt, apps };
+}
+
+export async function readInsights(store: Pick<Store, "readJson">, config?: Config) {
+  const saved = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
+  const settings = config ?? await store.readJson<Config>(configPath(), { apps: {} });
+  return currentInsights(saved, settings);
+}

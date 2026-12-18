@@ -1,5 +1,6 @@
 import { test, expect, vi } from "vitest";
 import { runDailyCollection } from "@/lib/orchestrator";
+import { runIntelligence } from "@/lib/intelligence/engine";
 import { makeStore } from "@/lib/store/store";
 
 function memStore() {
@@ -32,6 +33,39 @@ const okDeps = (over: any = {}) => ({
   collectKeywords: async () => ({ rows: [] }),
   runIntelligence: async () => ({ generatedAt: "2026-05-18", apps: {} }),
   ...over,
+});
+
+test.each([
+  ["2026-07-01", "2026-06-30", undefined, "improving"],
+  ["2027-01-01", "2026-12-31", undefined, "improving"],
+  ["2026-07-01", "2026-06-30", "2026-07-01", "flat"],
+])("insights compare active watches on %s with %s after cutoff %s", async (day, prior, countFrom, trend) => {
+  const store = memStore();
+  const watch = { term: "converter", country: "us" };
+  const path = (date: string) => `data/1/keywords/${date.slice(0, 7)}.json`;
+  store.fs.set("data/config.json", { apps: {
+    "1": { hidden: false, archived: false, keywords: [watch, { term: "waiting", country: "us" }], countFrom },
+  } });
+  store.fs.set(path(prior), [
+    { ...watch, day: prior, rank: 14 },
+    { ...watch, day, rank: 22 },
+    { ...watch, day: prior, term: "waiting", rank: 15 },
+  ]);
+  store.fs.set(path(day), [
+    { ...watch, day, rank: 10 },
+    { ...watch, day, country: "ca", rank: 11 },
+    { ...watch, day, term: "removed", rank: 17 },
+  ]);
+
+  await runDailyCollection({ day, store, deps: okDeps({ runIntelligence }) });
+  expect(store.fs.get("data/insights.json").apps["1"].opportunities)
+    .toEqual([{ ...watch, rank: 10, trend }]);
+});
+
+test("insights skip keyword files for apps without watches", async () => {
+  const store = memStore();
+  await runDailyCollection({ day: "2026-07-01", store, deps: okDeps() });
+  expect(store.readJson.mock.calls.filter(([path]) => path.includes("/keywords/"))).toEqual([]);
 });
 
 test("a refresh updates just the matching date, term, and storefront", async () => {

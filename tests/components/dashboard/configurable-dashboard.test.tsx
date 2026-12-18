@@ -45,6 +45,22 @@ describe("ConfigurableDashboard", () => {
     expect(getByText("Second")).not.toBeNull();
   });
 
+  it("shows the selected calendar window after editing a card and the matching comparison window", () => {
+    const ui = render(
+      <ConfigurableDashboard id="app:1" initial={{ ...slice, cards: [slice.cards[0]] }}
+        raw={raw} apps={[{ id: "1", name: "Alpha" }]} />
+    );
+    fireEvent.click(ui.getByLabelText("Edit"));
+    fireEvent.change(ui.getByLabelText("Range"), { target: { value: "30d" } });
+    fireEvent.change(ui.getByLabelText("Bucket"), { target: { value: "week" } });
+    fireEvent.click(ui.getByText("Save"));
+    expect(ui.getByText(/Weeks start Monday/).textContent).toContain("Apr 23");
+    fireEvent.click(ui.getByRole("checkbox"));
+    expect(ui.getByText(/Previous period/).textContent).toContain("Mar 24");
+    fireEvent.click(ui.getByText("ALL"));
+    expect(ui.queryByRole("checkbox")).toBeNull();
+  });
+
   it("posts to /api/dashboards/app:1 after delete", async () => {
     const { getAllByLabelText } = render(
       <ConfigurableDashboard id="app:1" initial={slice} raw={raw} apps={[{ id: "1", name: "Alpha" }]} />

@@ -5,8 +5,8 @@ import { Card } from "@/components/glass/Card";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
 import { buildGlance, visibleAppIds } from "@/lib/aggregate/api";
 import { portfolioDownloads } from "@/lib/aggregate/downloads";
-import { runStatusPath, dashboardsPath, insightsPath, type RunStatus } from "@/lib/store/paths";
-import type { Insights } from "@/lib/intelligence/engine";
+import { runStatusPath, dashboardsPath, type RunStatus } from "@/lib/store/paths";
+import { readInsights } from "@/lib/intelligence/current";
 import { buildActionItems } from "@/lib/intelligence/actions";
 import { ActionCard } from "@/components/insights/ActionCard";
 import { syncCoverage } from "@/lib/batch";
@@ -47,7 +47,7 @@ export default async function Glance() {
   const dashboards = await store.readJson<DashboardsFile>(dashboardsPath(), { byId: {} });
   const glanceSlice = migrateSlice(dashboards.byId["glance"] ?? defaultsFor("glance"));
   const raw = await loadRawBundle(store, ids, today);
-  const insights = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
+  const insights = await readInsights(store);
   const topActions = buildActionItems(insights).slice(0, 3);
   const dashboardApps = ids.map((id) => ({ id, name: raw.apps[id]?.name ?? id }));
   const total = g.apps.reduce((s, a) => s + a.total, 0);
@@ -85,7 +85,9 @@ export default async function Glance() {
             ))}
           </div>
         ) : (
-          <p className="text-sm text-[var(--ink-2)]">All clear — nothing needs action right now.</p>
+          <p className="text-sm text-[var(--ink-2)]">
+            {Object.keys(insights.apps).length ? "No alerts in this snapshot." : "Awaiting current insights."}
+          </p>
         )}
       </div>
       <div className="mb-2 flex flex-wrap items-center gap-3">
