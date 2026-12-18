@@ -96,6 +96,7 @@ Copy `.env.example` to `.env.local` (server-side only: none are exposed to the c
 
 - **Vercel Hobby 60s function cap.** Comfortable for ~10 apps. Beyond that, split the cron.
 - **Dashboard time** follows `Europe/Berlin`, including daylight saving time. The calendar rolls over at Berlin midnight. Reviews use their actual timestamp for ordering and their Berlin date for display and charts. Apple and Google reporting days, transfer cutoffs, and stored timestamps keep their source meaning.
+- On Glance, an app detail page, Revenue, Portfolio, and ASO, a visible tab refreshes the view after Berlin midnight. A background tab catches up when it becomes visible. This reads saved reports without starting a collection. The error screen shows GitHub access deadlines in Berlin time, while the health API keeps the provider timestamp.
 - **Refresh timing** is approximate. GitHub Actions requests a rotating batch every four hours. The daily Vercel run is scheduled for 07:00 CET in winter and 08:00 CEST in summer.
 - **Analytics funnel grows forward only.** Apple's ONGOING reports have ~365-day retention; no way to backfill funnel/conversion history. Sales history backfills ~365 days immediately on first run.
 - **Published Apple developer legal name** is associated with the `.p8` key and visible in App Store listings: Apple platform constraint, not something this dashboard controls.

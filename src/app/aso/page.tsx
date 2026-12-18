@@ -33,7 +33,8 @@ function rankColor(rank: number | null): string {
 
 export default async function Aso() {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
-  const month = berlinDay().slice(0, 7);
+  const today = berlinDay();
+  const month = today.slice(0, 7);
   const ids = await visibleAppIds(store);
   const config = await store.readJson<Config>(configPath(), { apps: {} });
   const cf = countFromMap(config, "countNothing");
@@ -53,7 +54,7 @@ export default async function Aso() {
 
   return (
     <main>
-      <Nav />
+      <Nav asOf={today} />
       <h1 className="mb-1 text-2xl font-bold tracking-tight">ASO / Growth</h1>
       <p className="mb-5 text-sm text-[var(--ink-2)]">
         Storefront search-result position for each watched keyword (free iTunes Search API — a trend

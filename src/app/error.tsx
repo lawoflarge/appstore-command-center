@@ -1,6 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { BERLIN_TIME_ZONE } from "@/lib/dates";
+
+const deadline = new Intl.DateTimeFormat("en-GB", {
+  timeZone: BERLIN_TIME_ZONE, day: "numeric", month: "short", year: "numeric",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "short",
+});
+
+function localExpiry(value?: string | null) {
+  if (typeof value !== "string") return "";
+  // GitHub emits a space-delimited UTC header that Safari may not parse.
+  const iso = value.trim().replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC$/, "$1T$2Z");
+  if (!/T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(iso)) return "";
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? deadline.format(at) : "";
+}
 
 interface Health {
   ok?: boolean; reason?: string; hint?: string; status?: number;
@@ -17,6 +32,7 @@ export default function Error({
 }: { error: Error & { digest?: string }; reset: () => void }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [probed, setProbed] = useState(false);
+  const expires = localExpiry(health?.tokenExpiresAt);
 
   useEffect(() => {
     fetch("/api/health", { cache: "no-store" })
@@ -46,7 +62,7 @@ export default function Error({
               <p className="mt-2 text-xs text-[var(--muted,#666)]">
                 repo {health.repo}
                 {typeof health.status === "number" ? ` · GitHub answered ${health.status}` : ""}
-                {health.tokenExpiresAt ? ` · token expires ${health.tokenExpiresAt}` : ""}
+                {expires ? ` · token expires ${expires}` : ""}
                 {typeof health.rateRemaining === "number"
                   ? ` · ${health.rateRemaining} API requests left this hour`
                   : ""}

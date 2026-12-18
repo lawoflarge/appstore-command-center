@@ -1,5 +1,6 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { berlinDay } from "@/lib/dates";
 import { useRouter } from "next/navigation";
 import { chunk, syncCoverage } from "@/lib/batch";
 
@@ -11,12 +12,40 @@ const BATCH_SIZE = 4;
 // Triggers an on-demand collection (same work as the daily cron) and re-renders the page with
 // the fresh data. App Store Connect data lags ~24-48h, so a refresh only surfaces a new day
 // once Apple has published it — AdMob revenue is near-real-time and updates right away.
-export function RefreshButton() {
+export function RefreshButton({ asOf }: { asOf?: string }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const lastRollover = useRef("");
+
+  // Only update the view. A midnight change must never trigger the manual collection below.
+  useEffect(() => {
+    if (!asOf || busy || pending) return;
+    const hour = 3_600_000;
+    let timer: number | undefined;
+    const check = () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState === "hidden") return;
+      const now = new Date();
+      const today = berlinDay(now);
+      if (today > asOf && lastRollover.current !== today) {
+        lastRollover.current = today;
+        router.refresh();
+      }
+      // Berlin midnight is on an hour boundary in both CET and CEST.
+      timer = window.setTimeout(check, hour - (now.getTime() % hour));
+    };
+    check();
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [asOf, busy, pending, router]);
 
   async function post(body: Record<string, unknown>) {
     const res = await fetch("/api/refresh", {

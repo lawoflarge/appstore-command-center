@@ -65,7 +65,7 @@ export default async function Glance() {
     : "Waiting for a shared reporting date from App Store Analytics.";
   return (
     <main>
-      <Nav />
+      <Nav asOf={today} />
       <h1 className="mb-5 text-2xl font-bold tracking-tight">Glance</h1>
       <div className="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Stat label="First-time downloads" value={total.toLocaleString()} />

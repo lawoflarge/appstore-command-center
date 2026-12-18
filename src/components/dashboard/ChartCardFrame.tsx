@@ -15,7 +15,9 @@ const periodDate = new Intl.DateTimeFormat("en-US", {
 function periodLabel(range: Range, today: string, previous = false) {
   const { from, to } = chartPeriod(range, today, previous);
   if (range === "all") return "Through " + periodDate.format(new Date(to));
-  return periodDate.formatRange(new Date(from), new Date(to));
+  const start = new Date(from), end = new Date(to);
+  // Use matching labels during SSR and hydration, including browsers without formatRange.
+  return from === to ? periodDate.format(start) : periodDate.format(start) + " – " + periodDate.format(end);
 }
 
 export function ChartCardFrame({

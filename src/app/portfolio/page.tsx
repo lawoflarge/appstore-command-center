@@ -19,13 +19,14 @@ function fmtDay(iso: string): string {
 export default async function Portfolio() {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
   const ids = await visibleAppIds(store);
-  const g = await buildGlance(store, ids, berlinDay().slice(0, 7));
+  const today = berlinDay();
+  const g = await buildGlance(store, ids, today.slice(0, 7));
   const rows = rankPortfolio(g.apps.map((a) => ({
     ...a, score: attentionScore({ anomalyDrop: a.anomaly?.direction === "drop", ratingDelta: 0, unresponded: 0 }),
   })));
   return (
     <main>
-      <Nav />
+      <Nav asOf={today} />
       <h1 className="mb-1 text-2xl font-bold tracking-tight">Portfolio</h1>
       <p className="mb-5 text-sm text-[var(--ink-2)]">Ranked by attention — anomalies and unresponded reviews float to the top. Tap an app for its full dashboard.</p>
       <div className="grid gap-3">
