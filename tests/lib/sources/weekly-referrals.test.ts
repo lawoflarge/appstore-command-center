@@ -3,17 +3,17 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
-import { fetchChatGPTWeeks, readWeeklyCounts } from "@/lib/sources/weekly-referrals";
+import { fetchWeeklyReferrals, readWeeklyCounts } from "@/lib/sources/weekly-referrals";
 
 const { list, get } = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn() }));
 vi.mock("@/lib/asc/client", () => ({ ascGetAllPages: list }));
 vi.mock("node:https", () => ({ get }));
 
 const key = { keyId: "", issuerId: "", privateKey: "" };
-const header = "Date\tApp Apple Identifier\tDownload Type\tSource Type\tSource Info\tCounts";
+const header = "Date\tApp Apple Identifier\tDownload Type\tSource Type\tSource Info\tCampaign\tCounts";
 const day = "2024-03-25";
 const friday = "2024-04-05";
-const row = (n: number) => [day, "123", "First-time download", "App referrer", "com.openai.chat", n].join("\t");
+const row = (n: number) => [day, "123", "First-time download", "App referrer", "com.openai.chat", "", n].join("\t");
 const data = (line: string) => "\uFEFF" + header + "\r\n" + line + "\r\n";
 const bytes = (n: number) => gzipSync(data(row(n)));
 function segment(n: number) {
@@ -39,20 +39,82 @@ function payload(blob: Buffer, code = 200, length = blob.length) {
   });
 }
 
-describe("weekly ChatGPT disclosures", () => {
+describe("weekly referral disclosures", () => {
   beforeEach(() => { list.mockReset(); get.mockReset(); });
 
   it("requires the exact bundle, download type and channel, without exposing other source strings", () => {
     const rows = [row(3), row(2), row(7).replace("First-time download", "Redownload"),
       row(4).replace("App referrer", "Web referrer"), row(5).replace("com.openai.chat", "com.openai.chat.extra"),
       row(1).replace("com.openai.chat", '"an unrelated\treferrer"')];
-    expect([...readWeeklyCounts(data(rows.join("\n")), "123", friday)]).toEqual([[day, 5]]);
+    expect([...readWeeklyCounts(data(rows.join("\n")), "123", friday, "downloads")]).toEqual([[day, { chatGPT: 5 }]]);
+  });
+
+  it("counts the three TikTok apps, verified websites and the app’s assigned campaign independently", () => {
+    const id = "6779969826";
+    const line = (source: string, value: string, tag = "", type = "First-time download") =>
+      [day, id, type, source, value, tag, 2].join("\t");
+    const rows = [
+      line("App referrer", "com.zhiliaoapp.musically", "dermly_tiktok_organic"),
+      line("App referrer", "com.ss.iphone.ugc.Ame"),
+      line("App referrer", "com.ss.iphone.ugc.tiktok.lite"),
+      line("Web referrer", "tiktok.com", "dermly_tiktok_organic"),
+      line("Web referrer", "HTTPS://www.tiktok.com/path"),
+      line("Web referrer", "vm.tiktok.com"),
+      line("App referrer", "other.browser", "dermly_tiktok_organic"),
+      line("App referrer", "com.openai.chat", "sawgrid_tiktok"),
+      line("App referrer", "com.zhiliaoapp.musically", "dermly_tiktok_organic", "Redownload"),
+      line("App Store search", "TikTok", "another_tiktok_organic"),
+    ];
+    expect([...readWeeklyCounts(data(rows.join("\n")), id, friday, "downloads")]).toEqual([
+      [day, { tiktokApp: 6, tiktokWeb: 6, tiktokLink: 6, chatGPT: 2 }],
+    ]);
+  });
+
+  it("never infers TikTok from a partial domain, wrong source, lookalike or unrelated campaign", () => {
+    const spoof = ["nottiktok.com", "tiktok.com.other.test", "https://tiktok.com@other.test/",
+      "https://other.test/tiktok.com", "tiktok.com:8000", "tiktok.co", "com.ss.iphone.ugc.Ame"];
+    const rows = spoof.map(info => [day, "123", "First-time download", "Web referrer", info, "sawgrid_tiktok", 9]);
+    for (const value of ["www.tiktok.com", "com.zhiliaoapp.musically.test", "TikTok", "com.ss.android.ugc.aweme"]) {
+      rows.push([day, "123", "First-time download", "App referrer", value, "lol_tiktok_123", 8]);
+    }
+    const text = data(rows.map(r => r.join("\t")).join("\n"));
+    expect([...readWeeklyCounts(text, "123", friday, "downloads")]).toEqual([[day, {}]]);
+  });
+
+  it("uses only page view events and Counts, never impressions or Unique Counts, for Discovery", () => {
+    const source = data([row(17), row(2), row(3)].join("\n"))
+      .replace("Download Type", "Event")
+      .replace("Counts", "Counts\tUnique Counts")
+      .replace("First-time download", "Impression")
+      .replaceAll("First-time download", "Page view")
+      .replaceAll("com.openai.chat", "com.zhiliaoapp.musically")
+      .replaceAll(/(\d+)(\r?\n)/g, "$1\t1$2");
+    expect([...readWeeklyCounts(source, "123", friday, "views")]).toEqual([[day, { tiktokApp: 5 }]]);
+    expect(() => readWeeklyCounts(source, "123", friday, "downloads")).toThrow();
+    expect(() => readWeeklyCounts(data(row(3)), "123", friday, "views")).toThrow();
+  });
+
+  it("keeps a verified page view when the parallel download report has an invalid checksum", async () => {
+    const view = gzipSync(data(row(9)).replace("Download Type", "Event").replace("First-time download", "Page view"));
+    const part = segment(9);
+    part.attributes.checksum = createHash("md5").update(view).digest("hex");
+    part.attributes.sizeInBytes = view.length;
+    const names = ["App Downloads Detailed", "App Store Discovery and Engagement Detailed"];
+    list.mockImplementation(async (_k, path: string) => {
+      if (path.includes("analyticsReportRequests?")) return [{ id: "req", attributes: { accessType: "ONGOING" } }];
+      if (path.includes("/reports?")) return names.map((name, i) => ({ id: "report-" + i, attributes: { name } }));
+      if (path.includes("/instances?")) return [{ ...instance(friday), id: path.includes("report-0") ? "down" : "view" }];
+      return [path.includes("/down/") ? segment(4) : part];
+    });
+    payload(Buffer.alloc(bytes(4).length));
+    payload(view);
+    expect(await fetchWeeklyReferrals(key, "123", [day])).toEqual({ downloads: null, views: { [day]: { chatGPT: 9 } } });
   });
 
   it("rejects wrong apps, partial rows, missing headers, non-Mondays and invalid counts", () => {
     for (const text of [row(1), data(row(2).replace("123", "345")), data(row(1).replace(day, "2024-03-26")),
       data(row(1).replace(day, "2024-04-01")), data(row(1) + "\textra"), data(row(1) + '"'), data(row(-1))]) {
-      expect(() => readWeeklyCounts(text, "123", friday)).toThrow();
+      expect(() => readWeeklyCounts(text, "123", friday, "downloads")).toThrow();
     }
   });
 
@@ -60,28 +122,40 @@ describe("weekly ChatGPT disclosures", () => {
     reports([instance(friday), instance("2024-04-12")]);
     list.mockResolvedValueOnce([segment(8)]).mockResolvedValueOnce([segment(1), segment(4)]);
     payload(bytes(8)); payload(bytes(1)); payload(bytes(4));
-    expect(await fetchChatGPTWeeks(key, "123", [day, "2024-04-01"])).toEqual({ [day]: 5 });
+    expect(await fetchWeeklyReferrals(key, "123", [day, "2024-04-01"])).toEqual({ downloads: { [day]: { chatGPT: 5 } }, views: null });
     expect(list.mock.calls.every(([, , opts]) => opts.requireTotal)).toBe(true);
     expect(list.mock.calls[2][1]).toContain("granularity]=WEEKLY");
     expect(get.mock.calls[0][1].headers).toBeUndefined();
   });
 
-  it("does not revive a replaced disclosure or expose zero as a missing observation", async () => {
+  it("keeps a corrected week without reviving or inventing a named disclosure", async () => {
     reports([instance(friday), instance("2024-04-12")]);
     list.mockResolvedValueOnce([segment(5)]).mockResolvedValueOnce([segment(0)]);
     payload(bytes(5)); payload(bytes(0));
-    expect(await fetchChatGPTWeeks(key, "123", [day])).toEqual({});
-    expect(await fetchChatGPTWeeks(key, "123", [])).toEqual({});
+    expect(await fetchWeeklyReferrals(key, "123", [day])).toEqual({ downloads: { [day]: {} }, views: null });
+    expect(await fetchWeeklyReferrals(key, "123", [])).toEqual({ downloads: {}, views: {} });
+  });
+
+  it("distinguishes no eligible report from a lookup failure or a withheld count", async () => {
+    for (const instances of [[], [instance("2024-03-22")]]) {
+      reports(instances);
+      expect(await fetchWeeklyReferrals(key, "123", [day])).toEqual({ downloads: {}, views: null });
+    }
+    expect(get).not.toHaveBeenCalled();
+    reports();
+    list.mockResolvedValueOnce([segment(8)]);
+    payload(bytes(8));
+    expect(await fetchWeeklyReferrals(key, "123", ["2024-03-18"])).toEqual({ downloads: {}, views: null });
   });
 
   it("fails closed on missing, duplicate or future metadata and dropped segments", async () => {
     for (const date of ["bad", "9999-12-31"]) {
       reports([instance(date)]);
-      await expect(fetchChatGPTWeeks(key, "123", [day])).rejects.toThrow();
+      await expect(fetchWeeklyReferrals(key, "123", [day])).resolves.toEqual({ downloads: null, views: null });
     }
     for (const segments of [[], [segment(1), segment(1)], [segment(2), { ...segment(2), id: "other" }]]) {
       reports(); list.mockResolvedValueOnce(segments);
-      await expect(fetchChatGPTWeeks(key, "123", [day])).rejects.toThrow();
+      await expect(fetchWeeklyReferrals(key, "123", [day])).resolves.toEqual({ downloads: null, views: null });
     }
     expect(get).not.toHaveBeenCalled();
   });
@@ -90,7 +164,7 @@ describe("weekly ChatGPT disclosures", () => {
     for (const url of ["https://example.org", "https://example.s3.us-west-2.amazonaws.com.example.org",
       "https://user@example.s3.us-west-2.amazonaws.com/", "http://example.s3.us-west-2.amazonaws.com/"]) {
       reports(); const s = segment(3); s.attributes.url = url; list.mockResolvedValueOnce([s]);
-      await expect(fetchChatGPTWeeks(key, "123", [day])).rejects.toThrow();
+      await expect(fetchWeeklyReferrals(key, "123", [day])).resolves.toEqual({ downloads: null, views: null });
     }
     expect(get).not.toHaveBeenCalled();
   });
@@ -101,7 +175,7 @@ describe("weekly ChatGPT disclosures", () => {
       [Buffer.concat([full, full]), 200], [Buffer.alloc(full.length), 200]] as const) {
       reports(); list.mockResolvedValueOnce([segment(4)]);
       payload(body, code, full.length);
-      await expect(fetchChatGPTWeeks(key, "123", [day])).rejects.toThrow();
+      await expect(fetchWeeklyReferrals(key, "123", [day])).resolves.toEqual({ downloads: null, views: null });
     }
   });
 });

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Card } from "@/components/glass/Card";
 import type { ActionItem, Severity } from "@/lib/intelligence/actions";
 
@@ -14,14 +15,23 @@ const LABEL: Record<Severity, string> = {
 
 export function ActionCard({ item, variant = "full" }: { item: ActionItem; variant?: "full" | "compact" }) {
   const color = COLOR[item.severity];
+  const referrals = /^\d{1,12}$/.test(item.appId) && ["anomaly_drop", "anomaly_spike", "funnel_pvd", "funnel_ipv"].includes(item.kind) && (
+    <Link href={`/app/${item.appId}?referrals=1#weekly-referrals`} prefetch={false} aria-label={`Referrals for ${item.appName}`}
+      className="inline-flex min-h-11 shrink-0 items-center rounded text-sm font-medium underline underline-offset-4 focus-visible:outline-2">
+      Referrals<span aria-hidden="true">&nbsp;→</span>
+    </Link>
+  );
 
   if (variant === "compact") {
     return (
       <div className="flex items-center gap-2 py-1.5 text-sm">
         <span aria-hidden className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
-        <span className="sr-only">{LABEL[item.severity]}: </span>
-        <span className="truncate font-medium">{item.appName}</span>
-        <span className="truncate text-[var(--ink-2)]"> · {item.title}</span>
+        <div className="min-w-0 flex-1 sm:flex sm:gap-1.5">
+          <span className="sr-only">{LABEL[item.severity]}: </span>
+          <span className="block truncate font-medium">{item.appName}</span>
+          <span className="block text-[var(--ink-2)] sm:truncate"><span aria-hidden="true" className="hidden sm:inline">· </span>{item.title}</span>
+        </div>
+        {referrals}
       </div>
     );
   }
@@ -38,6 +48,7 @@ export function ActionCard({ item, variant = "full" }: { item: ActionItem; varia
         <div className="mt-1 font-medium">{item.title}</div>
         <div className="mt-0.5 text-sm text-[var(--ink-2)]">{item.detail}</div>
         <div className="mt-2 text-sm" style={{ color }}><span aria-hidden>→ </span><span>{item.recommendation}</span></div>
+        {referrals}
       </div>
     </Card>
   );

@@ -12,8 +12,12 @@ import type { DashboardsFile } from "@/lib/dashboards/types";
 
 export const dynamic = "force-dynamic";
 
-export default async function AppDetail({ params }: { params: Promise<{ appId: string }> }) {
+export default async function AppDetail({ params, searchParams }: {
+  params: Promise<{ appId: string }>;
+  searchParams?: Promise<{ referrals?: string | string[] }>;
+}) {
   const { appId } = await params;
+  const showReferrals = (await searchParams)?.referrals === "1";
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
   const meta = await store.readJson<AppMeta | null>(appMetaPath(appId), null);
   const dashboards = await store.readJson<DashboardsFile>(dashboardsPath(), { byId: {} });
@@ -24,7 +28,8 @@ export default async function AppDetail({ params }: { params: Promise<{ appId: s
     <main>
       <Nav asOf={raw.today} />
       <h1 className="mb-5 text-2xl font-bold tracking-tight">{meta?.name ?? appId}</h1>
-      <WeeklyReferrals key={appId} appId={appId} weeks={referralWeeks(raw.analytics[appId] ?? [], raw.today)} />
+      <WeeklyReferrals key={appId} appId={appId} initiallyOpen={showReferrals}
+        weeks={referralWeeks(raw.analytics[appId] ?? [], raw.today)} />
       <ConfigurableDashboard id={`app:${appId}`} initial={slice} raw={raw} apps={apps} />
     </main>
   );

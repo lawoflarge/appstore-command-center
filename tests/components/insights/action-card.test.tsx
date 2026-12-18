@@ -25,3 +25,16 @@ test("compact variant shows the title and app name", () => {
   // recommendation is hidden in compact mode
   expect(queryByText("Diff the recent release.")).toBeNull();
 });
+
+test.each(["full", "compact"] as const)("links from %s download and funnel alerts to the open referral panel", variant => {
+  const { getByRole, queryByRole, rerender } = render(<ActionCard item={item} variant={variant} />);
+  for (const kind of ["anomaly_drop", "anomaly_spike", "funnel_pvd", "funnel_ipv"] as const) {
+    rerender(<ActionCard item={{ ...item, kind }} variant={variant} />);
+    expect(getByRole("link", { name: "Referrals for Alpha" }).getAttribute("href"))
+      .toBe("/app/1?referrals=1#weekly-referrals");
+  }
+  rerender(<ActionCard item={{ ...item, kind: "keyword_declining" }} variant={variant} />);
+  expect(queryByRole("link")).toBeNull();
+  rerender(<ActionCard item={{ ...item, appId: "1/evil" }} variant={variant} />);
+  expect(queryByRole("link")).toBeNull();
+});
