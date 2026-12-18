@@ -7,6 +7,7 @@ import { appMetaPath, reviewsPath, runStatusPath, type AppMeta, type Review, typ
 import { loadCountFrom, reviewsOnOrAfter } from "@/lib/countFrom";
 import { reviewDay } from "@/lib/dates";
 import { newestFirst } from "@/lib/sources/reviews";
+import { loadStorefrontRatings, StorefrontRatings } from "./StorefrontRatings";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export default async function Reviews({ searchParams }: Query) {
     visibleAppIds(store), loadCountFrom(store), store.readJson<RunStatus | null>(runStatusPath(), null), searchParams,
   ]);
   const selected = typeof params?.app === "string" && ids.includes(params.app) ? params.app : "";
+  const ratings = selected ? loadStorefrontRatings(store, selected, cf[selected]).catch(() => null) : null;
   const low = params?.low === "1";
   const view = params?.view === "unanswered" || params?.view === "archived" ? params.view : "all";
   const apps = await Promise.all(ids.map(async (id) => {
@@ -61,6 +63,10 @@ export default async function Reviews({ searchParams }: Query) {
         <button className="rounded-xl bg-[var(--accent)] px-4 py-2 font-semibold text-white">Apply</button>
         {(selected || low || view !== "all") && <Link href="/reviews" prefetch={false} className="underline">Clear filters</Link>}
       </form>
+      {selected && <>
+        <StorefrontRatings history={await ratings} failed={status?.perApp[selected]?.ratings?.ok === false} />
+        <h2 className="mb-3 text-lg font-bold">Written reviews</h2>
+      </>}
       <nav aria-label="Review status" className="mb-4 flex flex-wrap gap-2 text-sm">
         {(["all", "unanswered", "archived"] as const).map((key) => (
           <Link key={key} href={{ pathname: "/reviews", query: { view: key, ...(selected && { app: selected }), ...(low && { low: "1" }) } }}

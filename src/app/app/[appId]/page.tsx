@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Nav } from "@/components/glass/Nav";
 import { ConfigurableDashboard } from "@/components/dashboard/ConfigurableDashboard";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
@@ -27,7 +28,11 @@ export default async function AppDetail({ params, searchParams }: {
   return (
     <main>
       <Nav asOf={raw.today} />
-      <h1 className="mb-5 text-2xl font-bold tracking-tight">{meta?.name ?? appId}</h1>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="min-w-0 text-2xl font-bold tracking-tight [overflow-wrap:anywhere]">{meta?.name ?? appId}</h1>
+        <Link href={{ pathname: "/reviews", query: { app: appId } }} prefetch={false}
+          className="py-2 text-sm font-semibold underline underline-offset-4">Ratings and reviews</Link>
+      </div>
       <WeeklyReferrals key={appId} appId={appId} initiallyOpen={showReferrals}
         weeks={referralWeeks(raw.analytics[appId] ?? [], raw.today)} />
       <ConfigurableDashboard id={`app:${appId}`} initial={slice} raw={raw} apps={apps} />

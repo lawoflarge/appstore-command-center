@@ -18,12 +18,12 @@ export async function collectRatings(
         trackId?: number; version?: string; currentVersionReleaseDate?: string;
       }[];
     };
-    const hit = j.results?.[0];
-    if (!hit || (hit.trackId != null && String(hit.trackId) !== appId)) continue;
+    const hit = j?.results?.[0];
+    if (!hit || !Number.isSafeInteger(hit.trackId) || String(hit.trackId) !== appId) continue;
     // The existing public lookup carries a release timestamp even before the
     // first rating. Storefronts can briefly disagree while a version rolls out.
     const { version, currentVersionReleaseDate: stamp } = hit;
-    if (String(hit.trackId) === appId && typeof version === "string" && /^\d+(?:\.\d+){0,2}$/.test(version)
+    if (typeof version === "string" && /^\d+(?:\.\d+){0,2}$/.test(version)
         && typeof stamp === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(stamp)) {
       const instant = new Date(stamp);
       if (Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === stamp.slice(0, 10)) {
@@ -31,11 +31,14 @@ export async function collectRatings(
         if (date <= day && (!release || date > release.date)) release = { version, date };
       }
     }
-    if (!hit.userRatingCount) continue;
-    byCountry[c] = {
-      avg: Number(hit.averageUserRating ?? 0),
-      count: Number(hit.userRatingCount ?? 0),
-    };
+    const { userRatingCount: count, averageUserRating: avg } = hit;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) continue;
+    if (count === 0) {
+      // The numeric placeholder carries no weight. An absent country remains unknown.
+      if (avg == null || avg === 0) byCountry[c] = { count, avg: 0 };
+    } else if (typeof avg === "number" && avg >= 1 && avg <= 5) {
+      byCountry[c] = { count, avg };
+    }
   }
   let count = 0,
     weighted = 0;
