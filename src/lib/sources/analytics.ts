@@ -7,6 +7,22 @@ const SOURCE_TYPES = new Set([
   "Institutional purchase", "Unavailable",
 ]);
 
+export function sourceTotals(week: AnalyticsDay[]) {
+  const sources = new Map<string, number>();
+  for (const row of week) {
+    if (row.downloadsPending || !Number.isSafeInteger(row.downloads) || !row.bySource ||
+        typeof row.bySource !== "object" || Array.isArray(row.bySource)) return;
+    let total = 0;
+    for (const [source, count] of Object.entries(row.bySource)) {
+      if (!SOURCE_TYPES.has(source) || !Number.isSafeInteger(count) || count < 0) return;
+      total += count;
+      sources.set(source, (sources.get(source) ?? 0) + count);
+    }
+    if (!Number.isSafeInteger(total) || total !== row.downloads) return;
+  }
+  return sources;
+}
+
 type TrafficDay = Pick<AnalyticsDay, "impressions" | "pageViews" | "trafficBySource">;
 
 export function reconciledTraffic(row: TrafficDay): AnalyticsDay["trafficBySource"] {
@@ -152,7 +168,7 @@ function num(v: string): number {
   return parseInt((v || "0").replace(/[^0-9-]/g, ""), 10) || 0;
 }
 
-function splitLine(line: string, delim: string): string[] {
+export function splitLine(line: string, delim: string): string[] {
   const out: string[] = []; let cur = ""; let q = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];

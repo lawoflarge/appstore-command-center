@@ -1,6 +1,6 @@
 import { isCalendarDay } from "@/lib/countFrom";
 import { addDays, rowsInMonth } from "@/lib/dates";
-import { reconciledTraffic } from "@/lib/sources/analytics";
+import { reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
 import { analyticsPath, ratingsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import { releaseContext } from "./anomaly";
@@ -12,21 +12,6 @@ const channels = [
   ["App Store browse", "Browse"], ["Web referrer", "Web referrals"],
 ];
 const format = (count: number) => count.toLocaleString("en-US");
-
-function sourceTotals(week: AnalyticsDay[]) {
-  const sources = new Map<string, number>();
-  for (const row of week) {
-    if (!row.bySource) return;
-    let total = 0;
-    for (const [source, count] of Object.entries(row.bySource)) {
-      if (!Number.isSafeInteger(count) || count < 0) return;
-      total += count;
-      sources.set(source, (sources.get(source) ?? 0) + count);
-    }
-    if (total !== row.downloads) return;
-  }
-  return sources;
-}
 
 // Each store chart counts events. A page view from a referral can arrive
 // without a search impression, and a download can bypass the product page.
