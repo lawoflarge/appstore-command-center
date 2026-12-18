@@ -2,6 +2,7 @@
 import type { ChartCard, Metric, SeriesData, Point } from "@/lib/dashboards/types";
 import { isBreakdownCompatible } from "@/lib/dashboards/compatibility";
 import { addDays, reviewDay } from "@/lib/dates";
+import { hasFunnelCoverage } from "@/lib/intelligence/funnel";
 import type {
   SalesDay, AnalyticsDay, RatingPoint, Review, KeywordRank, AppMeta, RedownloadHistory,
 } from "@/lib/store/paths";
@@ -290,27 +291,33 @@ function multiSeries(card: ChartCard, raw: RawBundle): { key: string; label: str
   return breakdownByApp(card, raw);
 }
 
-function funnelStages(card: ChartCard, raw: RawBundle): { label: string; value: number; rate?: number }[] {
+function funnelSeries(card: ChartCard, raw: RawBundle): Extract<SeriesData, { kind: "funnel" }> {
   const apps = appIdsFor(card, raw);
   const window = rangeWindow(card.range, raw.today);
+  const pending = new Set<string>();
   let impressions = 0, pageViews = 0, downloads = 0;
   for (const appId of apps) {
     for (const r of raw.analytics[appId] ?? []) {
-      if (!inWindow(r.day, window) || r.downloadsPending) continue;
+      if (!inWindow(r.day, window)) continue;
+      if (!hasFunnelCoverage(r)) {
+        pending.add(r.day);
+        continue;
+      }
       impressions += r.impressions;
       pageViews   += r.pageViews;
       downloads   += r.downloads;
     }
   }
   const rate = (a: number, b: number) => (b > 0 ? a / b : undefined);
-  // Impressions → Page views → Downloads. The intermediate "Sessions" stage was removed:
-  // sessions aren't part of the acquisition funnel and dividing downloads by sessions (often
-  // 0) collapsed the install rate to "—". This matches diagnoseFunnel() in intelligence/funnel.
-  return [
-    { label: "Impressions", value: impressions },
-    { label: "Page views",  value: pageViews,  rate: rate(pageViews, impressions) },
-    { label: "Downloads",   value: downloads,  rate: rate(downloads, pageViews) },
-  ];
+  return {
+    kind: "funnel",
+    pendingDays: pending.size,
+    stages: [
+      { label: "Impressions", value: impressions },
+      { label: "Page views", value: pageViews, rate: rate(pageViews, impressions) },
+      { label: "First downloads", value: downloads, rate: rate(downloads, pageViews) },
+    ],
+  };
 }
 
 // A position is meaningful only for one app, search term, and storefront.
@@ -375,6 +382,6 @@ export function buildSeries(card: ChartCard, raw: RawBundle): SeriesData {
   if (card.viz === "multiLine" || card.viz === "stackedArea" || card.viz === "smallMultiples") {
     return { kind: card.viz, series: multiSeries(card, raw) };
   }
-  if (card.viz === "funnel") return { kind: "funnel", stages: funnelStages(card, raw) };
+  if (card.viz === "funnel") return funnelSeries(card, raw);
   throw new Error(`unknown viz "${card.viz}"`);
 }

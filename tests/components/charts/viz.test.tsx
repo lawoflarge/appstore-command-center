@@ -23,6 +23,14 @@ import { Heatmap } from "@/components/charts/viz/Heatmap";
 import { VizRenderer } from "@/components/charts/viz/VizRenderer";
 import { buildSeries, comparisonRows, type RawBundle } from "@/lib/aggregate/series";
 
+it("shows a pending state when no day has matching traffic and downloads", () => {
+  const { getByText, queryByText } = render(<VizRenderer data={{
+    kind: "funnel", pendingDays: 2, stages: [{ label: "First downloads", value: 0 }],
+  }} />);
+  expect(getByText("Waiting for matching traffic and downloads")).not.toBeNull();
+  expect(queryByText("No data yet")).toBeNull();
+});
+
 it("describes confirmed zeros separately from missing periods and empty funnel placeholders", () => {
   const points = [{ day: "2026-06-25", value: 0 }];
   const ui = render(<VizRenderer data={{ kind: "bar", points, compare: points }} />);
@@ -201,6 +209,20 @@ describe("Bar viz", () => {
 });
 
 describe("Funnel viz", () => {
+  it("labels event ratios without implying a user conversion percentage", () => {
+    const { getByText, queryByText } = render(<Funnel data={{
+      kind: "funnel", pendingDays: 2,
+      stages: [
+        { label: "Impressions", value: 100 },
+        { label: "Page views", value: 2, rate: 0.02 },
+        { label: "First downloads", value: 4, rate: 2 },
+      ],
+    }} />);
+    expect(getByText("200.0 per 100 page views")).not.toBeNull();
+    expect(getByText(/incomplete reports on 2 days/)).not.toBeNull();
+    expect(queryByText(/200.0%/)).toBeNull();
+  });
+
   it("renders each stage label and value", () => {
     const { getByText } = render(<Funnel data={{
       kind: "funnel",

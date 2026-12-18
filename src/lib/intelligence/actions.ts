@@ -23,13 +23,6 @@ export interface ActionItem {
 // Max keyword items emitted per app so one noisy app cannot flood the feed.
 const KEYWORD_CAP = 3;
 
-const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
-
-// When a funnel leak is set the caller guarantees rate <= baseline, so Math.max(0, ...) only guards against floating-point noise.
-function dropPct(rate: number, baseline: number): number {
-  return baseline > 0 ? Math.max(0, (baseline - rate) / baseline) : 0;
-}
-
 function appItems(appId: string, a: AppInsight): ActionItem[] {
   const items: ActionItem[] = [];
 
@@ -58,24 +51,19 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
     }
   }
 
-  // --- Funnel leaks ---
-  if (a.funnel.leak === "pageView_to_install") {
-    const d = dropPct(a.funnel.rates.pvd, a.funnel.rates.baselinePvd);
+  // Count declines are leads to investigate. The reports cannot attribute a
+  // download to a page view or a change to an individual creative.
+  const { comparison, leak } = a.funnel;
+  if (comparison && leak !== "none") {
+    const byView = leak === "pageView_to_install";
     items.push({
-      appId, appName: a.name, kind: "funnel_pvd", severity: "critical",
-      title: "Page views aren't converting to installs",
-      detail: `Page-view to install fell to ${pct(a.funnel.rates.pvd)} (was ${pct(a.funnel.rates.baselinePvd)}).`,
-      recommendation: "People view the page but don't install. Refresh screenshots/icon or address a low rating.",
-      score: 1000 + d * 100,
-    });
-  } else if (a.funnel.leak === "impression_to_pageView") {
-    const d = dropPct(a.funnel.rates.ipv, a.funnel.rates.baselineIpv);
-    items.push({
-      appId, appName: a.name, kind: "funnel_ipv", severity: "critical",
-      title: "Impressions aren't earning page views",
-      detail: `Impression to page-view fell to ${pct(a.funnel.rates.ipv)} (was ${pct(a.funnel.rates.baselineIpv)}).`,
-      recommendation: "People see you in search/browse but don't tap through. Your icon, title or first screenshot isn't earning the tap.",
-      score: 1000 + d * 100 - 1, // ranks just below an equal-magnitude pvd leak
+      appId, appName: a.name, kind: byView ? "funnel_pvd" : "funnel_ipv", severity: "opportunity",
+      title: byView ? "Fewer downloads per 100 page views" : "Fewer page views per 100 impressions",
+      detail: a.funnel.message,
+      recommendation: byView
+        ? "Check downloads by source. Direct installs can bypass the product page."
+        : "Compare search and browse traffic by source before testing a new icon or screenshot.",
+      score: 550 + Math.min(400, comparison.baselineDownloads - comparison.downloads),
     });
   }
 

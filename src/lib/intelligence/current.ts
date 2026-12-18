@@ -2,6 +2,7 @@ import { countFromMap } from "@/lib/countFrom";
 import { configPath, insightsPath, type Config } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import type { Insights } from "./engine";
+import { pendingFunnel } from "./funnel";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 
 // Watch lists and ownership can change between collection runs. A cached forecast,
@@ -15,7 +16,9 @@ export function currentInsights(saved: Insights, config: Config): Insights {
     const watches = keywordWatches(settings?.keywords);
     const opportunities = (insight.opportunities ?? []).filter((row) =>
       watches.some((w) => w.term === row.term && w.country === row.country));
-    apps[id] = { ...insight, opportunities };
+    // Older snapshots mixed different calendar windows. Keep their other metrics.
+    const funnel = insight.funnel?.comparison ? insight.funnel : pendingFunnel();
+    apps[id] = { ...insight, funnel, opportunities };
   }
   return { generatedAt: saved.generatedAt, apps };
 }

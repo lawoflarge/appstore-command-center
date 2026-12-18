@@ -50,7 +50,9 @@ test("funnel pvd leak outranks a keyword opportunity which outranks a spike", ()
       },
       "leak": {
         name: "Leaker", anomaly: null,
-        funnel: { leak: "pageView_to_install", message: "Page-view->install fell.", rates: { ipv: 0.3, pvd: 0.05, baselineIpv: 0.3, baselinePvd: 0.1 } },
+        funnel: { leak: "pageView_to_install", message: "5 first downloads per 100 views.",
+          comparison: { through: "2026-05-29", downloads: 10, baselineDownloads: 20 },
+          rates: { ipv: 0.3, pvd: 0.05, baselineIpv: 0.3, baselinePvd: 0.1 } },
         opportunities: [], forecast: emptyForecast(),
       },
       "kw": {
@@ -62,7 +64,10 @@ test("funnel pvd leak outranks a keyword opportunity which outranks a spike", ()
   };
   const items = buildActionItems(insights);
   expect(items.map((i) => i.kind)).toEqual(["funnel_pvd", "keyword_declining", "anomaly_spike"]);
-  expect(items[0].severity).toBe("critical");
+  expect(items[0].severity).toBe("opportunity");
+  expect(items[0].recommendation).toContain("source");
+  delete insights.apps.leak.funnel.comparison;
+  expect(buildActionItems(insights).some(i => i.kind === "funnel_pvd")).toBe(false);
   expect(items[1].severity).toBe("opportunity");
   expect(items[2].severity).toBe("good");
 });

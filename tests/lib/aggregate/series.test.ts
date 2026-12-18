@@ -176,6 +176,17 @@ describe("buildSeries — smallMultiples", () => {
 });
 
 describe("buildSeries — funnel", () => {
+  it("only compares downloads and traffic for matched app days", () => {
+    const bundle = fakeBundle();
+    const row = { day: "2026-05-22", impressions: 100, pageViews: 10, sessions: 60, downloads: 2,
+      activeDevices: 50, deletions: 0, crashes: 0, bySource: {} };
+    bundle.analytics["1"] = [row, { ...row, day: "2026-05-21", impressions: 0, pageViews: 0, downloads: 5 }];
+    const r = buildSeries({ ...baseCard, viz: "funnel", appIds: ["1"], range: "7d" }, bundle);
+    if (r.kind !== "funnel") throw new Error();
+    expect(r.pendingDays).toBe(1);
+    expect(r.stages[2]).toMatchObject({ value: 2, rate: 0.2 });
+  });
+
   it("returns Impressions → Page views → Downloads with rates between them", () => {
     const bundle = fakeBundle();
     bundle.analytics["1"] = [
@@ -186,7 +197,8 @@ describe("buildSeries — funnel", () => {
     bundle.analytics["2"] = [{ ...bundle.analytics["1"][0], downloads: 0, downloadsPending: true }];
     const r = buildSeries(card, bundle);
     if (r.kind !== "funnel") throw new Error();
-    expect(r.stages.map((s) => s.label)).toEqual(["Impressions", "Page views", "Downloads"]);
+    expect(r.stages.map((s) => s.label)).toEqual(["Impressions", "Page views", "First downloads"]);
+    expect(r.pendingDays).toBe(1);
     expect(r.stages[0].value).toBe(1000);
     expect(r.stages[2].value).toBe(30);
     expect(r.stages[1].rate).toBeCloseTo(200 / 1000, 3);

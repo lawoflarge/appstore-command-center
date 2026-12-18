@@ -8,22 +8,9 @@ import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
-import type { FunnelStage } from "@/lib/intelligence/funnel";
+import { funnelWeeks } from "@/lib/intelligence/funnel";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
-
-// Aggregate a contiguous slice of analytics days into one funnel stage. Rates are
-// ratios, so summing a window is equivalent to averaging it.
-function sumFunnel(rows: AnalyticsDay[]): FunnelStage {
-  return rows.reduce<FunnelStage>(
-    (acc, r) => ({
-      impressions: acc.impressions + r.impressions,
-      pageViews: acc.pageViews + r.pageViews,
-      downloads: acc.downloads + r.downloads,
-    }),
-    { impressions: 0, pageViews: 0, downloads: 0 },
-  );
-}
 
 // Apple's ONGOING analytics report is a rolling window: a date ages out after ~16 days and the
 // report then reports it as 0 (or only as a non-download row), which a plain newest-wins merge
@@ -43,19 +30,14 @@ export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): Analyt
 }
 
 // Build a real intelligence input from the freshly collected analytics + keywords.
-// funnelToday = trailing 7 days, funnelBaseline = the 7 days before that ("this week
-// vs last week"), which is stable for the low daily volumes these apps see.
 function buildAppInput(
-  app: AppMeta, analytics: AnalyticsDay[], keywords: KeywordRank[],
+  app: AppMeta, analytics: AnalyticsDay[], keywords: KeywordRank[], day: string,
 ): AppInput {
   const sorted = analytics.filter(r => !r.downloadsPending).sort((a, b) => a.day.localeCompare(b.day));
   const downloads = sorted.map((r) => ({ day: r.day, value: r.downloads }));
-  const last14 = sorted.slice(-14);
-  const funnelToday = sumFunnel(last14.slice(-7));
-  const funnelBaseline = sumFunnel(last14.slice(0, Math.max(0, last14.length - 7)));
   return {
     appId: app.appId, name: app.name,
-    downloads, funnelToday, funnelBaseline,
+    downloads, ...funnelWeeks(analytics, day),
     keywords, releases: app.releases,
   };
 }
@@ -92,7 +74,7 @@ async function buildIntelInputsFromStore(
     const ranks = rankFiles.flatMap((rows, i) => rowsInMonth(rows, months[i]));
     const keywords = onOrAfter(ranks, cf[a.appId]).filter((rank) =>
       watches.some((w) => w.country === rank.country && w.term === rank.term));
-    return { ...buildAppInput(a, analytics, keywords), countFrom: cf[a.appId] };
+    return { ...buildAppInput(a, analytics, keywords, day), countFrom: cf[a.appId] };
   }));
 }
 
