@@ -6,18 +6,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("collectRatings aggregates per-country into a RatingPoint", async () => {
-  const byCountry: Record<string, any> = {
-    de: { results: [{ averageUserRating: 4.6, userRatingCount: 100 }] },
-    us: { results: [{ averageUserRating: 4.0, userRatingCount: 100 }] },
+test("collectRatings keeps confirmed zero counts without lowering the weighted average", async () => {
+  const byCountry: Record<string, unknown> = {
+    de: { results: [{ trackId: 123, averageUserRating: 4.6, userRatingCount: 100 }] },
+    us: { results: [{ trackId: 123, averageUserRating: 4.0, userRatingCount: 100 }] },
+    gb: { results: [{ trackId: 123, averageUserRating: 0, userRatingCount: 0 }] },
+    nl: { results: [{ trackId: 123, userRatingCount: 0 }] },
   };
   vi.stubGlobal("fetch", vi.fn(async (u: string) => {
     const c = new URL(u).searchParams.get("country")!;
     return new Response(JSON.stringify(byCountry[c]), { status: 200 });
   }));
-  const r = await collectRatings("123", ["de", "us"], "2026-05-19");
+  const r = await collectRatings("123", ["de", "us", "gb", "nl"], "2026-05-19");
   expect(r.day).toBe("2026-05-19");
   expect(r.byCountry.de).toEqual({ avg: 4.6, count: 100 });
+  expect(r.byCountry.gb).toEqual({ avg: 0, count: 0 });
+  expect(r.byCountry.nl).toEqual({ avg: 0, count: 0 });
   expect(r.count).toBe(200);
   expect(r.avg).toBeCloseTo(4.3, 5);
 });
@@ -25,8 +29,30 @@ test("collectRatings aggregates per-country into a RatingPoint", async () => {
 test("collectRatings skips countries with no result", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ results: [] }), { status: 200 })));
   const r = await collectRatings("123", ["de"], "2026-05-19");
+  expect(r.byCountry).toEqual({});
   expect(r.count).toBe(0);
   expect(r.avg).toBe(0);
+});
+
+test.each([
+  ["missing app ID", { userRatingCount: 0 }],
+  ["different app", { trackId: 321, userRatingCount: 2, averageUserRating: 5 }],
+  ["missing count", { trackId: 123, averageUserRating: 0 }],
+  ["null count", { trackId: 123, userRatingCount: null }],
+  ["text count", { trackId: 123, userRatingCount: "0" }],
+  ["negative count", { trackId: 123, userRatingCount: -1, averageUserRating: 3 }],
+  ["fractional count", { trackId: 123, userRatingCount: 1.5, averageUserRating: 3 }],
+  ["unsafe count", { trackId: 123, userRatingCount: 2 ** 53, averageUserRating: 4 }],
+  ["average without ratings", { trackId: 123, userRatingCount: 0, averageUserRating: 4 }],
+  ["missing average", { trackId: 123, userRatingCount: 2 }],
+  ["zero average with ratings", { trackId: 123, userRatingCount: 2, averageUserRating: 0 }],
+  ["out-of-range average", { trackId: 123, userRatingCount: 2, averageUserRating: 5.1 }],
+  ["text average", { trackId: 123, userRatingCount: 2, averageUserRating: "4" }],
+])("collectRatings omits a storefront with %s", async (_, hit) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ results: [hit] })));
+  const r = await collectRatings("123", ["de"], "2026-05-19");
+  expect(r.byCountry).toEqual({});
+  expect(r.count).toBe(0);
 });
 
 test("lookup includes a matching public release date in Berlin even with no ratings", async () => {
