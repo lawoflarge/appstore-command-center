@@ -1,12 +1,28 @@
 import { Nav } from "@/components/glass/Nav";
+import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
 import { Card } from "@/components/glass/Card";
 import { ActionCard } from "@/components/insights/ActionCard";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
-import { insightsPath } from "@/lib/store/paths";
-import type { Insights, AppInsight } from "@/lib/intelligence/engine";
+import { readInsights } from "@/lib/intelligence/current";
+import type { AppInsight } from "@/lib/intelligence/engine";
 import { buildActionItems, type ActionItem, type Severity } from "@/lib/intelligence/actions";
 
 export const dynamic = "force-dynamic";
+
+function hasReport({ forecast }: AppInsight) {
+  // A positive legacy projection implies at least one reported download.
+  return forecast?.reportedThrough === undefined
+    ? (forecast?.projected ?? 0) > 0
+    : forecast.reportedThrough !== null;
+}
+
+function snapshotMonth(day: string): string {
+  const instant = Date.parse(day);
+  if (!Number.isFinite(instant)) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: BERLIN_TIME_ZONE, month: "long", year: "numeric",
+  }).format(instant);
+}
 
 const SECTIONS: { tier: Severity; heading: string }[] = [
   { tier: "critical", heading: "Needs attention" },
@@ -16,17 +32,19 @@ const SECTIONS: { tier: Severity; heading: string }[] = [
 
 export default async function InsightsPage() {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
-  const insights = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
+  const insights = await readInsights(store);
   const items = buildActionItems(insights);
   const entries = Object.entries(insights.apps) as [string, AppInsight][];
 
   const critical = items.filter((i) => i.severity === "critical").length;
   const opportunity = items.filter((i) => i.severity === "opportunity").length;
-  const projected = entries.reduce((s, [, a]) => s + (a.forecast?.projected ?? 0), 0);
+  const month = snapshotMonth(insights.generatedAt);
+  const day = month ? berlinDay(new Date(insights.generatedAt)) : "";
+  const reporting = entries.filter(([, app]) => hasReport(app));
+  const projected = reporting.reduce((sum, [, app]) => sum + app.forecast.projected, 0);
 
   const appsWithItems = new Set(items.map((i) => i.appId));
   const allClear = entries.filter(([id]) => !appsWithItems.has(id)).map(([, a]) => a.name);
-  const hasForecast = entries.some(([, a]) => (a.forecast?.projected ?? 0) > 0);
 
   const byTier = (tier: Severity): ActionItem[] => items.filter((i) => i.severity === tier);
 
@@ -35,13 +53,24 @@ export default async function InsightsPage() {
       <Nav />
       <h1 className="mb-1 text-2xl font-bold tracking-tight">Insights</h1>
       <p className="mb-5 text-sm text-[var(--ink-2)]">
-        What needs your attention, ranked by urgency. Rules-based signal across the portfolio, regenerated every daily run.
+        {month && <>Berlin snapshot · {day}. </>}
+        We check for new data about every four hours.
       </p>
 
-      <div className="mb-5 grid grid-cols-3 gap-4">
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <Card><div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Needs attention</div><div className="num mt-1 text-2xl font-bold">{critical}</div></Card>
         <Card><div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Opportunities</div><div className="num mt-1 text-2xl font-bold">{opportunity}</div></Card>
-        <Card><div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Projected downloads (mo.)</div><div className="num mt-1 text-2xl font-bold">{Math.round(projected).toLocaleString()}</div></Card>
+        <Card>
+          <div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Projected downloads · {month || "This month"}</div>
+          {reporting.length > 0 ? (
+            <>
+              <div className="num mt-1 text-2xl font-bold">{Math.round(projected).toLocaleString("en-US")}</div>
+              <div className="text-xs text-[var(--ink-2)]">
+                {reporting.length} of {entries.length} {entries.length === 1 ? "app" : "apps"} reporting
+              </div>
+            </>
+          ) : <div className="mt-1 text-sm">Awaiting reports</div>}
+        </Card>
       </div>
 
       {SECTIONS.map(({ tier, heading }) => {
@@ -60,23 +89,36 @@ export default async function InsightsPage() {
       })}
 
       {items.length === 0 && entries.length > 0 && (
-        <Card>All clear — no signal across {entries.length} app{entries.length === 1 ? "" : "s"} right now.</Card>
+        <Card>No alerts in this snapshot.</Card>
       )}
 
       {items.length > 0 && allClear.length > 0 && (
-        <p className="mb-6 text-sm text-[var(--ink-2)]">All clear: {allClear.join(", ")}.</p>
+        <p className="mb-6 text-sm text-[var(--ink-2)]">No alerts for {allClear.join(", ")}.</p>
       )}
 
-      {hasForecast && (
+      {reporting.length > 0 && (
         <section className="mb-6">
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--ink-2)]">Month forecast</h2>
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--ink-2)]">{month || "Monthly"} forecast</h2>
           <div className="grid gap-2">
             {entries.map(([id, a]) => (
-              <div key={id} className="flex items-center justify-between rounded-lg bg-[var(--chart-grid)] px-3 py-1.5 text-sm">
-                <span>{a.name}</span>
-                <span className="num">
-                  {Math.round(a.forecast?.projected ?? 0).toLocaleString()}
-                  <span className="ml-1 text-xs text-[var(--ink-2)]">({Math.round(a.forecast?.band?.low ?? 0)}–{Math.round(a.forecast?.band?.high ?? 0)})</span>
+              <div key={id} className="flex items-center flex-wrap justify-between gap-2 rounded-lg bg-[var(--chart-grid)] px-3 py-1.5 text-sm">
+                <span className="min-w-0 break-words">{a.name}</span>
+                <span className="num ml-auto text-right">
+                  {hasReport(a) ? (
+                    <>
+                      {Math.round(a.forecast.projected).toLocaleString("en-US")}
+                      {a.forecast.band && a.forecast.reportedDays === a.forecast.eligibleDays && (a.forecast.reportedDays ?? 0) > 1 && (
+                        <span className="ml-1 text-xs text-[var(--ink-2)]">({Math.round(a.forecast.band.low)}–{Math.round(a.forecast.band.high)})</span>
+                      )}
+                      {a.forecast.reportedThrough && (
+                        <span className="block text-xs text-[var(--ink-2)]">
+                          Through {a.forecast.reportedThrough}
+                          {a.forecast.reportedDays !== a.forecast.eligibleDays &&
+                            ` · ${a.forecast.reportedDays} of ${a.forecast.eligibleDays} days reported`}
+                        </span>
+                      )}
+                    </>
+                  ) : "Awaiting report"}
                 </span>
               </div>
             ))}
@@ -85,7 +127,7 @@ export default async function InsightsPage() {
       )}
 
       {entries.length === 0 && (
-        <Card>No insights yet. We check for new data about every four hours.</Card>
+        <Card>No insights yet.</Card>
       )}
     </main>
   );

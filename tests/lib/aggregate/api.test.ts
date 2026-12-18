@@ -1,5 +1,21 @@
 import { test, expect, vi } from "vitest";
 import { buildGlance, visibleAppIds } from "@/lib/aggregate/api";
+import { makeStore } from "@/lib/store/store";
+
+test("Glance removes a cached anomaly when the transfer cutoff changes", async () => {
+  const values = new Map<string, unknown>();
+  const store = makeStore({
+    get: async <T>(path: string) => values.has(path) ? { value: values.get(path) as T, sha: "test" } : null,
+    put: async () => {},
+  });
+  const app = { appId: "1", name: "One", hidden: false, archived: false };
+  values.set("data/1/meta.json", app);
+  const anomaly = { day: "2026-07-12", value: 4, baseline: 24 };
+  values.set("data/insights.json", { generatedAt: "2026-07-15", apps: { "1": { anomaly } } });
+  expect((await buildGlance(store, ["1"], "2026-07")).apps[0].anomaly).toEqual(anomaly);
+  values.set("data/config.json", { apps: { "1": { ...app, keywords: [], countFrom: "2026-07-16" } } });
+  expect((await buildGlance(store, ["1"], "2026-07")).apps[0].anomaly).toBeNull();
+});
 
 test("buildGlance assembles totals + rating + insights per visible app", async () => {
   const store = {
@@ -83,11 +99,33 @@ test("buildGlance sums LIFETIME downloads across all months since firstSeen, not
   expect(g.latestDay).toBe("2026-06-06");
 });
 
+test("Glance skips unreported sales days but counts a confirmed zero", async () => {
+  const sales = [
+    { day: "2026-07-12", total: 4 }, { day: "2026-07-13", total: 0 },
+    { day: "2026-07-14", total: 6 }, { day: "2026-07-15", total: 0 },
+  ];
+  const rows = new Map<string, unknown>([
+    ["data/1/meta.json", { appId: "1", name: "One", firstSeen: "2026-07-01" }],
+    ["data/1/sales/2026-07.json", sales],
+  ]);
+  const store = makeStore({
+    get: async <T>(path: string) => rows.has(path) ? { value: rows.get(path) as T, sha: "test" } : null,
+    put: async () => {},
+  });
+  const result = await buildGlance(store, ["1"], "2026-07");
+  expect(result.latestDay).toBe("2026-07-14");
+  expect(result.apps[0]).toMatchObject({ today: 6, prev: 4, deltaPct: 50, total: 10 });
+  rows.set("data/1/sales/2026-07.json", [...sales.slice(0, -1), { ...sales.at(-1), reportAvailable: true }]);
+  expect((await buildGlance(store, ["1"], "2026-07")).apps[0])
+    .toMatchObject({ latestDay: "2026-07-15", today: 0, prev: 6, deltaPct: -100 });
+});
+
 test("keeps lagged reports and the latest rating over the first Berlin month boundary", async () => {
   const rows = new Map<string, unknown>([
     ["data/1/meta.json", { appId: "1", name: "Own", firstSeen: "2026-07-01" }],
     ["data/1/analytics/2026-06.json", [{ day: "2026-06-30", downloads: 17 }]],
     ["data/1/ratings/2026-06.json", [{ day: "2026-06-30", avg: 4.5, count: 4 }]],
+    ["data/1/ratings/2026-07.json", [{ day: "2026-07-01", avg: 0, count: 0 }]],
   ]);
   const store = { readJson: async (key: string, fallback: unknown) => rows.get(key) ?? fallback };
   const glance = await buildGlance(store as any, ["1"], "2026-07");

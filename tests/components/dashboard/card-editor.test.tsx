@@ -30,6 +30,20 @@ const raw: RawBundle = {
 };
 
 describe("CardEditor", () => {
+  it("only offers time grouping for charts with a configurable time axis", () => {
+    const form = render(
+      <CardEditor card={card} raw={raw} apps={[]} dashboardId="app:1"
+        onSave={vi.fn()} onCancel={vi.fn()} />
+    );
+    const select = form.getByLabelText("Visualization");
+    for (const viz of ["heatmap", "funnel"]) {
+      fireEvent.change(select, { target: { value: viz } });
+      expect(form.queryByLabelText("Bucket")).toBeNull();
+    }
+    fireEvent.change(select, { target: { value: "bar" } });
+    expect(form.getByLabelText("Bucket")).not.toBeNull();
+  });
+
   it("calls onSave with the edited card", () => {
     const onSave = vi.fn();
     const { getByLabelText, getByText } = render(

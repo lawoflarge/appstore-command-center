@@ -1,6 +1,7 @@
 "use client";
 import { LineChart, Line, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import type { SeriesData } from "@/lib/dashboards/types";
+import { isolatedDot } from "./isolatedDot";
 
 const palette = ["var(--cat-1)", "var(--cat-2)", "var(--cat-3)", "var(--cat-4)", "var(--cat-5)", "var(--cat-6)"];
 
@@ -11,7 +12,9 @@ type MultiSeries = Extract<SeriesData, { kind: "multiLine" }>["series"];
 // line plunging to zero. The 0-fill read as a false "downloads crashed to 0" whenever an app simply
 // lagged a day behind the others (e.g. one app's data reaches Jun 6 while another stops at Jun 5).
 export function multiLineRows(series: MultiSeries): Record<string, number | string | null>[] {
-  const allDays = Array.from(new Set(series.flatMap((s) => s.points.map((p) => p.day)))).sort();
+  const allDays = Array.from(new Set(series.flatMap(s => [
+    ...s.points.map(p => p.day), ...(s.unranked ?? []),
+  ]))).sort();
   return allDays.map((day) => {
     const row: Record<string, number | string | null> = { day };
     for (const s of series) row[s.key] = s.points.find((p) => p.day === day)?.value ?? null;
@@ -30,7 +33,8 @@ export function MultiLine({ data }: { data: Extract<SeriesData, { kind: "multiLi
         <Legend wrapperStyle={{ fontSize: 11 }} />
         {data.series.map((s, i) => (
           <Line key={s.key} type="monotone" dataKey={s.key} name={s.label}
-            stroke={palette[i % palette.length]} strokeWidth={2} dot={false} connectNulls={false} />
+            stroke={palette[i % palette.length]} strokeWidth={2}
+            dot={rows.length > s.points.length ? isolatedDot : false} connectNulls={false} />
         ))}
       </LineChart>
     </ResponsiveContainer>

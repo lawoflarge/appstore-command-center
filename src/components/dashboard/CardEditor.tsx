@@ -149,19 +149,21 @@ export function CardEditor({
         </select>
       </label>
 
-      <label className="text-xs text-[var(--ink-2)]">
-        Bucket
-        <select
-          aria-label="Bucket"
-          className="mt-1 w-full rounded-md border border-[var(--chart-grid)] bg-white/60 px-2 py-1.5 text-sm"
-          value={draft.bucket}
-          onChange={(e) => update("bucket", e.target.value as Bucket)}
-        >
-          <option value="day">day</option>
-          <option value="week">week</option>
-          <option value="month">month</option>
-        </select>
-      </label>
+      {draft.viz !== "heatmap" && draft.viz !== "funnel" && (
+        <label className="text-xs text-[var(--ink-2)]">
+          Bucket
+          <select
+            aria-label="Bucket"
+            className="mt-1 w-full rounded-md border border-[var(--chart-grid)] bg-white/60 px-2 py-1.5 text-sm"
+            value={draft.bucket}
+            onChange={(e) => update("bucket", e.target.value as Bucket)}
+          >
+            <option value="day">Day</option>
+            <option value="week">Week (Monday to Sunday)</option>
+            <option value="month">Calendar month</option>
+          </select>
+        </label>
+      )}
 
       <label className="text-xs text-[var(--ink-2)]">
         Range

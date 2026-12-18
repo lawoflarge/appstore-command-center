@@ -7,12 +7,14 @@ import type { KeywordRank } from "@/lib/store/paths";
 
 export interface AppInput {
   appId: string; name: string;
+  countFrom?: string;
   downloads: Point[];
   funnelToday: FunnelStage; funnelBaseline: FunnelStage;
   keywords: KeywordRank[];
   releases: { version: string; date: string }[];
 }
 export interface AppInsight {
+  countFrom?: string;
   name: string;
   anomaly: Anomaly | null;
   funnel: FunnelDiagnosis;
@@ -33,10 +35,11 @@ export async function runIntelligence(input: {
     const reportedDay = a.downloads.map(r => r.day).filter(day => day <= input.day).sort().at(-1) ?? input.day;
     apps[a.appId] = {
       name: a.name,
+      countFrom: a.countFrom,
       anomaly: detectAnomalies({ appId: a.appId, metric: "downloads", series: a.downloads, day: reportedDay, releases: a.releases }),
       funnel: diagnoseFunnel(a.funnelToday, a.funnelBaseline),
       opportunities: keywordOpportunities(a.keywords, input.day),
-      forecast: forecastMonth(a.downloads, reportedDay.slice(0, 7) === input.day.slice(0, 7) ? reportedDay : input.day),
+      forecast: forecastMonth(a.downloads, reportedDay.slice(0, 7) === input.day.slice(0, 7) ? reportedDay : input.day, a.countFrom),
     };
   }
   return { generatedAt: input.day, apps };

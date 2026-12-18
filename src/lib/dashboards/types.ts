@@ -43,10 +43,10 @@ export interface DashboardsFile {
 export interface Point { day: string; value: number }
 
 export type SeriesData =
-  | { kind: "area"; points: Point[]; compare?: Point[] }
+  | { kind: "area"; points: Point[]; compare?: Point[]; unranked?: string[] }
   | { kind: "bar"; points: Point[]; compare?: Point[] }
   | { kind: "heatmap"; points: Point[] }
-  | { kind: "multiLine"; series: { key: string; label: string; points: Point[] }[] }
+  | { kind: "multiLine"; series: { key: string; label: string; points: Point[]; unranked?: string[] }[] }
   | { kind: "stackedArea"; series: { key: string; label: string; points: Point[] }[] }
   | { kind: "smallMultiples"; series: { key: string; label: string; points: Point[] }[] }
   | { kind: "funnel"; stages: { label: string; value: number; rate?: number }[] };

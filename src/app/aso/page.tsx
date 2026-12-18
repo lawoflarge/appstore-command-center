@@ -1,10 +1,12 @@
 import { Nav } from "@/components/glass/Nav";
 import { Card } from "@/components/glass/Card";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
-import { configPath, insightsPath, keywordsPath, type Config, type KeywordRank } from "@/lib/store/paths";
+import { configPath, keywordsPath, type Config, type KeywordRank } from "@/lib/store/paths";
 import { visibleAppIds } from "@/lib/aggregate/api";
 import { berlinDay } from "@/lib/dates";
-import type { Insights, AppInsight } from "@/lib/intelligence/engine";
+import type { AppInsight } from "@/lib/intelligence/engine";
+import { readInsights } from "@/lib/intelligence/current";
+import { keywordWatches } from "@/lib/intelligence/keywords";
 import { countFromMap, onOrAfter } from "@/lib/countFrom";
 
 export const dynamic = "force-dynamic";
@@ -33,13 +35,13 @@ export default async function Aso() {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
   const month = berlinDay().slice(0, 7);
   const ids = await visibleAppIds(store);
-  const insights = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
   const config = await store.readJson<Config>(configPath(), { apps: {} });
   const cf = countFromMap(config, "countNothing");
+  const insights = await readInsights(store, config);
   const perApp = await Promise.all(
     ids.map(async (id) => {
       // Watches persist across the Berlin month boundary, even before the next batch.
-      const watches = config.apps[id]?.keywords ?? [];
+      const watches = keywordWatches(config.apps[id]?.keywords);
       const active = new Map(watches.map((w) => [`${w.term}|${w.country}`, w]));
       const tracked = active.size;
       const history = tracked ? await store.readJson<KeywordRank[]>(keywordsPath(id, `${month}-01`), []) : [];

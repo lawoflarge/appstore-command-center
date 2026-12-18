@@ -8,37 +8,45 @@ import { SmallMultiples } from "./SmallMultiples";
 import { Heatmap } from "./Heatmap";
 import type { SeriesData } from "@/lib/dashboards/types";
 
-// A series is "empty" when it carries no informative signal — no points/series, or every
-// value is zero. Apple's reports lag ~24-48h and several metrics only populate once their
-// report type has been collected, so an honest placeholder beats a blank or flat-zero chart.
-function hasData(d: SeriesData): boolean {
+const placeholders = {
+  missing: ["No data yet", "No report is available for this selection. Try another date range."],
+  zero: ["All reported values are zero", "Periods without a report are excluded."],
+  unranked: ["No ranked results", "These keyword checks found no matching app in the sampled search results."],
+};
+
+function chartState(d: SeriesData): keyof typeof placeholders | "ready" {
   switch (d.kind) {
     case "area":
     case "bar":
+      if (d.points.some(p => p.value !== 0) || d.compare?.some(p => p.value !== 0)) return "ready";
+      if (d.points.length || d.compare?.length) return "zero";
+      return d.kind === "area" && d.unranked?.length ? "unranked" : "missing";
     case "heatmap":
-      return d.points.some((p) => p.value !== 0);
+      if (!d.points.length) return "missing";
+      return d.points.some(p => p.value !== 0) ? "ready" : "zero";
     case "multiLine":
     case "stackedArea":
     case "smallMultiples":
-      return d.series.some((s) => s.points.some((p) => p.value !== 0));
+      if (d.series.some(s => s.points.some(p => p.value !== 0))) return "ready";
+      if (d.series.some(s => s.points.length)) return "zero";
+      return d.kind === "multiLine" && d.series.some(s => s.unranked?.length) ? "unranked" : "missing";
     case "funnel":
-      return d.stages.some((s) => s.value !== 0);
+      // An empty window produces three synthetic zero stages.
+      return d.stages.some(s => s.value !== 0) ? "ready" : "missing";
   }
 }
 
-function EmptyState() {
-  return (
-    <div className="flex h-44 flex-col items-center justify-center gap-1 text-center">
-      <div className="text-sm font-medium text-[var(--ink-2)]">No data yet</div>
-      <div className="max-w-[26ch] text-xs text-[var(--ink-2)] opacity-70">
-        Apple&apos;s reports lag ~24–48h. This fills in after the next daily collection.
-      </div>
-    </div>
-  );
-}
-
 export function VizRenderer({ data }: { data: SeriesData }) {
-  if (!hasData(data)) return <EmptyState />;
+  const state = chartState(data);
+  if (state !== "ready") {
+    const [title, detail] = placeholders[state];
+    return (
+      <div className="flex h-44 flex-col items-center justify-center gap-1 text-center">
+        <div className="text-sm font-medium text-[var(--ink-2)]">{title}</div>
+        <div className="max-w-[30ch] text-xs text-[var(--ink-2)] opacity-70">{detail}</div>
+      </div>
+    );
+  }
   switch (data.kind) {
     case "area": return <Area data={data} />;
     case "multiLine": return <MultiLine data={data} />;
