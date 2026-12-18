@@ -7,7 +7,7 @@ vi.mock("@/lib/auth/config", () => ({ auth: stubs.auth }));
 vi.mock("@/env", () => ({ env: () => ({}) }));
 vi.mock("@/lib/asc/jwt", () => ({ ascKeyFromEnv: () => ({}) }));
 vi.mock("@/lib/store/store", () => ({ ghBackendFromEnv: () => ({}), makeStore: () => ({ readJson: stubs.read }) }));
-vi.mock("@/lib/sources/weekly-referrals", () => ({ fetchChatGPTWeeks: stubs.fetch }));
+vi.mock("@/lib/sources/weekly-referrals", () => ({ fetchWeeklyReferrals: stubs.fetch }));
 vi.mock("@/lib/dates", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/dates")>(), berlinDay: () => "2024-04-12",
 }));
@@ -47,8 +47,8 @@ describe("private weekly lookup", () => {
 
   it("drops the entire partial transfer week and returns verified counts for later weeks", async () => {
     seed({ apps: { 123: { countFrom: "2024-03-19" } } });
-    stubs.fetch.mockResolvedValue({ "2024-04-01": 5 });
-    expect(await checkWeeklyReferrals("123")).toEqual({ "2024-04-01": 5 });
+    stubs.fetch.mockResolvedValue({ downloads: { "2024-04-01": { tiktokApp: 5 } }, views: null });
+    expect(await checkWeeklyReferrals("123")).toEqual({ downloads: { "2024-04-01": { tiktokApp: 5 } }, views: null });
     expect(stubs.fetch).toHaveBeenCalledWith({}, "123", ["2024-04-01", "2024-03-25"]);
   });
 

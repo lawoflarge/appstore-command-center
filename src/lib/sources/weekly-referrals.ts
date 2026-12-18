@@ -5,28 +5,56 @@ import { ascGetAllPages } from "@/lib/asc/client";
 import type { AscKey } from "@/lib/asc/jwt";
 import { isCalendarDay } from "@/lib/countFrom";
 import { addDays, berlinDay } from "@/lib/dates";
+import { tikTokCampaign } from "@/lib/tiktok";
 import { splitLine } from "./analytics";
 
-// Detailed counts are privacy-protected and overlap the daily Standard report.
-// Only return positive disclosures for the verified ChatGPT iOS bundle.
-// No free-form referrer, campaign, country or download URL leaves this module.
-export function readWeeklyCounts(text: string, appId: string, processingDate: string) {
+// Report individual disclosures, never sums across channels. A link can also
+// be credited to an app or a website, and all can overlap the Standard report.
+const channels = ["chatGPT", "tiktokApp", "tiktokWeb", "tiktokLink"] as const;
+type Counts = Partial<Record<(typeof channels)[number], number>>;
+// A missing date has no verified report. An empty date has a report but no named count.
+type Weeks = Record<string, Counts>;
+export type WeeklyReferralsResult = { downloads: Weeks | null; views: Weeks | null };
+
+// Verified with Apple lookup for TikTok (US, JP) and TikTok Lite (JP).
+const tikTokApps = new Set(["com.zhiliaoapp.musically", "com.ss.iphone.ugc.Ame", "com.ss.iphone.ugc.tiktok.lite"]);
+const tikTokSite = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*tiktok\.com(?:[/?#]|$)/i;
+
+function add(target: Counts, channel: (typeof channels)[number], value: number) {
+  const count = (target[channel] ?? 0) + value;
+  if (!Number.isSafeInteger(count)) throw Error("Invalid weekly count");
+  if (count > 0) target[channel] = count;
+}
+
+type Metric = keyof WeeklyReferralsResult;
+
+export function readWeeklyCounts(text: string, appId: string, processingDate: string, metric: Metric) {
   const [header, ...lines] = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   const fields = splitLine(header, "\t");
-  const cols = ["Date", "App Apple Identifier", "Download Type", "Source Type", "Source Info", "Counts"]
+  const typeColumn = metric === "downloads" ? "Download Type" : "Event";
+  const wanted = metric === "downloads" ? "First-time download" : "Page view";
+  const cols = ["Date", "App Apple Identifier", typeColumn, "Source Type", "Source Info", "Campaign", "Counts"]
     .map(name => fields.indexOf(name));
   if (cols.includes(-1) || new Set(fields).size !== fields.length) throw Error("Unexpected weekly columns");
-  const counts = new Map<string, number>();
+  const counts = new Map<string, Counts>();
+  const tag = tikTokCampaign(appId);
   for (const line of lines) {
     if (!line) continue;
     const values = splitLine(line, "\t");
-    const [day, product, type, source, referrer, count] = cols.map(i => values[i]);
+    const [day, product, type, source, referrer, campaign, count] = cols.map(i => values[i]);
     if (line.split('"').length % 2 !== 1 || values.length !== fields.length || product !== appId || !isCalendarDay(day) ||
         new Date(day).getUTCDay() !== 1 || addDays(day, 6) >= processingDate ||
         !/^\d+$/.test(count) || !Number.isSafeInteger(Number(count))) throw Error("Invalid weekly row");
-    const matches = type === "First-time download" && source === "App referrer" && referrer === "com.openai.chat";
-    // A replacement week without this referrer must also replace an older disclosure.
-    counts.set(day, (counts.get(day) ?? 0) + (matches ? Number(count) : 0));
+    // A replacement week without these referrers also supersedes any previous disclosures.
+    const row = counts.get(day) ?? {};
+    counts.set(day, row);
+    if (type !== wanted) continue;
+    if (source === "App referrer") {
+      if (referrer === "com.openai.chat") add(row, "chatGPT", Number(count));
+      if (tikTokApps.has(referrer)) add(row, "tiktokApp", Number(count));
+    }
+    if (source === "Web referrer" && tikTokSite.test(referrer)) add(row, "tiktokWeb", Number(count));
+    if (tag && campaign === tag) add(row, "tiktokLink", Number(count));
   }
   return counts;
 }
@@ -71,10 +99,9 @@ async function download(segment: Segment) {
   return gunzipSync(data, { maxOutputLength: 24 * 1024 * 1024 }).toString("utf8");
 }
 
-export async function fetchChatGPTWeeks(key: AscKey, appId: string, mondays: string[]) {
+export async function fetchWeeklyReferrals(key: AscKey, appId: string, mondays: string[]): Promise<WeeklyReferralsResult> {
   if (!/^\d{1,12}$/.test(appId)) throw Error("Invalid app");
-  const result: Record<string, number> = {};
-  if (!mondays.length) return result;
+  if (!mondays.length) return { downloads: {}, views: {} };
   const list = async (path: string) => {
     const rows = await ascGetAllPages(key, "/v1/" + path + "limit=200", { requireTotal: true });
     const ids = new Set(rows.map(r => r.id));
@@ -86,10 +113,30 @@ export async function fetchChatGPTWeeks(key: AscKey, appId: string, mondays: str
   const requests = (await list(`apps/${appId}/analyticsReportRequests?`))
     .filter(r => r.attributes.accessType === "ONGOING" && !r.attributes.stoppedDueToInactivity);
   if (requests.length !== 1) throw Error("Expected an active analytics request");
-  const reports = (await list(`analyticsReportRequests/${requests[0].id}/reports?`))
-    .filter(r => r.attributes.name === "App Downloads Detailed");
-  if (reports.length !== 1) throw Error("Detailed report unavailable");
-  const weekly = await list(`analyticsReports/${reports[0].id}/instances?filter[granularity]=WEEKLY&`);
+  const reports = await list(`analyticsReportRequests/${requests[0].id}/reports?`);
+  // A failure in Discovery must not erase a verified Downloads result or vice versa.
+  const read = async (metric: Metric, name: string) => {
+    const matches = reports.filter(r => r.attributes.name === name);
+    if (matches.length !== 1) return null;
+    try {
+      return await readReport(list, matches[0].id, appId, mondays, metric);
+    } catch {
+      // Errors may contain a signed URL. Never return the error or log it.
+      return null;
+    }
+  };
+  const [downloads, views] = await Promise.all([
+    read("downloads", "App Downloads Detailed"),
+    read("views", "App Store Discovery and Engagement Detailed"),
+  ]);
+  return { downloads, views };
+}
+
+type ReportList = (path: string) => ReturnType<typeof ascGetAllPages>;
+
+async function readReport(list: ReportList, reportId: string, appId: string, mondays: string[], metric: Metric) {
+  const result: Weeks = {};
+  const weekly = await list(`analyticsReports/${reportId}/instances?filter[granularity]=WEEKLY&`);
   const oldest = [...mondays].sort()[0];
   const today = berlinDay();
   if (weekly.some(r => r.attributes.granularity !== "WEEKLY" ||
@@ -105,11 +152,11 @@ export async function fetchChatGPTWeeks(key: AscKey, appId: string, mondays: str
     if (segments.length < 1 || segments.length > 8 || checksums.size !== segments.length) {
       throw Error("Missing or repeated weekly segments");
     }
-    const totals = new Map<string, number>();
+    const totals = new Map<string, Counts>();
     for (const { attributes } of segments) {
-      for (const [date, count] of readWeeklyCounts(await download(attributes), appId, processed)) {
-        const total = (totals.get(date) ?? 0) + count;
-        if (!Number.isSafeInteger(total)) throw Error("Invalid weekly count");
+      for (const [date, count] of readWeeklyCounts(await download(attributes), appId, processed, metric)) {
+        const total = totals.get(date) ?? {};
+        for (const channel of channels) add(total, channel, count[channel] ?? 0);
         totals.set(date, total);
       }
     }
