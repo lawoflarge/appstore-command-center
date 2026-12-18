@@ -17,6 +17,8 @@ test("the default dashboard includes the first tracked month and sends only char
       ["data/1/ratings/2026-03.json", [{ day: "2026-03-16", avg: 4, count: 5, byCountry: { CA: {} } }]],
       ["data/1/reviews.json", [{
         id: "a", createdDate: "2026-03-16", responded: false, reviewer: "User", body: "Review",
+      }, {
+        id: "gone", createdDate: "2026-03-16", responded: true, archived: true,
       }]],
     ]),
   }, { cacheReads: true });

@@ -16,16 +16,40 @@ export async function ascGetJson<T = unknown>(key: AscKey, url: string): Promise
   return (await res.json()) as T;
 }
 
-export async function ascGetAllPages(key: AscKey, url: string): Promise<any[]> {
+interface AscPage {
+  data?: unknown[];
+  links?: { next?: string };
+  meta?: { paging?: { total?: number } };
+}
+
+export async function ascGetAllPages(key: AscKey, url: string, options: { requireTotal?: boolean } = {}): Promise<any[]> {
   let next: string | undefined = url.startsWith("http") ? url : BASE + url;
+  const start = new URL(next);
+  let total: number | undefined;
   const out: any[] = [];
   let pages = 0;
   while (next) {
     if (++pages > MAX_PAGES) throw new Error(`ascGetAllPages: exceeded ${MAX_PAGES} pages at ${next}`);
-    const page: any = await ascGetJson(key, next);
-    out.push(...(page.data ?? []));
+    const page: AscPage = await ascGetJson<AscPage>(key, next);
+    if (!Array.isArray(page.data)) throw new Error("Missing ASC page data");
+    if (options.requireTotal) {
+      const count = page.meta?.paging?.total;
+      if (count === undefined || !Number.isSafeInteger(count) || count < 0 || (total !== undefined && count !== total)) {
+        throw new Error("Missing or inconsistent ASC page total");
+      }
+      total = count;
+    }
+    out.push(...page.data);
     next = page.links?.next;
+    if (next) {
+      const target: URL = new URL(next, start);
+      if (target.origin !== start.origin || (options.requireTotal && target.pathname !== start.pathname)) {
+        throw new Error("Unexpected ASC pagination target");
+      }
+      next = target.href;
+    }
   }
+  if (total !== undefined && out.length !== total) throw new Error("Incomplete ASC snapshot");
   return out;
 }
 

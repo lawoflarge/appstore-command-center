@@ -75,6 +75,7 @@ export async function loadRawBundle(
       .map(({ day, count, avg }) => ({ day, count, avg }));
     keywords[id]  = onOrAfter(k.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from);
     reviews[id] = reviewsOnOrAfter(await store.readJson<Review[]>(reviewsPath(id), []), from)
+      .filter((r) => !r.archived)
       .map(({ id, createdDate, responded }) => ({ id, createdDate, responded }));
   }));
 

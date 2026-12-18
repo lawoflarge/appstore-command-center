@@ -7,6 +7,7 @@ import {
 import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
 import { keywordWatches } from "@/lib/intelligence/keywords";
+import { mergeReviews } from "@/lib/sources/reviews";
 import type { FunnelStage } from "@/lib/intelligence/funnel";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
@@ -227,11 +228,10 @@ export async function runDailyCollection(input: {
 
     try {
       const reviews = reviewsOnOrAfter(await deps.collectReviews(id), from);
-      if (reviews.length) {
-        const prevReviews = await store.readJson<Review[]>(reviewsPath(id), []);
-        const map = new Map(prevReviews.map((r) => [r.id, r]));
-        for (const r of reviews) map.set(r.id, r);
-        await store.writeJson(reviewsPath(id), reviewsOnOrAfter([...map.values()], from), `data: reviews ${id}`);
+      const path = reviewsPath(id);
+      if (reviews.length || (await store.readJson<Review[]>(path, [])).length) {
+        await store.writeJson(path, reviews, `data: reviews ${id}`, (previous, incoming) =>
+          mergeReviews(reviewsOnOrAfter(previous ?? [], from), incoming));
       }
       mark(id, "reviews", true, { rows: reviews.length });
     } catch (e: any) { mark(id, "reviews", false, { error: String(e?.message ?? e) }); }

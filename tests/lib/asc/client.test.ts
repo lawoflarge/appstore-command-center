@@ -53,3 +53,21 @@ test("parseTsv strips CRLF and handles header-only/empty", () => {
   expect(parseTsv("A\tB\r\n")).toEqual([]);
   expect(parseTsv("")).toEqual([]);
 });
+
+test("complete snapshots check Apple's total, including empty results and multiple pages", async () => {
+  const page = (total: number, data: unknown[], next?: string) =>
+    ({ data, links: { next }, meta: { paging: { total } } });
+  const start = "https://api/reviews";
+  const request = (...pages: unknown[]) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(pages.shift())));
+    return ascGetAllPages(key, start, { requireTotal: true });
+  };
+  await expect(request(page(0, []))).resolves.toEqual([]);
+  await expect(request(page(2, [1], start + "?cursor=2"), page(2, [2]))).resolves.toEqual([1, 2]);
+  await expect(request({ meta: { paging: { total: 0 } } })).rejects.toThrow();
+  await expect(request({ data: [] })).rejects.toThrow();
+  await expect(request(page(2, [1]))).rejects.toThrow();
+  await expect(request(page(2, [1], start + "?cursor=2"), page(1, [2]))).rejects.toThrow();
+  await expect(request(page(2, [1], "https://elsewhere.test/"), page(2, [2]))).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
