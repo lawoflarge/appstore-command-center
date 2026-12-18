@@ -49,4 +49,4 @@ export type SeriesData =
   | { kind: "multiLine"; series: { key: string; label: string; points: Point[]; unranked?: string[] }[] }
   | { kind: "stackedArea"; series: { key: string; label: string; points: Point[] }[] }
   | { kind: "smallMultiples"; series: { key: string; label: string; points: Point[] }[] }
-  | { kind: "funnel"; stages: { label: string; value: number; rate?: number }[] };
+  | { kind: "funnel"; stages: { label: string; value: number; rate?: number }[]; pendingDays?: number };

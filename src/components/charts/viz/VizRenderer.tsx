@@ -9,6 +9,7 @@ import { Heatmap } from "./Heatmap";
 import type { SeriesData } from "@/lib/dashboards/types";
 
 const placeholders = {
+  pending: ["Waiting for matching traffic and downloads", "Apple has only provided part of the reports for this selection."],
   missing: ["No data yet", "No report is available for this selection. Try another date range."],
   zero: ["All reported values are zero", "Periods without a report are excluded."],
   unranked: ["No ranked results", "These keyword checks found no matching app in the sampled search results."],
@@ -32,7 +33,8 @@ function chartState(d: SeriesData): keyof typeof placeholders | "ready" {
       return d.kind === "multiLine" && d.series.some(s => s.unranked?.length) ? "unranked" : "missing";
     case "funnel":
       // An empty window produces three synthetic zero stages.
-      return d.stages.some(s => s.value !== 0) ? "ready" : "missing";
+      if (d.stages.some(s => s.value !== 0)) return "ready";
+      return d.pendingDays ? "pending" : "missing";
   }
 }
 

@@ -57,8 +57,9 @@ export default async function Aso() {
       <Nav asOf={today} />
       <h1 className="mb-1 text-2xl font-bold tracking-tight">ASO / Growth</h1>
       <p className="mb-5 text-sm text-[var(--ink-2)]">
-        Storefront search-result position for each watched keyword (free iTunes Search API — a trend
-        signal, not paid ASA or exact organic rank), plus the funnel-leak diagnosis per app.
+        Keyword positions reflect a sample of storefront searches. Compare two full weeks of store traffic,
+        allowing three days for Apple’s reports. People can download directly from search.
+        Use Apple’s product page tests to evaluate creative changes.
       </p>
 
       <div className="grid gap-4">
@@ -68,7 +69,7 @@ export default async function Aso() {
               <span className="font-semibold">{insight?.name ?? id}</span>
               <span className="text-xs text-[var(--ink-2)]">{tracked} keyword{tracked === 1 ? "" : "s"} tracked</span>
             </div>
-            <div className="mt-1 text-sm text-[var(--ink-2)]">{insight?.funnel?.message ?? "Funnel data warming up."}</div>
+            <div className="mt-1 text-sm text-[var(--ink-2)]">{insight?.funnel?.message ?? "Waiting for store traffic."}</div>
 
             {ranks.length + pending.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-2">

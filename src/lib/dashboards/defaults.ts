@@ -21,7 +21,7 @@ function perAppCards(appId: string): ChartCard[] {
   return [
     { id: id(), title: "Downloads", metric: "downloads", viz: "area",
       appIds: [appId], range: "30d", bucket: "day", breakdown: "none", compare: "prevPeriod" },
-    { id: id(), title: "Conversion funnel", metric: "downloads", viz: "funnel",
+    { id: id(), title: "Store traffic and first downloads", metric: "downloads", viz: "funnel",
       appIds: [appId], range: "30d", bucket: "day", breakdown: "none", compare: "none" },
     { id: id(), title: "First-time downloads by source", metric: "downloads", viz: "stackedArea",
       appIds: [appId], range: "30d", bucket: "day", breakdown: "source", compare: "none" },

@@ -25,6 +25,19 @@ async function snapshot(countFrom?: string) {
   });
 }
 
+test("legacy funnel diagnoses cannot survive without their comparison window", async () => {
+  const cached = await snapshot();
+  const funnel = cached.apps["1"].funnel;
+  delete funnel.comparison;
+  funnel.leak = "pageView_to_install";
+  funnel.message = "Screenshots/icon/rating likely.";
+  const current = currentInsights(cached, config()).apps["1"];
+  expect(current.funnel.leak).toBe("none");
+  expect(current.funnel.message).toContain("Waiting");
+  expect(current.forecast).toEqual(cached.apps["1"].forecast);
+  expect(funnel.leak).toBe("pageView_to_install");
+});
+
 test("a cached recommendation disappears immediately when a watch changes", async () => {
   const cached = await snapshot();
   const shown = currentInsights(cached, config());

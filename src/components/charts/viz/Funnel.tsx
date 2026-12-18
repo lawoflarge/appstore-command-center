@@ -1,32 +1,35 @@
 "use client";
 import type { SeriesData } from "@/lib/dashboards/types";
 
-const fmt = (n: number) => n.toLocaleString();
-const pct = (r?: number) => (r == null ? "—" : `${(r * 100).toFixed(1)}%`);
+const fmt = (n: number) => n.toLocaleString("en-US");
 
 export function Funnel({ data }: { data: Extract<SeriesData, { kind: "funnel" }> }) {
   const max = Math.max(1, ...data.stages.map((s) => s.value));
   return (
     <div className="flex flex-col gap-2 py-2">
       {data.stages.map((s, i) => {
-        const widthPct = Math.max(6, Math.round((s.value / max) * 100));
+        const widthPct = (s.value / max) * 100;
         return (
-          <div key={s.label} className="flex items-center gap-3">
-            <div className="w-24 shrink-0 text-xs text-[var(--ink-2)]">{s.label}</div>
-            <div className="relative h-9 flex-1 rounded-md bg-[var(--chart-grid)]">
-              <div
-                className="absolute inset-y-0 left-0 flex items-center justify-end rounded-md bg-[var(--accent)] pr-2 text-white"
-                style={{ width: `${widthPct}%` }}
-              >
-                <span className="num text-xs font-semibold">{fmt(s.value)}</span>
-              </div>
+          <div key={s.label} className="space-y-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+              <span>{s.label}</span>
+              <span className="num font-semibold">{fmt(s.value)}</span>
+              {i > 0 && s.rate != null && (
+                <span className="num ml-auto text-[var(--ink-2)]">
+                  {(s.rate * 100).toFixed(1)} per 100 {data.stages[i - 1].label.toLowerCase()}
+                </span>
+              )}
             </div>
-            <div className="w-14 shrink-0 text-right text-xs text-[var(--ink-2)]">
-              {i === 0 ? "" : pct(s.rate)}
+            <div aria-hidden className="h-2 overflow-hidden rounded-md bg-[var(--chart-grid)]">
+              <div className="h-full rounded-md bg-[var(--accent)]" style={{ width: `${widthPct}%` }} />
             </div>
           </div>
         );
       })}
+      <p className="text-xs text-[var(--ink-2)]">
+        Downloads can bypass the product page. Apple calculates conversion using unique devices.
+        {!!data.pendingDays && ` We excluded incomplete reports on ${data.pendingDays} ${data.pendingDays === 1 ? "day" : "days"} so that traffic and downloads cover the same apps and dates.`}
+      </p>
     </div>
   );
 }

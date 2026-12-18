@@ -1,5 +1,5 @@
 import { detectAnomalies, type Anomaly } from "./anomaly";
-import { diagnoseFunnel, type FunnelStage, type FunnelDiagnosis } from "./funnel";
+import { diagnoseFunnel, funnelThrough, type FunnelStage, type FunnelDiagnosis } from "./funnel";
 import { keywordOpportunities, type Opportunity } from "./keywords";
 import { forecastMonth, type Forecast } from "./forecast";
 import type { Point } from "./baseline";
@@ -9,7 +9,7 @@ export interface AppInput {
   appId: string; name: string;
   countFrom?: string;
   downloads: Point[];
-  funnelToday: FunnelStage; funnelBaseline: FunnelStage;
+  funnelToday: FunnelStage | null; funnelBaseline: FunnelStage | null;
   keywords: KeywordRank[];
   releases: { version: string; date: string }[];
 }
@@ -37,7 +37,7 @@ export async function runIntelligence(input: {
       name: a.name,
       countFrom: a.countFrom,
       anomaly: detectAnomalies({ appId: a.appId, metric: "downloads", series: a.downloads, day: reportedDay, releases: a.releases }),
-      funnel: diagnoseFunnel(a.funnelToday, a.funnelBaseline),
+      funnel: diagnoseFunnel(a.funnelToday, a.funnelBaseline, funnelThrough(input.day)),
       opportunities: keywordOpportunities(a.keywords, input.day),
       forecast: forecastMonth(a.downloads, reportedDay.slice(0, 7) === input.day.slice(0, 7) ? reportedDay : input.day, a.countFrom),
     };
