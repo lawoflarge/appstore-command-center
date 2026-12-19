@@ -117,6 +117,19 @@ test.each(["", "  ", "__proto__", "constructor", "toString", "unrecognized vendo
   },
 );
 
+test("page views include product and developer pages for each source", () => {
+  const csv = [
+    "Date,Counts,Event,Source Type,Page Type",
+    "2026-06-01,2,Page view,App Store browse,Product page",
+    "2026-06-01,1,Page view,App Store browse,Developer page",
+    "2026-06-01,8,Impression,App Store browse,Product page",
+  ].join("\n");
+  expect(parseAnalyticsCsvs([csv])["2026-06-01"]).toMatchObject({
+    impressions: 8, pageViews: 3,
+    trafficBySource: { "App Store browse": { impressions: 8, pageViews: 3 } },
+  });
+});
+
 test("a missing Source Type column cannot imply zero views from referrals", () => {
   const day = parseAnalyticsCsvs([
     "Date,Counts,Event\n2026-06-01,7,Page view\n",

@@ -30,6 +30,8 @@ it("shows both sources when collapsed and fetches only on request, preserving to
   expect(check).not.toHaveBeenCalled();
   loadSources();
   const first = await screen.findByRole("table", { name: /Apr 1 – Apr 7, 2024/ });
+  expect(screen.getByText("App Store page views and first downloads")).toBeTruthy();
+  expect(screen.getByText(/product and developer pages/)).toBeTruthy();
   expect(check).toHaveBeenCalledExactlyOnceWith(appId);
   const standard = screen.getByRole("table", { name: /Weekly first downloads/ });
   expect(within(standard).getByText("13")).toBeTruthy();
