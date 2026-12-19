@@ -125,7 +125,7 @@ export function WeeklyReferrals({ appId, weeks, initiallyOpen = false }: {
             {!detail.downloads && <p>First downloads are unavailable. Try again later.</p>}
             {detail.views && !hasViews && <p>No weekly page view report covers these dates.</p>}
             {detail.downloads && !hasDownloads && <p>No weekly download report covers these dates.</p>}
-            {hasData && <p className="font-semibold">App Store product page views and first downloads</p>}
+            {hasData && <p className="font-semibold">App Store page views and first downloads</p>}
             {!hasData && (hasViews || hasDownloads) &&
               <p>Apple disclosed no TikTok or ChatGPT counts in the available reports.</p>}
           </>
@@ -157,7 +157,8 @@ export function WeeklyReferrals({ appId, weeks, initiallyOpen = false }: {
         </div>
       )}
       <p className="mt-3 text-sm text-[var(--ink-2)]">
-        Views count App Store page visits, including repeats. TikTok link counts can overlap app and web referrals.
+        Views include repeat visits across all App Store page types, including product and developer pages.
+        TikTok link counts can overlap app and web referrals.
         Source counts can already be included in Apps and Web. Don’t add them together.
         Manual App Store searches can’t be traced back to TikTok. Apple applies privacy thresholds and noise.
         A dash means unknown, including withheld counts and incomplete weeks.

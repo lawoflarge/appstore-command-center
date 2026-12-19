@@ -81,6 +81,16 @@ describe("weekly referral disclosures", () => {
     expect([...readWeeklyCounts(text, "123", friday, "downloads")]).toEqual([[day, {}]]);
   });
 
+  it("counts views across page types for a named referrer", () => {
+    const source = [
+      header.replace("Download Type", "Event") + "\tPage Type",
+      row(2).replace("First-time download", "Page view") + "\tProduct page",
+      row(1).replace("First-time download", "Page view") + "\tDeveloper page",
+      row(8).replace("First-time download", "Impression") + "\tProduct page",
+    ].join("\n");
+    expect([...readWeeklyCounts(source, "123", friday, "views")]).toEqual([[day, { chatGPT: 3 }]]);
+  });
+
   it("uses only page view events and Counts, never impressions or Unique Counts, for Discovery", () => {
     const source = data([row(17), row(2), row(3)].join("\n"))
       .replace("Download Type", "Event")
