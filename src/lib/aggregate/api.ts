@@ -1,7 +1,7 @@
 import type { Store } from "@/lib/store/store";
 import { salesPath, analyticsPath, appMetaPath, ratingsPath, configPath, runStatusPath, type SalesDay, type AnalyticsDay, type AppMeta, type RatingPoint, type Config, type RunStatus } from "@/lib/store/paths";
 import { rowsInMonth, monthsBetween } from "@/lib/dates";
-import { totals, analyticsTotals } from "./downloads";
+import { totals, analyticsTotals, hasReportedDownloads } from "./downloads";
 import { countFromMap, onOrAfter, firstReportMonth } from "@/lib/countFrom";
 import { readInsights } from "@/lib/intelligence/current";
 
@@ -41,7 +41,7 @@ export async function buildGlance(store: Store, appIds: string[], month: string)
     }
     // Prefer analytics — it matches ASC "Analytics → Overview". Sales TSV is the finance report;
     // for free apps it's commonly empty and always lags ~24h.
-    const useAnalytics = analytics.length > 0;
+    const useAnalytics = hasReportedDownloads(analytics);
     // Robust max over the actual rows — don't assume the on-disk array is sorted ascending.
     // Track BOTH the app's own latest day and the portfolio-wide max (the latter is just the
     // headline "data through" date now, no longer the per-app reference — see pass 2).

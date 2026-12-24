@@ -2,6 +2,12 @@ import type { SalesDay, AnalyticsDay } from "@/lib/store/paths";
 import type { Point } from "@/lib/intelligence/baseline";
 import { addDays, dayRange } from "@/lib/dates";
 
+// Choose a single download source per app. Discovery alone cannot displace
+// the Sales and Trends fallback, but a confirmed analytics zero can.
+export function hasReportedDownloads(rows: AnalyticsDay[]) {
+  return rows.some(row => !row.downloadsPending);
+}
+
 // Apple reports apps on different schedules. Use the latest day all reporting
 // apps share. A new app contributes from its first report, never before transfer.
 export function portfolioDownloads(analytics: Record<string, Pick<AnalyticsDay, "day" | "downloads" | "downloadsPending">[]>) {

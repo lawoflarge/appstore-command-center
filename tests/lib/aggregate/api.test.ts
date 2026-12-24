@@ -99,6 +99,24 @@ test("buildGlance sums LIFETIME downloads across all months since firstSeen, not
   expect(g.latestDay).toBe("2026-06-06");
 });
 
+test("Glance keeps sales available until the first analytics download report, including a confirmed zero", async () => {
+  const pending = { day: "2026-07-14", discoveryReported: true, downloadsPending: true, downloads: 0 };
+  const rows = new Map<string, unknown>([
+    ["data/1/meta.json", { appId: "1", name: "One", firstSeen: "2026-07-01" }],
+    ["data/1/analytics/2026-07.json", [pending]],
+    ["data/1/sales/2026-07.json", [{ day: "2026-07-13", total: 4 }]],
+  ]);
+  const store = makeStore({
+    get: async <T>(path: string) => rows.has(path) ? { value: rows.get(path) as T, sha: "test" } : null,
+    put: async () => {},
+  });
+  expect((await buildGlance(store, ["1"], "2026-07")).apps[0])
+    .toMatchObject({ latestDay: "2026-07-13", today: 4, total: 4 });
+  rows.set("data/1/analytics/2026-07.json", [pending, { day: "2026-07-12", downloads: 0 }]);
+  expect((await buildGlance(store, ["1"], "2026-07")).apps[0])
+    .toMatchObject({ latestDay: "2026-07-12", today: 0, total: 0 });
+});
+
 test("Glance skips unreported sales days but counts a confirmed zero", async () => {
   const sales = [
     { day: "2026-07-12", total: 4 }, { day: "2026-07-13", total: 0 },

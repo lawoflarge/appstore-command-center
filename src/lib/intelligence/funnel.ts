@@ -15,11 +15,16 @@ export interface FunnelDiagnosis {
 // are day keys, even when the operator's Berlin week crosses a clock change.
 export const funnelThrough = (day: string) => addDays(day, -3);
 
-type FunnelDay = FunnelStage & { day: string; downloadsPending?: boolean };
+type FunnelDay = FunnelStage & { day: string; downloadsPending?: boolean; discoveryReported?: boolean };
 
-// A download row alone initializes both unreported Discovery counters to zero.
+// Older rows have no marker. Only positive traffic distinguishes them from
+// the default zeros initialized by a download report alone.
+export function hasDiscoveryCoverage(row: FunnelDay) {
+  return row.discoveryReported === true || row.impressions > 0 || row.pageViews > 0;
+}
+
 export function hasFunnelCoverage(row: FunnelDay) {
-  return !row.downloadsPending && (row.impressions > 0 || row.pageViews > 0);
+  return !row.downloadsPending && hasDiscoveryCoverage(row);
 }
 
 export function funnelWeeks(rows: FunnelDay[], day: string) {
