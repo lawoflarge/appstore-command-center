@@ -310,6 +310,49 @@ describe("calendar buckets", () => {
     expect(result.points[1].day).toBe(monday);
   });
 
+  it.each(["day", "week"] as const)("pairs downloads with Discovery before summing by %s", (bucket) => {
+    const raw = calendarBundle();
+    const complete = { ...analytics(raw.today, 10), downloads: 2 };
+    const missing = { ...analytics(raw.today, 0), downloads: 5 };
+    raw.analytics["1"] = [complete];
+    if (bucket === "day") raw.analytics["2"] = [missing];
+    else raw.analytics["1"].push({ ...missing, day: "2026-06-30" });
+    const card = { ...baseCard, bucket, appIds: "all" } as const;
+    const day = bucket === "day" ? raw.today : "2026-06-29";
+    expect(buildSeries(card, raw)).toEqual({ kind: "area", points: [{ day, value: 7 }] });
+    expect(buildSeries({ ...card, metric: "convPageToInstall" }, raw)).toEqual({
+      kind: "area", points: [{ day, value: 0.2 }],
+    });
+  });
+
+  it("keeps Discovery rates visible while downloads are pending", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"] = [{ ...analytics(raw.today, 10), pageViews: 2, downloads: 0, downloadsPending: true }];
+    expect(buildSeries({ ...baseCard, metric: "convImpressionToPage" }, raw)).toEqual({
+      kind: "area", points: [{ day: raw.today, value: 0.2 }],
+    });
+    expect(buildSeries({ ...baseCard, metric: "convPageToInstall" }, raw)).toEqual({ kind: "area", points: [] });
+  });
+
+  it("shows a reported zero and keeps direct downloads in a covered week", () => {
+    const raw = calendarBundle();
+    raw.analytics["1"] = [
+      { ...analytics("2026-06-29", 10), downloads: 2 },
+      { ...analytics("2026-06-30", 0), downloads: 5 },
+      { ...analytics(raw.today, 0), discoveryReported: true, downloads: 1 },
+    ];
+    for (const metric of ["impressions", "pageViews"] as const) {
+      expect(buildSeries({ ...baseCard, metric }, raw)).toEqual({
+        kind: "area", points: [{ day: "2026-06-29", value: 10 }, { day: raw.today, value: 0 }],
+      });
+    }
+    const card = { ...baseCard, metric: "convPageToInstall" } as const;
+    expect(buildSeries(card, raw)).toEqual({ kind: "area", points: [{ day: "2026-06-29", value: 0.2 }] });
+    expect(buildSeries({ ...card, bucket: "week" }, raw)).toEqual({
+      kind: "area", points: [{ day: "2026-06-29", value: 0.3 }],
+    });
+  });
+
   it("combines counts before dividing and skips unreported downloads", () => {
     const raw = calendarBundle();
     raw.analytics["1"][0].downloads = 9;
@@ -371,6 +414,21 @@ describe("calendar buckets", () => {
     expect(data).toEqual({ kind: "stackedArea", series: [
       { key: "Unattributed", label: "Unattributed", points: [{ day: "2026-05-18", value: 40 }] },
     ] });
+  });
+
+  it("uses sales only until an app has its first confirmed analytics download row", () => {
+    const raw = fakeBundle();
+    raw.analytics["1"] = [{ ...analytics(raw.today, 0), discoveryReported: true, downloadsPending: true }];
+    const card = { ...baseCard, bucket: "week" } as const;
+    const bySource = { ...card, viz: "stackedArea", breakdown: "source" } as const;
+    const points = [{ day: "2026-05-18", value: 36 }];
+    expect(buildSeries(card, raw)).toEqual({ kind: "area", points });
+    expect(buildSeries(bySource, raw)).toEqual({ kind: "stackedArea", series: [
+      { key: "Unattributed", label: "Unattributed", points },
+    ] });
+    raw.analytics["1"].push({ ...analytics("2026-05-20", 0), bySource: {} });
+    expect(buildSeries(baseCard, raw)).toEqual({ kind: "area", points: [{ day: "2026-05-20", value: 0 }] });
+    expect(buildSeries(bySource, raw)).toEqual({ kind: "stackedArea", series: [] });
   });
 
   it("keeps downloads with undisclosed sources without mutating stored rows", () => {

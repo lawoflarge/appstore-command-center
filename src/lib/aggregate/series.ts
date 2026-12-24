@@ -2,7 +2,8 @@
 import type { ChartCard, Metric, SeriesData, Point } from "@/lib/dashboards/types";
 import { isBreakdownCompatible } from "@/lib/dashboards/compatibility";
 import { addDays, reviewDay } from "@/lib/dates";
-import { hasFunnelCoverage } from "@/lib/intelligence/funnel";
+import { hasDiscoveryCoverage, hasFunnelCoverage } from "@/lib/intelligence/funnel";
+import { hasReportedDownloads } from "./downloads";
 import type {
   SalesDay, AnalyticsDay, RatingPoint, Review, KeywordRank, AppMeta, RedownloadHistory,
 } from "@/lib/store/paths";
@@ -149,7 +150,7 @@ function bucketRatios(metric: Metric, apps: string[], raw: RawBundle, key: Bucke
       continue;
     }
     for (const r of raw.analytics[appId] ?? []) {
-      if (installs && r.downloadsPending) continue;
+      if (installs ? !hasFunnelCoverage(r) : !hasDiscoveryCoverage(r)) continue;
       add(r.day, installs ? r.downloads : r.pageViews, installs ? r.pageViews : r.impressions);
     }
   }
@@ -173,10 +174,10 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
   const src = sourceFor(card.metric);
   const out = new Map<string, number>();
   // Downloads: analytics is the source of truth (matches ASC Overview); fall back to the
-  // finance sales TSV only when analytics has no rows for this app.
+  // finance sales TSV only when analytics has no download reports for this app.
   if (card.metric === "downloads") {
     const analytics = raw.analytics[appId] ?? [];
-    if (analytics.length) {
+    if (hasReportedDownloads(analytics)) {
       for (const r of analytics) if (!r.downloadsPending) out.set(r.day, r.downloads);
     } else {
       for (const r of raw.sales[appId] ?? []) if (r.total || r.reportAvailable) out.set(r.day, r.total);
@@ -196,7 +197,7 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
       // metrics. Only Discovery events establish coverage for its two counters.
       const value = metricValueFromRow(card.metric, "analytics", r);
       const discovery = card.metric === "impressions" || card.metric === "pageViews";
-      if (value || (discovery && (r.impressions || r.pageViews))) out.set(r.day, value);
+      if (discovery ? hasDiscoveryCoverage(r) : value) out.set(r.day, value);
     }
   } else if (src === "ratings") {
     // A lookup with no successful storefront results also returns count zero.
@@ -267,9 +268,9 @@ function breakdownBySource(card: ChartCard, raw: RawBundle): { key: string; labe
   const perSource = new Map<string, Map<string, number>>();
   for (const appId of apps) {
     const analytics = raw.analytics[appId] ?? [];
-    // The total falls back to Sales and Trends only for apps with no analytics.
+    // The total falls back to Sales and Trends until the first analytics download report.
     // These records have no channel, even when the download count is known.
-    const rows = analytics.length ? analytics : Array.from(appDayMap(card, appId, raw),
+    const rows = hasReportedDownloads(analytics) ? analytics : Array.from(appDayMap(card, appId, raw),
       ([day, downloads]) => ({ day, downloads, downloadsPending: false, bySource: { Unattributed: downloads } }));
     for (const r of rows) {
       if (r.downloadsPending) continue;

@@ -71,6 +71,114 @@ test("ensureOngoingRequest reuses existing", async () => {
 const DL = "App Downloads Standard";
 const ENG = "App Store Discovery and Engagement Standard";
 
+test("Discovery confirms zero only for the event dates Apple reported", () => {
+  const processingDate = "2026-06-05";
+  const traffic = "Date,Counts,Event\n2026-06-02,0,Impression\n2026-06-03,0,Page view\n2026-06-04,8,Impression\n";
+  const days = parseAnalyticsGroups([
+    { report: ENG, processingDate, segments: [traffic] },
+    { report: DL, processingDate, segments: [
+      "Date,Counts,Download Type\n2026-06-01,2,First-time download\n2026-06-02,1,First-time download\n",
+    ] },
+  ]);
+  expect(days["2026-06-01"].discoveryReported).toBeUndefined();
+  expect(days["2026-06-02"]).toMatchObject({ discoveryReported: true, downloads: 1, impressions: 0, pageViews: 0 });
+  expect(days["2026-06-03"]).toMatchObject({ discoveryReported: true, downloadsPending: true });
+  expect(days["2026-06-04"].impressions).toBe(8);
+  expect(parseAnalyticsCsv(traffic)["2026-06-02"].discoveryReported).toBe(true);
+});
+
+test("unrelated and malformed events cannot establish Discovery coverage", () => {
+  const processingDate = "2026-06-05";
+  const header = "Date,Counts,Event\n";
+  const invalid = ["2026-06-01,2,Tap", "2026-06-01,0,Tap", "2026-06-31,0,Impression",
+    "2026-06-01,,Impression", "2026-06-01,unknown,Page view", "2026-06-01,-1,Page view",
+    "2026-06-01,0.2,Impression", "2026-06-01,0,Page view,extra", "2026-06-01,4x,Impression",
+    '2026-06-01,0,"Impression', "2026-06-01,9007199254740992,Page view"];
+  expect(parseAnalyticsGroups([
+    { report: ENG, processingDate, segments: [
+      header + invalid.join("\n"), "Date,Counts,Counts,Event\n2026-06-01,0,7,Page view",
+    ] },
+    { report: "Web Preview", processingDate, segments: [header + "2026-06-02,1,Page view"] },
+  ])).toEqual({});
+});
+
+test("a malformed segment invalidates just its Discovery date for the entire instance", () => {
+  const header = "Date,Counts,Event,Source Type\n";
+  const segments = [
+    header + "2026-06-01,3,Impression,App referrer\n2026-06-01,2,Page view,App referrer\n2026-06-02,4,Impression,App referrer",
+    header + "2026-06-01,7,Impression,App referrer,extra",
+  ];
+  const previous = { report: ENG, processingDate: "2026-06-02", segments: [
+    header + "2026-06-01,10,Impression,App Store search\n2026-06-01,2,Page view,App Store search",
+  ] };
+  const downloads = { report: DL, processingDate: "2026-06-03", segments: [
+    "Date,Counts,Download Type\n2026-06-01,5,First-time download",
+  ] };
+  for (const order of [segments, [...segments].reverse()]) {
+    const newest = { report: ENG, processingDate: "2026-06-03", segments: order };
+    const days = parseAnalyticsGroups([newest, previous, downloads]);
+    expect(days["2026-06-01"]).toMatchObject({ impressions: 10, pageViews: 2, downloads: 5 });
+    expect(days["2026-06-01"].trafficBySource).toEqual({ "App Store search": { impressions: 10, pageViews: 2 } });
+    expect(days["2026-06-02"].impressions).toBe(4);
+    const onlyDownloads = parseAnalyticsGroups([downloads]);
+    expect(parseAnalyticsGroups([newest, downloads])["2026-06-01"]).toEqual(onlyDownloads["2026-06-01"]);
+    expect(parseAnalyticsCsvs([...order, ...downloads.segments])["2026-06-01"]).toEqual(onlyDownloads["2026-06-01"]);
+  }
+});
+
+test.each(['0""', '"0"0', '1"2"'])("rejects malformed Discovery count %s across the date", (count) => {
+  const csv = "Date,Counts,Event\n2026-06-01,3,Page view\n2026-06-01," + count + ",Impression";
+  expect(parseAnalyticsCsv(csv)).toEqual({});
+});
+
+test.each([
+  ["missing date column", "Counts,Event\n10,Impression", false],
+  ["missing date value", "Date,Counts,Event\n,10,Impression", false],
+  ["duplicate counts", "Date,Counts,Counts,Event\n2026-06-01,0,10,Impression", true],
+  ["conflicting report type", "Date,Counts,Event,Download Type\n2026-06-01,10,Impression,", true],
+  ["empty event", "Date,Counts,Event\n2026-06-01,10,   ", true],
+  ["unsafe sum", "Date,Counts,Event\n2026-06-01,9007199254740991,Page view", true],
+])("Discovery falls back to complete data for a segment with %s", (_, segment, dated) => {
+  const header = "Date,Counts,Event\n";
+  const newest = { report: ENG, processingDate: "2026-06-03", segments: [
+    header + "2026-06-01,2,Page view\n2026-06-02,4,Impression", segment,
+  ] };
+  const previous = { report: ENG, processingDate: "2026-06-02", segments: [
+    header + "2026-06-01,10,Impression\n2026-06-01,2,Page view",
+  ] };
+  const rows = parseAnalyticsGroups([newest, previous]);
+  expect(rows["2026-06-01"]).toMatchObject({ impressions: 10, pageViews: 2 });
+  expect(rows["2026-06-02"]?.impressions).toBe(dated ? 4 : undefined);
+  expect(parseAnalyticsGroups([newest])["2026-06-01"]).toBeUndefined();
+});
+
+test("a header-only segment and unrelated events leave valid Discovery dates intact", () => {
+  const header = "Date,Counts,Event\n";
+  const segments = [header, header + "2026-06-01,2,Page view\n2026-06-01,8,Tap\n2026-06-02,2,Tap"];
+  const days = parseAnalyticsGroups([{ report: ENG, processingDate: "2026-06-03", segments }]);
+  expect(Object.keys(days)).toEqual(["2026-06-01"]);
+  expect(days["2026-06-01"].pageViews).toBe(2);
+});
+
+test("keeps quoted TSV fields with escaped quotes, tabs and empty trailing columns", () => {
+  const csv = '"Date"\t"Counts"\t"Event"\tApp Name\tSource Type\tSource Info\n' +
+    '"2026-06-01"\t"1,200"\t"Impression"\t"Phone\t""demo"""\t"App Store search"\t\n' +
+    '2026-06-02\t"0"\t"Page view"\t"Phone"\t\t';
+  const days = parseAnalyticsCsv(csv);
+  expect(days["2026-06-01"].trafficBySource).toEqual({ "App Store search": { impressions: 1200, pageViews: 0 } });
+  expect(days["2026-06-02"]).toMatchObject({ discoveryReported: true, pageViews: 0 });
+});
+
+test("a rolling zero cannot hide a prior positive Discovery delivery", () => {
+  const header = "Date,Counts,Event,Source Type\n2026-06-01,";
+  const days = parseAnalyticsGroups([
+    { report: ENG, processingDate: "2026-06-03", segments: [header + "0,Impression,App Store browse"] },
+    { report: ENG, processingDate: "2026-06-02", segments: [header + "7,Impression,App Store search"] },
+  ]);
+  expect(days["2026-06-01"].impressions).toBe(7);
+  expect(days["2026-06-01"].trafficBySource).toEqual({ "App Store search": { impressions: 7, pageViews: 0 } });
+});
+
 test("Discovery keeps all segments of the newest day and separates referral views from search", () => {
   const header = "Date,Counts,Event,Source Type,Source Info\n";
   const groups = [
@@ -181,6 +289,56 @@ test("a Discovery row alone cannot confirm a new zero-download day", () => {
   expect(parseAnalyticsGroups([engagement])["2026-06-02"].downloadsPending).toBe(true);
   const downloads = { report: DL, processingDate: "2026-06-03", segments: ["Date,Counts,Download Type\n2026-06-02,1,Redownload\n"] };
   expect(parseAnalyticsGroups([engagement, downloads])["2026-06-02"].downloadsPending).toBeFalsy();
+});
+
+test("only safe integer downloads establish coverage, including a reported zero", () => {
+  const header = "Date,Counts,Download Type\n";
+  const current = { report: DL, processingDate: "2026-06-04", segments: [
+    header + "2026-06-01,0,First-time download\n2026-06-02,2.5,First-time download\n2026-06-03,-3,First-time download",
+  ] };
+  const days = parseAnalyticsGroups([current]);
+  expect(Object.keys(days)).toEqual(["2026-06-01"]);
+  expect(days["2026-06-01"].downloads).toBe(0);
+  expect(days["2026-06-01"].downloadsPending).toBeFalsy();
+  const earlier = { report: DL, processingDate: "2026-06-02", segments: [header + "2026-06-01,2,First-time download"] };
+  expect(parseAnalyticsGroups([current, earlier])["2026-06-01"].downloads).toBe(2);
+});
+
+test.each([
+  ["trailing space", "Date,Counts,Download Type\n2026-06-01,7 ,First-time download"],
+  ["unsafe sum", "Date,Counts,Download Type\n2026-06-01,9007199254740991,First-time download"],
+  ["duplicate counts", "Date,Counts,Counts,Download Type\n2026-06-01,0,9,First-time download"],
+  ["conflicting columns", "Date,Counts,Download Type,Event\n2026-06-01,0,First-time download,Impression"],
+  ["extra field", "Date,Counts,Download Type\n2026-06-01,0,First-time download,extra"],
+  ["empty type", "Date,Counts,Download Type\n2026-06-01,7,"],
+])("a download segment with %s cannot replace a complete day or confirm zero", (_, segment) => {
+  const header = "Date,Counts,Download Type,Source Type\n";
+  const previous = { report: DL, processingDate: "2026-06-02", segments: [
+    header + "2026-06-01,10,First-time download,App Store search",
+  ] };
+  const valid = header + "2026-06-01,3,First-time download,App referrer\n2026-06-02,4,First-time download,App referrer";
+  const traffic = { report: ENG, processingDate: "2026-06-03", segments: ["Date,Counts,Event\n2026-06-01,2,Page view"] };
+  for (const segments of [[valid, segment], [segment, valid]]) {
+    const newest = { report: DL, processingDate: "2026-06-03", segments };
+    const days = parseAnalyticsGroups([traffic, newest, previous]);
+    expect(days["2026-06-01"]).toMatchObject({ downloads: 10, pageViews: 2 });
+    expect(days["2026-06-01"].bySource).toEqual({ "App Store search": 10 });
+    expect(days["2026-06-02"].downloads).toBe(4);
+    expect(parseAnalyticsGroups([newest, traffic])["2026-06-01"])
+      .toMatchObject({ downloadsPending: true, downloads: 0, pageViews: 2, bySource: {} });
+  }
+});
+
+test("an undated download segment invalidates only its named delivery", () => {
+  const header = "Date,Counts,Download Type\n";
+  const newest = { report: DL, processingDate: "2026-06-03", segments: [
+    header + "2026-06-01,3,First-time download", "Counts,Download Type\n7,First-time download",
+  ] };
+  const previous = { report: DL, processingDate: "2026-06-02", segments: [
+    header, header + "2026-06-01,10,First-time download",
+  ] };
+  expect(parseAnalyticsGroups([newest, previous])["2026-06-01"].downloads).toBe(10);
+  expect(parseAnalyticsGroups([newest])).toEqual({});
 });
 
 test("parseAnalyticsGroups merges downloads + engagement reports for the same date", () => {

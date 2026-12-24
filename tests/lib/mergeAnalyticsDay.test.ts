@@ -24,6 +24,16 @@ test("a Discovery-only refresh keeps previously reported zeroes and resolves pen
   expect(mergeAnalyticsDay(pending, day()).downloadsPending).toBeFalsy();
 });
 
+test("a reported zero survives separate Discovery and download deliveries in either order", () => {
+  const discovery = day({ downloadsPending: true, discoveryReported: true });
+  const downloads = day({ downloads: 2 });
+  for (const merged of [mergeAnalyticsDay(discovery, downloads), mergeAnalyticsDay(downloads, discovery)]) {
+    expect(merged).toMatchObject({ discoveryReported: true, impressions: 0, pageViews: 0, downloads: 2 });
+    expect(merged.downloadsPending).toBeFalsy();
+  }
+  expect(mergeAnalyticsDay(day(), downloads).discoveryReported).toBeUndefined();
+});
+
 test("honors a genuine non-zero downward revision (estimates settling)", () => {
   const prev = day({ downloads: 35 });
   const inc = day({ downloads: 30, bySource: { "App Store search": 30 } });

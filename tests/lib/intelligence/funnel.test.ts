@@ -55,6 +55,8 @@ test("a missing or pending day cannot pull an older weekday into either week", (
   expect(funnelWeeks(rows.map((r, i) => i === 9 ? { ...r, downloadsPending: true } : r), day)).toEqual(pending);
   expect(funnelWeeks(rows.map((r, i) => i === 11 ? rows[10] : r), day)).toEqual(pending);
   expect(funnelWeeks(rows.map((r, i) => i === 8 ? { ...r, impressions: 0, pageViews: 0 } : r), day)).toEqual(pending);
+  const reported = rows.map((r, i) => i === 8 ? { ...r, impressions: 0, pageViews: 0, discoveryReported: true } : r);
+  expect(funnelWeeks(reported, day).funnelToday).toEqual({ impressions: 600, pageViews: 60, downloads: 42 });
   expect(funnelWeeks(rows.slice(0, 14), day)).toEqual(pending);
   expect(diagnoseFunnel(null, null, through).message).toContain("Waiting");
 });

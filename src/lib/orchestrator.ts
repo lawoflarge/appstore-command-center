@@ -23,6 +23,7 @@ export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): Analyt
   const merged: AnalyticsDay = {
     ...inc,
     downloadsPending: inc.downloadsPending && prev.downloadsPending,
+    discoveryReported: inc.discoveryReported || prev.discoveryReported,
     downloads: inc.downloads > 0 ? inc.downloads : prev.downloads,
     impressions: inc.impressions > 0 ? inc.impressions : prev.impressions,
     pageViews: inc.pageViews > 0 ? inc.pageViews : prev.pageViews,
