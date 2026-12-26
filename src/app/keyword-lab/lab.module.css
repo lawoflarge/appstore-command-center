@@ -1,0 +1,347 @@
+.lab {
+  --teal: #086756;
+  --rose: #b51a46;
+  --faint: rgba(47, 58, 100, 0.1);
+  --brand: #5041cd;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.lab :is(select, input, textarea, button) {
+  font: inherit;
+}
+.lab :is(select, input:not([type="checkbox"]), textarea) {
+  min-width: 0;
+  width: 100%;
+  border-radius: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(47, 58, 100, 0.19);
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.82);
+}
+.lab :is(select, input, button) {
+  min-height: 38px;
+}
+.lab textarea {
+  resize: vertical;
+  display: block;
+}
+.lab :is(button, summary, select) {
+  cursor: pointer;
+}
+.lab :is(button, input, textarea, select, summary, a):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.lab button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.lab :is(h1, h2, h3) {
+  font-weight: 680;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+.lab h1 {
+  font-size: 26px;
+}
+.lab h2 {
+  font-size: 18px;
+}
+.lab h3 {
+  font-size: 15px;
+}
+.lab small,
+.muted {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.lab label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.lab label :is(input, textarea, select) {
+  font-size: 14px;
+  font-weight: 450;
+}
+.lab a,
+.link,
+.lab summary {
+  color: var(--brand);
+  font-weight: 580;
+}
+.lab a:hover,
+.link:hover,
+.lab summary:hover {
+  text-decoration: underline;
+}
+.lab .btn,
+.lab .primary,
+.lab .chip {
+  padding: 7px 13px;
+  font-weight: 600;
+  border-radius: 10px;
+  border: 1px solid var(--faint);
+  background: rgba(255, 255, 255, 0.8);
+  transition: background 0.16s ease;
+}
+.lab .btn:enabled:hover,
+.lab .chip:enabled:hover {
+  background: #eeeaff;
+  color: var(--brand);
+}
+.lab .primary {
+  color: white;
+  background: #5948dc;
+}
+.lab .primary:enabled:hover {
+  background: #4736c7;
+}
+.lab .chip {
+  font-size: 13px;
+  padding: 4px 10px;
+  min-height: 32px;
+  border-radius: 20px;
+}
+.lab [aria-pressed="true"].chip {
+  background: #ebe9ff;
+  color: var(--brand);
+  border-color: #c3baff;
+}
+.row,
+.spread {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.spread {
+  justify-content: space-between;
+}
+.row > *,
+.spread > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.stack {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.panel {
+  padding: 18px;
+  min-width: 0;
+}
+.alert {
+  border-radius: 10px;
+  padding: 9px 14px;
+  color: #762f06;
+  background: #fff5e0;
+}
+.note {
+  border-radius: 10px;
+  padding: 9px 14px;
+  color: #383174;
+  background: #eeedff;
+}
+.up {
+  color: var(--teal);
+}
+.down {
+  color: var(--rose);
+}
+.filters {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1.45fr 1fr 1fr 1.15fr;
+  align-items: end;
+}
+.tabs {
+  display: flex;
+  overflow: auto;
+  gap: 18px;
+  border-bottom: 1px solid rgba(47, 58, 100, 0.18);
+}
+.lab .tabs button {
+  color: var(--ink-2);
+  font-weight: 600;
+  padding: 0 2px 6px;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+.lab .tabs button[aria-current] {
+  color: var(--brand);
+  border-color: var(--accent);
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 15px;
+}
+.kpis strong {
+  font-size: 23px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  display: block;
+}
+.kpis dt {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.wrap {
+  overflow-x: auto;
+  min-width: 0;
+}
+.lab table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+.lab :is(td, th) {
+  padding: 9px 10px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.lab tr {
+  border-bottom: 1px solid var(--faint);
+}
+.lab tbody tr:last-child {
+  border-bottom: 0;
+}
+.lab tbody tr:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+.lab th {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 580;
+}
+.lab th[aria-sort]:not([aria-sort="none"]) {
+  color: var(--brand);
+}
+.lab th button {
+  text-align: inherit;
+  min-height: 28px;
+}
+.lab .term {
+  max-width: 225px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.lab .term button {
+  font-weight: 620;
+  text-align: start;
+}
+.lab td button:focus-visible {
+  outline-offset: 0;
+}
+.num {
+  text-align: right;
+}
+.selected {
+  background: #edeaff;
+}
+.gauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.gauge i {
+  width: 48px;
+  height: 6px;
+  background: var(--faint);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.gauge b {
+  display: block;
+  height: 100%;
+  border-radius: 10px;
+}
+.list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lab .badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 3px 8px;
+  background: #e9e6ff;
+  color: var(--brand);
+  border-radius: 12px;
+}
+.lab .dialog {
+  margin: auto;
+  color: var(--ink);
+  background: #f7f8ff;
+  width: min(820px, 94vw);
+  max-height: 90dvh;
+  border-radius: 20px;
+  box-shadow: 0 12px 40px rgba(30, 40, 82, 0.2);
+  padding: 22px;
+}
+.dialog::backdrop {
+  background: rgba(24, 27, 51, 0.34);
+  backdrop-filter: blur(4px);
+}
+.lab .empty {
+  color: var(--ink-2);
+  padding: 22px 4px;
+}
+@media (max-width: 880px) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .lab :is(select, input, textarea),
+  .lab label :is(select, input, textarea) {
+    font-size: 16px;
+  }
+  .lab .panel,
+  .lab .dialog {
+    padding: 14px;
+  }
+  .lab .filters {
+    gap: 8px;
+  }
+  .filters :first-child,
+  .filters :last-child {
+    grid-column: 1/-1;
+  }
+  .lab .tabs {
+    gap: 12px;
+  }
+  .lab :is(td, th) {
+    padding: 8px 6px;
+  }
+  .lab .term {
+    min-width: 108px;
+    max-width: 140px;
+  }
+  .gauge i {
+    display: none;
+  }
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

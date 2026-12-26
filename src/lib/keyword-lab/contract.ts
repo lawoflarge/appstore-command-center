@@ -1,0 +1,75 @@
+import { z } from "zod";
+import { languages, markets, issues, type Listing, type Copy, type Seed, type Sample } from "./engine";
+import type { KeywordRank } from "@/lib/store/paths";
+import type { TrafficRow } from "./traffic";
+
+export type { TrafficRow };
+export type App = {
+  id: string;
+  name: string;
+  tracked: number;
+  hidden: boolean;
+  search: number | null;
+  previous: number | null;
+  through: string;
+  impressions: number | null;
+};
+export type Version = { id: string; platform: string; state: string; version: string; listings: Listing[] };
+export type Draft = Copy & { locale: string; versionId: string; updated: string };
+export type Workspace = {
+  id: string;
+  name: string;
+  external: boolean;
+  versions: Version[];
+  metadataError: boolean;
+  samples: Sample[];
+  history: KeywordRank[];
+  watches: { term: string; country: string }[];
+  reviews: { territory: string; text: string; rating: number }[];
+  releases: { date: string; version: string }[];
+  drafts: Draft[];
+  seeds: (Seed & { country: string })[];
+};
+export const appId = z.string().regex(/^[1-9]\d{0,11}$/);
+export const country = z
+  .string()
+  .toUpperCase()
+  .refine((c) => markets.some((m) => m.code === c));
+export const locale = z.string().refine((c) => Object.hasOwn(languages, c));
+export const term = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine((t) => !/\p{Cc}/u.test(t) && /[\p{L}\p{N}]/u.test(t));
+export const seed = z.object({ term, popularity: z.number().int().min(1).max(5).optional() });
+export const copy = z.object({
+  name: z.string().max(120),
+  subtitle: z.string().max(120),
+  keywords: z.string().max(500),
+});
+const platform = z.enum(["IOS", "MAC_OS"]).default("IOS");
+export const actions = {
+  portfolio: z.object({}),
+  workspace: z.object({ appId, country, platform }),
+  discover: z.object({ country, term, platform }),
+  search: z.object({ appId, country, term, platform }),
+  traffic: z.object({ appId }),
+  watch: z.object({ appId, country, term, enabled: z.boolean() }),
+  seeds: z.object({ appId, country, seeds: z.array(seed).max(200) }),
+  draft: z
+    .object({ appId, versionId: z.string().regex(/^[a-zA-Z0-9-]{1,80}$/), locale, ...copy.shape })
+    .refine((c) => !issues(c).length),
+};
+export type Results = {
+  portfolio: App[];
+  workspace: Workspace;
+  discover: Sample;
+  search: Sample;
+  traffic: TrafficRow[];
+  watch: Workspace["watches"];
+  seeds: Workspace["seeds"];
+  draft: Draft;
+};
+export type Action = keyof typeof actions;
+export type Input<K extends Action> = z.input<(typeof actions)[K]>;

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { RefreshButton } from "@/components/RefreshButton";
 
-const items = [["/", "Glance"], ["/portfolio", "Portfolio"], ["/revenue", "Revenue"], ["/aso", "ASO"], ["/reviews", "Reviews"], ["/insights", "Insights"], ["/settings", "Settings"]];
+const items = [["/", "Glance"], ["/portfolio", "Portfolio"], ["/revenue", "Revenue"], ["/aso", "ASO"], ["/keyword-lab", "Keyword Lab"], ["/reviews", "Reviews"], ["/insights", "Insights"], ["/settings", "Settings"]];
 
 function isActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/" || pathname.startsWith("/app");

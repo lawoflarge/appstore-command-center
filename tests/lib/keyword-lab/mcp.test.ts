@@ -1,0 +1,49 @@
+import { expect, test } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+test("the local MCP server lists read-only tools, resolves markets and rejects unsafe calls offline", async () => {
+  const client = new Client({ name: "test-client", version: "1" });
+  // Do not load .env.local. StdioClientTransport forwards only its default safe environment.
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", "scripts/keyword-lab-mcp.ts"],
+  });
+  const errors: Error[] = [];
+  client.onerror = (error) => errors.push(error);
+  try {
+    await client.connect(transport);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      "audit",
+      "discover",
+      "markets",
+      "optimize",
+      "portfolio",
+      "search",
+      "traffic",
+      "workspace",
+    ]);
+    expect(tools.every((t) => t.annotations?.readOnlyHint && !t.annotations.destructiveHint)).toBe(true);
+    const result = await client.callTool({ name: "markets", arguments: { country: "de", locale: "de-DE" } });
+    expect(result.structuredContent).toMatchObject({ markets: [{ code: "DE", territory: "DEU" }] });
+    const invalid = await client.callTool({ name: "markets", arguments: { country: "ZZ" } });
+    expect(invalid.isError).toBe(true);
+    const invalidId = await client.callTool({ name: "traffic", arguments: { appId: "../other" } });
+    expect(invalidId.isError).toBe(true);
+    const excess = await client.callTool({ name: "portfolio", arguments: { write: true } });
+    expect(excess.isError).toBe(true);
+    const invalidSeeds = await client.callTool({
+      name: "optimize",
+      arguments: { appId: "123", country: "US", locale: "en-US", seeds: Array(6).fill({ term: "sample" }) },
+    });
+    expect(invalidSeeds.isError).toBe(true);
+    expect(JSON.stringify(invalidSeeds.content)).toContain("seeds");
+    const offline = await client.callTool({ name: "portfolio", arguments: {} });
+    expect(offline.isError).toBe(true);
+    expect(JSON.stringify(offline.content)).not.toMatch(/ASC_|GITHUB_|AUTH_SECRET/);
+    expect(errors).toEqual([]);
+  } finally {
+    await client.close();
+  }
+}, 15000);

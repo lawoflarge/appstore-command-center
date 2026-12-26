@@ -73,7 +73,8 @@ export async function loadRawBundle(
     analytics[id] = onOrAfter(a.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from);
     ratings[id] = onOrAfter(r.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from)
       .map(({ day, count, avg }) => ({ day, count, avg }));
-    keywords[id]  = onOrAfter(k.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from);
+    keywords[id]  = onOrAfter(k.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from)
+      .map(({ day, term, country, rank }) => ({ day, term, country, rank }));
     reviews[id] = reviewsOnOrAfter(await store.readJson<Review[]>(reviewsPath(id), []), from)
       .filter((r) => !r.archived)
       .map(({ id, createdDate, responded }) => ({ id, createdDate, responded }));

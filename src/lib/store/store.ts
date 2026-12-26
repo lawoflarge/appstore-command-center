@@ -70,10 +70,10 @@ export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
   let snapshot: Promise<Map<string, unknown> | null> | null = null;
   function loadSnapshot(): Promise<Map<string, unknown> | null> {
     if (!gh.snapshot) return Promise.resolve(null);
-    snapshot ??= gh.snapshot().catch((e: unknown) => {
+    snapshot ??= gh.snapshot().catch(() => {
       // Falling back to per-file reads keeps the page alive, but it is the expensive path
       // and the reason a quota outage would recur — say so in the runtime logs.
-      console.error("snapshot unavailable, falling back to per-file reads:", e);
+      console.error("snapshot unavailable, falling back to per-file reads");
       return null;
     });
     return snapshot;

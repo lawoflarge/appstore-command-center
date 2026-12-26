@@ -1,0 +1,155 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { actions } from "@/lib/keyword-lab/contract";
+import { preview } from "@/lib/keyword-lab/audit";
+import {
+  bytes,
+  csv,
+  issues,
+  latest,
+  languages,
+  markets,
+  optimize,
+  plan,
+  score,
+  type Sample,
+} from "@/lib/keyword-lab/engine";
+import { compare, mergeSamples, toggle } from "@/lib/keyword-lab/service";
+import { collectKeywordRanks } from "@/lib/sources/keywords";
+
+const listing = {
+  locale: "en-US",
+  name: "Workshop",
+  subtitle: "Panel planner",
+  keywords: "wood,saw",
+  description: "The app calculates waste from sheet sizes.",
+};
+const top = Array.from({ length: 10 }, (_, i) => ({
+  id: String(i),
+  name: "Waste Calculator",
+  genre: "Utilities",
+  price: "Free",
+  version: "1",
+  ratings: 99,
+  stars: 4,
+  updated: "2026-01-03",
+}));
+const s: Sample = {
+  term: "waste",
+  country: "US",
+  day: "2026-01-01",
+  checkedAt: "2026-01-01T10:00:00Z",
+  rank: 14,
+  returned: 120,
+  top,
+};
+afterEach(() => vi.unstubAllGlobals());
+
+test("all Apple markets and metadata locales are addressable and scoped", () => {
+  expect(new Set(markets.map((m) => m.code)).size).toBe(175);
+  expect(new Set(markets.map((m) => m.territory)).size).toBe(175);
+  expect(new Set(markets.flatMap((m) => m.locales))).toEqual(new Set(Object.keys(languages)));
+  expect(Object.keys(languages)).toHaveLength(50);
+  expect(markets.find((m) => m.code === "IN")?.locales).toContain("bn-BD");
+  expect(actions.search.parse({ appId: "123", term: "肌分析", country: "jp" })).toEqual({
+    appId: "123",
+    term: "肌分析",
+    country: "JP",
+    platform: "IOS",
+  });
+  for (const [prop, value] of [
+    ["appId", "../config"],
+    ["term", " "],
+    ["country", "ZZ"],
+  ]) {
+    expect(actions.search.safeParse({ appId: "123", term: "test", country: "US", [prop]: value }).success).toBe(false);
+  }
+  expect(
+    actions.seeds.safeParse({ appId: "1", country: "US", seeds: [{ term: "valid", popularity: 6 }] }).success,
+  ).toBe(false);
+});
+
+test("easier markets, observed positions, stronger fit and measured demand improve estimates", () => {
+  const base = score(s, listing, "en-US");
+  expect(base).toMatchObject({ difficulty: 70, relevance: 0, confidence: "High", exact: 10, median: 99 });
+  const easy = { ...s, top: top.map((r) => ({ ...r, name: "Unrelated", ratings: 0 })) };
+  expect(score(easy, listing, "en-US").priority!).toBeGreaterThan(base.priority!);
+  expect(score({ ...s, rank: null }, listing, "en-US").priority!).toBeLessThan(base.priority!);
+  expect(score(s, listing, "en-US", 5).priority!).toBeGreaterThan(score(s, listing, "en-US", 1).priority!);
+  const draft = { ...listing, keywords: "waste" };
+  expect(score(s, draft, "en-US").difficulty).toBe(base.difficulty);
+  expect(score(s, draft, "en-US").priority!).toBeGreaterThan(base.priority!);
+  expect(score({ ...s, top: [] }, listing, "en-US")).toMatchObject({
+    priority: null,
+    difficulty: null,
+    chance: null,
+    confidence: "Low",
+  });
+  expect(preview(draft, plan(listing, [], [s], []).ranked, "en-US")).toEqual([
+    { term: "waste", before: 0, after: 100 },
+  ]);
+});
+
+test("proposals need owned evidence and independent support, preserve byte budgets", () => {
+  expect(plan(listing, [], [s], []).proposal.added).toEqual(["waste"]);
+  expect(plan({ ...listing, description: "" }, [], [s], []).proposal.added).toEqual([]);
+  expect(
+    plan(listing, [], [{ ...s, term: "the", top: top.map((t) => ({ ...t, name: "the app" })) }], []).proposal.added,
+  ).toEqual([]);
+  const keywords = "木".repeat(33);
+  expect(bytes(keywords)).toBe(99);
+  expect(issues({ ...listing, keywords: keywords + "材" })).not.toEqual([]);
+  expect(optimize({ ...listing, keywords }, "ja", ["材"])).toMatchObject({ keywords, overflow: ["材"] });
+  expect(optimize({ ...listing, keywords: "panel,wood,WOOD, saw" }, "en-US").keywords).toBe("wood,saw");
+  expect(csv([["=formula", 'a"b', "+x", " @ABC", -1, null]])).toContain('"\'=formula"');
+});
+
+test("sample merges preserve past days and country, watches preserve transfer dates and settings", () => {
+  const later = { ...s, day: "2026-01-02", checkedAt: "2026-01-02T10:00:00Z", rank: 2 };
+  const ca = { ...later, country: "CA" };
+  expect(mergeSamples([later], [s, ca, { ...later, checkedAt: s.checkedAt }])).toHaveLength(3);
+  expect(latest([later, s, ca])).toEqual([later, ca]);
+  const config = {
+    apps: { "1": { countFrom: s.day, hidden: true, archived: false, keywords: [{ country: "ca", term: "wood" }] } },
+  };
+  const watched = toggle(config, "1", "US", "wood", true);
+  expect(watched.apps["1"].keywords).toHaveLength(2);
+  expect(toggle(watched, "1", "us", "Wood", false)).toEqual(config);
+});
+
+test("a missing or pending day is never counted as zero", () => {
+  const rows = Array.from({ length: 14 }, (_, i) => ({
+    day: "2026-01-" + String(i + 1).padStart(2, "0"),
+    impressions: 4,
+    pageViews: 1,
+    downloads: 1,
+    bySource: { "App Store search": 1 },
+    trafficBySource: { "App Store search": { impressions: 4, pageViews: 1 } },
+    sessions: 0,
+    activeDevices: 0,
+    deletions: 0,
+    crashes: 0,
+  }));
+  expect(compare(rows, "2026-01-15")).toMatchObject({ search: 7, previous: 7, impressions: 28 });
+  expect(
+    compare(
+      rows.filter((_, i) => i !== 10),
+      "2026-01-15",
+    ),
+  ).toMatchObject({ search: null, previous: 7, impressions: null });
+  expect(
+    compare(
+      rows.map((r, i) => (i === 8 ? { ...r, downloadsPending: true } : r)),
+      "2026-01-15",
+    ).search,
+  ).toBeNull();
+});
+
+test("scheduled rank collection reuses top ten without an extra fetch", async () => {
+  const api = vi.fn(async () =>
+    Response.json({ resultCount: 1, results: [{ trackId: 123, trackName: "Test", userRatingCount: 1 }] }),
+  );
+  vi.stubGlobal("fetch", api);
+  const rows = await collectKeywordRanks("123", [{ country: "us", term: "test" }], s.day);
+  expect(rows.rows[0]).toMatchObject({ rank: 1, returned: 1, top: [{ id: "123", ratings: 1 }] });
+  expect(api).toHaveBeenCalledTimes(1);
+});

@@ -1,0 +1,265 @@
+import { ghBackendFromEnv, makeStore, type Store } from "@/lib/store/store";
+import {
+  configPath,
+  runStatusPath,
+  appMetaPath,
+  keywordsPath,
+  reviewsPath,
+  analyticsPath,
+  type Config,
+  type AppMeta,
+  type RunStatus,
+  type AnalyticsDay,
+  type KeywordRank,
+  type Review,
+} from "@/lib/store/paths";
+import { addDays, berlinDay, dayRange, monthsBetween, rowsInMonth } from "@/lib/dates";
+import { countFromMap, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
+import { reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
+import { keywordWatches } from "@/lib/intelligence/keywords";
+import { fold, key, latest, markets, type Sample } from "./engine";
+import { actions, type Action, type App, type Input, type Results, type Workspace } from "./contract";
+import { metadata, lookup, search } from "./apple";
+import { traffic } from "./traffic";
+
+const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
+const writer = () => makeStore(ghBackendFromEnv());
+
+async function catalog(db: Store) {
+  const [config, status] = await Promise.all([
+    db.readJson<Config | null>(configPath(), null),
+    db.readJson<RunStatus | null>(runStatusPath(), null),
+  ]);
+  if (
+    !config?.apps ||
+    typeof config.apps !== "object" ||
+    Array.isArray(config.apps) ||
+    !Array.isArray(status?.activeAppIds) ||
+    !status.activeAppIds.every((id) => typeof id === "string" && /^[1-9]\d{0,11}$/.test(id))
+  )
+    throw Error("No discovery snapshot");
+  const ids = status.activeAppIds;
+  return { config, ids, cutoffs: countFromMap(config, "countNothing") };
+}
+
+export function compare(rows: AnalyticsDay[], today: string) {
+  const byDay = new Map(rows.map((d) => [d.day, d]));
+  const through =
+    rows
+      .map((r) => r.day)
+      .filter((d) => d < today && !byDay.get(d)?.downloadsPending)
+      .sort()
+      .pop() ?? "";
+  const sum = (end: string) => {
+    const dates = dayRange(addDays(end, -6), end);
+    const week = dates.flatMap((d) => byDay.get(d) ?? []);
+    const totals = week.length === 7 ? sourceTotals(week) : undefined;
+    return totals ? (totals.get("App Store search") ?? 0) : null;
+  };
+  if (!through) return { through, search: null, previous: null, impressions: null };
+  const counts = dayRange(addDays(through, -6), through).map((d) => {
+    const row = byDay.get(d);
+    const split = row && reconciledTraffic(row);
+    return split ? (split["App Store search"]?.impressions ?? 0) : null;
+  });
+  return {
+    through,
+    search: sum(through),
+    previous: sum(addDays(through, -7)),
+    impressions: counts.includes(null) ? null : counts.reduce<number>((s, n) => s + (n ?? 0), 0),
+  };
+}
+
+export async function portfolio(): Promise<App[]> {
+  const db = snapshot(),
+    { config, ids, cutoffs } = await catalog(db);
+  const today = berlinDay();
+  const months = monthsBetween(addDays(today, -40).slice(0, 7), today.slice(0, 7));
+  const result = await Promise.all(
+    ids.map(async (id) => {
+      const meta = await db.readJson<AppMeta | null>(appMetaPath(id), null);
+      const c = config.apps[id];
+      const rows = (
+        await Promise.all(
+          months.map(async (m) => rowsInMonth(await db.readJson<AnalyticsDay[]>(analyticsPath(id, m), []), m)),
+        )
+      ).flat();
+      return {
+        id,
+        name: meta?.name ?? id,
+        tracked: keywordWatches(c?.keywords).length,
+        hidden: !!(c?.archived || c?.hidden),
+        ...compare(onOrAfter(rows, cutoffs[id]), today),
+      };
+    }),
+  );
+  return result.sort((a, b) => Number(a.hidden) - Number(b.hidden) || a.name.localeCompare(b.name));
+}
+
+const root = (id: string) => `data/${id}/keyword-lab`;
+const samplePath = (id: string, platform: string, day: string) => `${root(id)}/${platform}-${day.slice(0, 7)}.json`;
+const seedsPath = (id: string) => root(id) + "/seeds.json";
+const draftsPath = (id: string) => root(id) + "/drafts.json";
+
+async function workspace(
+  db: Store,
+  id: string,
+  country: string,
+  platform: string,
+  owned: boolean,
+  config: Config,
+  cutoff?: string,
+): Promise<Workspace> {
+  const mac = platform === "MAC_OS";
+  if (!owned) {
+    const { name, version } = await lookup(id, country, markets.find((m) => m.code === country)!.locales[0], mac);
+    return {
+      id,
+      name,
+      external: true,
+      versions: [version],
+      metadataError: false,
+      samples: [],
+      history: [],
+      reviews: [],
+      releases: [],
+      seeds: [],
+      watches: [],
+      drafts: [],
+    };
+  }
+  const today = berlinDay(),
+    start = addDays(today, -89),
+    from = cutoff && cutoff > start ? cutoff : start;
+  const months = monthsBetween(start.slice(0, 7), today.slice(0, 7));
+  const [meta, versions, samples, history, reviews, drafts, seeds] = await Promise.all([
+    db.readJson<AppMeta | null>(appMetaPath(id), null),
+    metadata(id).catch(() => null),
+    Promise.all(months.map((m) => db.readJson<Sample[]>(samplePath(id, platform, m), []))),
+    mac ? [] : Promise.all(months.map((m) => db.readJson<KeywordRank[]>(keywordsPath(id, m), []))),
+    db.readJson<Review[]>(reviewsPath(id), []),
+    db.readJson<Workspace["drafts"]>(draftsPath(id), []),
+    db.readJson<Workspace["seeds"]>(seedsPath(id), []),
+  ]);
+  const records = onOrAfter(history.flat(), from).filter((r) => r.day <= today);
+  const scheduled = records
+    .filter((r): r is Sample => "top" in r && "checkedAt" in r && "returned" in r)
+    .map((r) => ({ ...r, country: r.country.toUpperCase() }));
+  const checked = onOrAfter(samples.flat(), from).filter((s) => s.day <= today);
+  const merged = mergeSamples(scheduled, checked);
+  const positions = new Map<string, KeywordRank>();
+  for (const { day, term, country, rank } of [...records, ...merged]) {
+    positions.set(day + key({ term, country }), { day, term, country, rank });
+  }
+  return {
+    id,
+    name: meta?.name ?? id,
+    external: false,
+    versions: versions ?? [],
+    metadataError: !versions,
+    samples: latest(merged),
+    history: [...positions.values()],
+    drafts,
+    seeds,
+    watches: mac ? [] : keywordWatches(config.apps[id]?.keywords),
+    reviews: reviewsOnOrAfter(reviews, cutoff)
+      .filter((r) => !r.archived)
+      .sort((a, b) => b.createdDate.localeCompare(a.createdDate))
+      .slice(0, 200)
+      .map((r) => ({ territory: r.territory, rating: r.rating, text: (r.title + " " + r.body).slice(0, 320) })),
+    releases: (meta?.releases ?? []).filter((r) => !cutoff || r.date.slice(0, 10) >= cutoff),
+  };
+}
+
+export function toggle(config: Config, appId: string, country: string, term: string, enabled: boolean) {
+  const before = config.apps[appId] ?? { hidden: false, archived: false, keywords: [] };
+  const keywords = before.keywords.filter((w) => key(w) !== key({ country, term }));
+  if (enabled) keywords.push({ country: country.toLowerCase(), term });
+  return { ...config, apps: { ...config.apps, [appId]: { ...before, keywords } } };
+}
+export function mergeSamples(prev: Sample[] | null, incoming: Sample[]) {
+  const map = new Map<string, Sample>();
+  for (const s of [...(prev ?? []), ...incoming]) {
+    const k = s.day + key(s);
+    if ((map.get(k)?.checkedAt ?? "") < s.checkedAt) map.set(k, s);
+  }
+  return [...map.values()];
+}
+
+export async function run<K extends Action>(action: K, input: Input<K>, write = false): Promise<Results[K]> {
+  return dispatch(action, input, write) as Promise<Results[K]>;
+}
+
+async function dispatch(action: Action, input: unknown, write: boolean) {
+  if (action === "portfolio") return portfolio();
+  if (action === "discover") {
+    const p = actions.discover.parse(input);
+    return search("", p.country, p.term, p.platform === "MAC_OS");
+  }
+  if (action === "search" && !write) {
+    const p = actions.search.parse(input);
+    return search(p.appId, p.country, p.term, p.platform === "MAC_OS");
+  }
+  const parsed = actions[action].parse(input),
+    id = parsed.appId;
+  const db = action === "workspace" ? snapshot() : writer();
+  const { config, ids, cutoffs } = await catalog(db);
+  const owned = ids.includes(id);
+  if (action === "workspace") {
+    const p = actions.workspace.parse(input);
+    return workspace(db, id, p.country, p.platform, owned, config, cutoffs[id]);
+  }
+  if (action === "search") {
+    const p = actions.search.parse(input);
+    const sample = await search(id, p.country, p.term, p.platform === "MAC_OS");
+    if (write && owned && sample.day >= (cutoffs[id] ?? "")) {
+      await writer().writeJson(
+        samplePath(id, p.platform, sample.day),
+        [sample],
+        "Record storefront query",
+        mergeSamples,
+      );
+    }
+    return sample;
+  }
+  if (!owned) throw Error("Portfolio app required");
+  if (action === "traffic") return traffic(id, cutoffs[id]);
+  if (!write || berlinDay() < (cutoffs[id] ?? "")) throw Error("Write disabled");
+  const store = writer();
+  if (action === "watch") {
+    const p = actions.watch.parse(input);
+    let result: Workspace["watches"] = [];
+    await store.writeJson(configPath(), config, "Update keyword watch", (previous) => {
+      if (!previous || berlinDay() < (countFromMap(previous, "countNothing")[id] ?? ""))
+        throw Error("No current config");
+      const next = toggle(previous, id, p.country, p.term, p.enabled);
+      result = next.apps[id].keywords;
+      return next;
+    });
+    return result;
+  }
+  if (action === "seeds") {
+    const p = actions.seeds.parse(input);
+    const distinct = new Map(p.seeds.map((s) => [fold(s.term), { ...s, country: p.country }]));
+    let result: Workspace["seeds"] = [];
+    await store.writeJson<Workspace["seeds"]>(
+      seedsPath(id),
+      [...distinct.values()],
+      "Save market research",
+      (prior, rows) => {
+        result = [...(prior ?? []).filter((s) => s.country !== p.country), ...rows];
+        return result;
+      },
+    );
+    return result;
+  }
+  const { versionId, name, subtitle, keywords, locale } = actions.draft.parse(input);
+  const draft = { versionId, name, subtitle, keywords, locale, updated: new Date().toISOString() };
+  await store.upsertKeyedArray(
+    draftsPath(id),
+    [draft],
+    (d) => d.versionId + "|" + d.locale,
+    "Save localized keyword draft",
+  );
+  return draft;
+}
