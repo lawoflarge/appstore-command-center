@@ -554,7 +554,8 @@ function Workbench({
       {tab === "Markets" && (
         <Markets
           {...{ traffic, busy, country, changeCountry }}
-          listings={version?.listings}
+          version={data.metadataError ? undefined : version}
+          data={data}
           load={() =>
             update(async () => {
               setTraffic(await request("traffic", { appId: data.id }));

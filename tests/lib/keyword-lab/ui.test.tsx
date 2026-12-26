@@ -86,6 +86,8 @@ test("market scope, comparison, new query, private draft, and country drilldown"
   expect(table.getByText("bois")).toBeTruthy();
   click("Difficulty");
   click("Effectiveness");
+  click("Title rarity %");
+  expect(table.getByText(/^0% \(1\/1 match\)$/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Keywords to check"), { target: { value: "woodworking" } });
   click("Check position");
   expect(await table.findByText("woodworking")).toBeTruthy();
@@ -110,6 +112,8 @@ test("market scope, comparison, new query, private draft, and country drilldown"
   );
   await screen.findByText(/Private draft saved/);
   click("Markets");
+  expect(screen.getByText(/of 50 locales configured/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Export all locale pairs" })).toBeEnabled();
   click("Load four weeks");
   expect(await screen.findByText(/No weekly Search reports/)).toBeTruthy();
   click("Portfolio");
@@ -121,6 +125,7 @@ test("failed metadata stays unknown even if traffic is available", async () => {
   render(<Lab apps={[app]} />);
   fireEvent.click(await screen.findByRole("button", { name: "Markets" }));
   expect(screen.getByRole("button", { name: "Missing languages" })).toBeDisabled();
+  expect(screen.queryByText("Export all locale pairs")).toBeNull();
   expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
   expect(screen.queryByText("Covered")).toBeNull();
 });

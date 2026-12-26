@@ -1,6 +1,7 @@
 // Run from the repository root with Node's --env-file=.env.local --import tsx.
 // Only the SDK transport writes to stdout. Never forward Apple or GitHub errors.
 import { audit } from "@/lib/keyword-lab/audit";
+import { localePlan } from "@/lib/keyword-lab/locales";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -199,6 +200,45 @@ server.registerTool(
         : (versions.find((v) => v.state === "READY_FOR_SALE") ?? versions[0]);
       if (!version) throw new MissingListing("No matching version. Check workspace first.");
       return { appId: w.id, reviewRequired: true, ...audit(w, version) };
+    }),
+);
+
+server.registerTool(
+  "optimize_locales",
+  {
+    description:
+      "Check existing and missing locales using one owned version. Optionally compare up to 50 proposed listings, one per locale. Term fit is lexical. Only exact saved market queries provide rank evidence. No live searches or writes.",
+    inputSchema: actions.workspace
+      .omit({ country: true })
+      .extend({
+        versionId,
+        proposals: z
+          .array(copy.extend({ locale, term }).strict())
+          .max(Object.keys(languages).length)
+          .refine((rows) => new Set(rows.map((row) => row.locale)).size === rows.length, "Duplicate locale")
+          .default([]),
+      })
+      .strict(),
+    annotations,
+  },
+  ({ versionId, proposals, ...input }) =>
+    reply(async () => {
+      const w = await run("workspace", { ...input, country: "US" });
+      if (w.external || w.metadataError) throw new MissingListing("Owned app metadata unavailable.");
+      const versions = w.versions.filter((v) => v.platform === input.platform);
+      const version = versionId
+        ? versions.find((v) => v.id === versionId)
+        : (versions.find((v) => v.state === "READY_FOR_SALE") ?? versions[0]);
+      if (!version) throw new MissingListing("No matching version. Check workspace first.");
+      return {
+        appId: w.id,
+        platform: version.platform,
+        versionId: version.id,
+        version: version.version,
+        state: version.state,
+        reviewRequired: true,
+        locales: localePlan(version, w, proposals),
+      };
     }),
 );
 
