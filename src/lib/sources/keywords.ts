@@ -1,3 +1,4 @@
+import { catalog, summarize } from "@/lib/keyword-lab/catalog";
 import type { KeywordRank } from "@/lib/store/paths";
 
 export async function collectKeywordRanks(
@@ -18,7 +19,14 @@ export async function collectKeywordRanks(
       }
       const j = (await res.json()) as { results: { trackId: number }[] };
       const idx = j.results.findIndex((r) => String(r.trackId) === appId);
-      rows.push({ day, term: w.term, country: w.country, rank: idx >= 0 ? idx + 1 : null });
+      // Reuse the scheduled query. Older responses without competition fields
+      // still yield a rank and add no catalog data to the existing row.
+      const parsed = catalog.safeParse(j);
+      const sample = parsed.success && parsed.data.resultCount === j.results.length
+        ? summarize({ ...parsed.data, checkedAt: new Date().toISOString() }, appId, w.country, w.term)
+        : undefined;
+      const row = { ...sample, day, term: w.term, country: w.country, rank: idx >= 0 ? idx + 1 : null };
+      rows.push(row);
     } catch {
       error = "Apple search failed to return a valid result";
     }

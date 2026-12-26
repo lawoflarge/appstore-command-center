@@ -61,7 +61,7 @@ export function readWeeklyCounts(text: string, appId: string, processingDate: st
 
 type Segment = { url: string; sizeInBytes: number; checksum: string };
 
-async function download(segment: Segment) {
+export async function download(segment: Segment) {
   const url = new URL(segment.url);
   // Apple supplies an expiring S3 URL. Never follow redirects or forward ASC authorization.
   if (url.protocol !== "https:" || url.port || url.username || url.password ||

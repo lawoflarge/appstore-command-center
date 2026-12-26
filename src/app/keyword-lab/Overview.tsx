@@ -1,0 +1,279 @@
+import { useState } from "react";
+import type { App, TrafficRow } from "@/lib/keyword-lab/contract";
+import { fold, markets, type Listing } from "@/lib/keyword-lab/engine";
+import { addDays } from "@/lib/dates";
+import { exportCSV, language, Limit, market, num } from "./common";
+import s from "./lab.module.css";
+
+type MarketsProps = {
+  busy: boolean;
+  country: string;
+  listings?: Listing[];
+  traffic?: TrafficRow[];
+  load: () => void;
+  changeCountry: (country: string) => void;
+};
+
+function delta(current: number | null, previous?: number | null) {
+  if (current == null || previous == null) return "—";
+  const n = current - previous;
+  return (
+    <span className={n < 0 ? s.down : n > 0 ? s.up : ""}>
+      {n > 0 ? "+" : ""}
+      {num(n)}
+    </span>
+  );
+}
+
+export function Markets({ traffic, busy, country, listings, changeCountry, load }: MarketsProps) {
+  const [query, filter] = useState("");
+  const [selected, select] = useState("");
+  const [missing, onlyMissing] = useState(false);
+  const [shown, show] = useState(25);
+  const dates = Array.from(new Set(traffic?.map((r) => r.day)))
+    .sort()
+    .reverse();
+  const day = dates.includes(selected) ? selected : dates[0];
+  const previous = day ? addDays(day, -7) : "";
+  const configured = new Set(listings?.map((r) => r.locale));
+  const rows = markets
+    .map((m) => ({
+      ...m,
+      current: traffic?.find((r) => r.country === m.code && r.day === day),
+      previous: traffic?.find((r) => r.country === m.code && r.day === previous),
+      gaps: listings ? m.locales.filter((l) => !configured.has(l)) : null,
+    }))
+    .filter(
+      (m) =>
+        fold(m.name + " " + m.code + " " + m.locales.map(language).join(" ")).includes(fold(query)) &&
+        (!missing || !m.gaps || m.gaps.length),
+    )
+    .sort(
+      (a, b) =>
+        (b.current?.downloads ?? -1) - (a.current?.downloads ?? -1) ||
+        (b.current?.impressions ?? -1) - (a.current?.impressions ?? -1),
+    );
+  return (
+    <section className={`glass ${s.panel} ${s.stack}`}>
+      <div className={s.spread}>
+        <div>
+          <h2>Storefront coverage</h2>
+          <p className={s.muted}>
+            Apple Search totals across platforms for this app. Each week runs Monday to Sunday on Apple’s UTC calendar.
+          </p>
+        </div>
+        <button className={s.primary} disabled={busy} onClick={load}>
+          {busy ? "Working…" : traffic ? "Refresh weeks" : "Load four weeks"}
+        </button>
+      </div>
+      {traffic && !dates.length && <p className={s.alert}>No weekly Search reports available for this period.</p>}
+      <div className={s.row}>
+        <input
+          type="search"
+          className="flex-1"
+          style={{ minWidth: 150 }}
+          aria-label="Filter markets"
+          placeholder="Country or language"
+          value={query}
+          onChange={(e) => filter(e.target.value)}
+        />
+        {!!day && (
+          <div>
+            <select aria-label="Week" value={day} onChange={(e) => select(e.target.value)}>
+              {dates.map((d) => (
+                <option key={d} value={d}>
+                  {d} – {addDays(d, 6)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <button
+          className={s.chip}
+          disabled={!listings}
+          aria-pressed={!!listings && missing}
+          onClick={() => onlyMissing(!missing)}
+        >
+          Missing languages
+        </button>
+        <button
+          className={s.btn}
+          disabled={!rows.length}
+          onClick={() =>
+            exportCSV("markets-" + (day || "coverage"), [
+              [
+                "Storefront",
+                "Code",
+                "Missing locales",
+                "Week starting",
+                "Search impressions",
+                "Product views",
+                "First downloads",
+                "No page",
+                "Previous week first downloads",
+              ],
+              ...rows.map((m) => [
+                m.name,
+                m.code,
+                m.gaps?.join(", ") ?? "Unknown",
+                day ?? null,
+                m.current?.impressions ?? null,
+                m.current?.productViews ?? null,
+                m.current?.downloads ?? null,
+                m.current?.listDownloads ?? null,
+                m.previous?.downloads ?? null,
+              ]),
+            ])
+          }
+        >
+          Export CSV
+        </button>
+      </div>
+      <p className={s.muted}>
+        Change compares first downloads with the preceding week. No page is a subset of first downloads. Missing reports
+        appear as dashes. Apple does not identify individual organic keywords in these totals.
+      </p>
+      {!rows.length ? (
+        <p>No matching markets.</p>
+      ) : (
+        <Limit total={rows.length} shown={shown} more={() => show(shown + 25)}>
+          <div className={s.wrap}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Market</th>
+                  <th>Impressions</th>
+                  <th>Product views</th>
+                  <th>First downloads</th>
+                  <th>Change</th>
+                  <th>No page</th>
+                  <th>Missing languages</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.slice(0, shown).map((m) => (
+                  <tr key={m.code} className={country === m.code ? s.selected : ""}>
+                    <td className={s.term}>
+                      <button
+                        className={s.link}
+                        disabled={busy || country === m.code}
+                        onClick={() => changeCountry(m.code)}
+                      >
+                        {m.name}
+                      </button>
+                    </td>
+                    <td>{num(m.current?.impressions)}</td>
+                    <td>{num(m.current?.productViews)}</td>
+                    <td>{num(m.current?.downloads)}</td>
+                    <td>{delta(m.current?.downloads ?? null, m.previous?.downloads)}</td>
+                    <td>{num(m.current?.listDownloads)}</td>
+                    <td style={{ whiteSpace: "normal", minWidth: 160 }}>
+                      {m.gaps ? m.gaps.map(language).join(", ") || "Covered" : "Unknown"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Limit>
+      )}
+      <p className={s.muted}>
+        Selected market · {market(country).name}. Coverage reflects the languages configured for the selected version.
+      </p>
+    </section>
+  );
+}
+
+export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolean; selectApp: (id: string) => void }) {
+  const [query, filter] = useState("");
+  const [sort, setSort] = useState("decline");
+  const rows = apps
+    .map((a) => ({ ...a, loss: a.search !== null && a.previous !== null ? a.previous - a.search : null }))
+    .filter((a) => fold(a.name + " " + a.id).includes(fold(query)))
+    .sort((a, b) =>
+      sort === "name"
+        ? a.name.localeCompare(b.name)
+        : sort === "search"
+          ? (b.search ?? -1) - (a.search ?? -1)
+          : sort === "tracked"
+            ? b.tracked - a.tracked
+            : (b.loss ?? -Infinity) - (a.loss ?? -Infinity),
+    );
+  return (
+    <section className={`glass ${s.panel} ${s.stack}`}>
+      <div className={s.spread}>
+        <h2>Portfolio search performance</h2>
+        <button
+          className={s.btn}
+          disabled={!rows.length}
+          onClick={() =>
+            exportCSV("portfolio-search", [
+              ["App ID", "App", "Through", "Search impressions", "Search first downloads", "Previous week", "Tracked"],
+              ...rows.map((a) => [a.id, a.name, a.through, a.impressions, a.search, a.previous, a.tracked]),
+            ])
+          }
+        >
+          Export CSV
+        </button>
+      </div>
+      <p className={s.muted}>
+        Each app compares its latest seven reporting days with the prior seven. Through dates can differ. Incomplete
+        weeks appear as dashes.
+      </p>
+      <div className={s.row}>
+        <input
+          className="flex-1"
+          type="search"
+          aria-label="Filter portfolio apps"
+          placeholder="App name or Apple ID"
+          value={query}
+          onChange={(e) => filter(e.target.value)}
+        />
+        <div>
+          <select aria-label="Sort apps" value={sort} onChange={(e) => setSort(e.target.value)}>
+            <option value="decline">Largest drop</option>
+            <option value="search">Most downloads</option>
+            <option value="tracked">Most tracked</option>
+            <option value="name">Name</option>
+          </select>
+        </div>
+      </div>
+      {!rows.length ? (
+        <p>No matching apps.</p>
+      ) : (
+        <div className={s.wrap}>
+          <table>
+            <thead>
+              <tr>
+                <th>App</th>
+                <th>Through</th>
+                <th>Impressions</th>
+                <th>First downloads</th>
+                <th>Prior week</th>
+                <th>Change</th>
+                <th>Tracked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id}>
+                  <td className={s.term}>
+                    <button className={s.link} disabled={busy} onClick={() => selectApp(a.id)}>
+                      {a.name}
+                    </button>
+                  </td>
+                  <td>{a.through || "—"}</td>
+                  <td>{num(a.impressions)}</td>
+                  <td>{num(a.search)}</td>
+                  <td>{num(a.previous)}</td>
+                  <td>{delta(a.search, a.previous)}</td>
+                  <td>{a.tracked}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

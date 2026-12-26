@@ -1,0 +1,564 @@
+"use client";
+import { useState, useEffect, useRef, useMemo } from "react";
+import type { App, Workspace, TrafficRow } from "@/lib/keyword-lab/contract";
+import { blank, languages, markets, plan, latest, key, type Sample, type Copy } from "@/lib/keyword-lab/engine";
+import { language, market, MarketOptions, Modal, message, num, request, type Platform } from "./common";
+import Rankings from "./Rankings";
+import { Ideas, Editor, Competitors, Research } from "./Research";
+import { Markets, Portfolio } from "./Overview";
+import s from "./lab.module.css";
+
+const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Markets", "Portfolio"] as const;
+type Tab = (typeof sections)[number];
+
+export default function Lab({ apps }: { apps: App[] }) {
+  const preferred =
+    apps.filter((a) => !a.hidden).sort((a, b) => b.tracked - a.tracked || a.name.localeCompare(b.name))[0] ?? apps[0];
+  const [id, setId] = useState(preferred?.id ?? "");
+  const [country, setCountry] = useState("US");
+  const [platform, setPlatform] = useState<Platform>("IOS");
+  const [discover, setDiscover] = useState(!id);
+  const [revision, reload] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<Workspace>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const external = !apps.some((a) => a.id === id);
+  const externalStore = external ? country : "US";
+  const confirmExit = () => !dirty || window.confirm("Discard your unsaved metadata edits?");
+  const change = (fn: () => void) => {
+    if (!busy && confirmExit()) {
+      setDirty(false);
+      fn();
+    }
+  };
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    setData(undefined);
+    request("workspace", { appId: id, country: externalStore, platform }, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setData(result);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(message(e));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [id, platform, revision, externalStore]);
+  useEffect(() => {
+    if (!dirty) return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    const linkGuard = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      const a = e.target instanceof Element ? e.target.closest("a") : null;
+      if (
+        !a ||
+        a.target === "_blank" ||
+        a.hasAttribute("download") ||
+        a.origin !== location.origin ||
+        a.pathname === location.pathname
+      )
+        return;
+      if (!window.confirm("Discard your unsaved metadata edits?")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener("click", linkGuard, true);
+    window.addEventListener("beforeunload", guard);
+    return () => {
+      document.removeEventListener("click", linkGuard, true);
+      window.removeEventListener("beforeunload", guard);
+    };
+  }, [dirty]);
+  function selectApp(value: string, store = country) {
+    if (value !== id)
+      change(() => {
+        setData(undefined);
+        setId(value);
+        setCountry(store);
+      });
+    setDiscover(false);
+  }
+  return (
+    <div className={s.stack}>
+      <div className={s.spread}>
+        <div>
+          <h1>Keyword Lab</h1>
+          <p className={s.muted}>
+            {apps.length} apps · {markets.length} storefronts · {Object.keys(languages).length} metadata languages
+          </p>
+        </div>
+        <button className={s.btn} disabled={busy} onClick={() => setDiscover(true)}>
+          Find a public app
+        </button>
+      </div>
+      <div className={s.row}>
+        <label className="flex-1" style={{ minWidth: "min(210px, 100%)" }}>
+          App
+          <select value={id} disabled={busy} onChange={(e) => selectApp(e.target.value)}>
+            {external && <option value={id}>{data?.name || id || "Select a public app"}</option>}
+            {apps.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+                {a.hidden ? " · Hidden" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Platform
+          <select
+            value={platform}
+            disabled={busy}
+            onChange={(e) =>
+              change(() => {
+                setData(undefined);
+                setPlatform(e.target.value as Platform);
+              })
+            }
+          >
+            <option value="IOS">iOS</option>
+            <option value="MAC_OS">Mac</option>
+          </select>
+        </label>
+        <label className="grow" style={{ flexBasis: 210 }}>
+          Storefront
+          <select
+            disabled={busy}
+            value={country}
+            onChange={(e) =>
+              change(() => {
+                if (external) setData(undefined);
+                setCountry(e.target.value);
+              })
+            }
+          >
+            <MarketOptions />
+          </select>
+        </label>
+      </div>
+      {loading && (
+        <div className="glass p-5" role="status">
+          Loading listings and rank history…
+        </div>
+      )}
+      {error && (
+        <div role="alert" className={s.alert}>
+          {error}{" "}
+          <button className={s.link} onClick={() => reload((v) => v + 1)}>
+            Try again
+          </button>
+        </div>
+      )}
+      {discover && (
+        <FindApp country={country} platform={platform} close={() => setDiscover(false)} select={selectApp} />
+      )}
+      {data && (
+        <Workbench
+          key={id + platform}
+          initial={data}
+          apps={apps}
+          country={country}
+          platform={platform}
+          selectApp={selectApp}
+          changeCountry={(code) =>
+            change(() => {
+              if (external) setData(undefined);
+              setCountry(code);
+            })
+          }
+          busy={busy}
+          setBusy={setBusy}
+          mark={setDirty}
+          confirmExit={confirmExit}
+        />
+      )}
+    </div>
+  );
+}
+
+function FindApp({
+  country,
+  platform,
+  select,
+  close,
+}: {
+  country: string;
+  platform: Platform;
+  select: (id: string) => void;
+  close: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [result, setResult] = useState<Sample>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <Modal title={"Find an app in " + market(country).name} close={close}>
+      <form
+        className={s.row}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (loading || !q.trim()) return;
+          if (/^[1-9]\d{0,11}$/.test(q.trim())) {
+            select(q.trim());
+            return;
+          }
+          setLoading(true);
+          setError("");
+          setResult(undefined);
+          try {
+            setResult(await request("discover", { term: q.trim(), country, platform }));
+          } catch (e) {
+            setError(message(e));
+          } finally {
+            setLoading(false);
+          }
+        }}
+      >
+        <input
+          className="flex-1"
+          disabled={loading}
+          autoFocus
+          aria-label="App name or numeric Apple ID"
+          maxLength={80}
+          value={q}
+          placeholder="Name or Apple ID"
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <button className={s.primary} disabled={loading || !q.trim()}>
+          {loading ? "Searching…" : "Search"}
+        </button>
+      </form>
+      <p className={s.muted}>
+        Public listings use Apple’s catalog. Only your portfolio has private keywords and analytics.
+      </p>
+      {error && (
+        <p role="alert" className={s.alert}>
+          {error}
+        </p>
+      )}
+      {result &&
+        (result.top.length === 0 ? (
+          <p>No matches in this storefront.</p>
+        ) : (
+          <ol>
+            {result.top.map((app, i) => (
+              <li className={s.spread} key={app.id}>
+                <button className={s.link} onClick={() => select(app.id)}>
+                  {i + 1}. {app.name}
+                </button>
+                <small>
+                  {app.genre} · {num(app.ratings)} ratings
+                </small>
+              </li>
+            ))}
+          </ol>
+        ))}
+    </Modal>
+  );
+}
+
+type WorkProps = {
+  initial: Workspace;
+  apps: App[];
+  country: string;
+  platform: Platform;
+  selectApp: (id: string, store?: string) => void;
+  changeCountry: (country: string) => void;
+  busy: boolean;
+  setBusy: (value: boolean) => void;
+  mark: (dirty: boolean) => void;
+  confirmExit: () => boolean;
+};
+
+function Workbench({
+  initial,
+  apps,
+  country,
+  platform,
+  selectApp,
+  changeCountry,
+  busy,
+  setBusy,
+  mark,
+  confirmExit,
+}: WorkProps) {
+  const [data, setData] = useState(initial);
+  const [versionId, setVersion] = useState("");
+  const [selection, setSelection] = useState({ country: "", locale: "" });
+  const [tab, setTab] = useState<Tab>("Rankings");
+  const [traffic, setTraffic] = useState<TrafficRow[]>();
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [terms, setTerms] = useState("");
+  const [compare, setCompare] = useState(
+    !initial.samples.some((r) => r.country === country) &&
+      (initial.history.length > 0 ||
+        initial.samples.length > 0 ||
+        initial.watches.length > 0 ||
+        initial.seeds.length > 0),
+  );
+  const [running, setRunning] = useState(false);
+  const [edits, setEdits] = useState<{ target: string; copy: Copy }>();
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    setEdits(undefined);
+    setError("");
+    setTerms("");
+    setStatus("");
+  }, [country]);
+  const store = market(country);
+  const versions = data.versions.filter((v) => v.platform === platform);
+  const version =
+    versions.find((v) => v.id === versionId) ?? versions.find((v) => v.state === "READY_FOR_SALE") ?? versions[0];
+  const listings = version?.listings ?? [];
+  const locale =
+    selection.country === country
+      ? selection.locale
+      : (store.locales.find((l) => listings.some((item) => item.locale === l)) ?? store.locales[0]);
+  const listing = listings.find((l) => l.locale === locale);
+  const saved = data.drafts.find((d) => d.locale === locale && d.versionId === version?.id);
+  const target = [version?.id, locale, country].join("/");
+  const baseline = saved ?? listing ?? blank;
+  const draft: Copy =
+    edits?.target === target
+      ? edits.copy
+      : { name: baseline.name, subtitle: baseline.subtitle, keywords: baseline.keywords };
+  function edit(copy: Copy) {
+    setEdits({ target, copy });
+    mark(copy.name !== baseline.name || copy.subtitle !== baseline.subtitle || copy.keywords !== baseline.keywords);
+  }
+  function switchScope(fn: () => void) {
+    if (confirmExit()) {
+      setEdits(undefined);
+      mark(false);
+      fn();
+    }
+  }
+  const samples = useMemo(() => latest(data.samples.filter((r) => r.country === country)), [data.samples, country]);
+  const seeds = useMemo(() => data.seeds.filter((r) => r.country === country), [data.seeds, country]);
+  const reviews = useMemo(
+    () => data.reviews.filter((r) => r.territory === store.territory || r.territory === country).map((r) => r.text),
+    [data.reviews, store.territory, country],
+  );
+  const research = useMemo(
+    () => plan(listing ?? { ...blank, locale, description: "" }, seeds, samples, reviews),
+    [listing, locale, seeds, samples, reviews],
+  );
+  const queued = (items: string[]) => {
+    setTerms(items.join(", "));
+    setTab("Rankings");
+  };
+  async function run(queries: { country: string; term: string }[]) {
+    if (busy || !queries.length) return;
+    const control = new AbortController();
+    controller.current = control;
+    setRunning(true);
+    setBusy(true);
+    setError("");
+    if (queries.some((q) => q.country !== country)) setCompare(true);
+    let done = 0;
+    try {
+      for (const q of queries) {
+        if (control.signal.aborted) break;
+        setStatus(`Checking ${q.term} · ${q.country} · ${done + 1} of ${queries.length}`);
+        const start = Date.now();
+        const sample = await request(
+          "search",
+          { term: q.term, country: q.country, appId: data.id, platform },
+          control.signal,
+        );
+        if (control.signal.aborted) break;
+        setData((prev) => ({ ...prev, samples: [...prev.samples, sample] }));
+        done++;
+        if (done < queries.length)
+          await new Promise((resolve) => setTimeout(resolve, Math.max(0, 3400 + start - Date.now())));
+      }
+    } catch (e) {
+      if (!control.signal.aborted) setError(queries[done].term + " · " + queries[done].country + " — " + message(e));
+    } finally {
+      setStatus(`${done} of ${queries.length} checks complete${control.signal.aborted ? " · Stopped" : ""}`);
+      setBusy(false);
+      setRunning(false);
+    }
+  }
+  async function update(job: () => Promise<void>, done: string) {
+    if (busy) return;
+    setBusy(true);
+    setStatus("");
+    setError("");
+    try {
+      await job();
+      setStatus(done);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function toggleWatch(row: { term: string; country: string }) {
+    const enabled = !data.watches.some((w) => key(w) === key(row));
+    void update(
+      async () => {
+        const watches = await request("watch", { appId: data.id, term: row.term, country: row.country, enabled });
+        setData((prev) => ({ ...prev, watches }));
+      },
+      enabled ? "Added to ASO tracking." : "Removed from ASO tracking.",
+    );
+  }
+  return (
+    <>
+      <div className={s.row}>
+        <label className="flex-1" style={{ minWidth: "min(205px, 100%)" }}>
+          Version
+          <select
+            disabled={busy || !version}
+            value={version?.id ?? ""}
+            onChange={(e) => switchScope(() => setVersion(e.target.value))}
+          >
+            {!version && <option value="">Unavailable</option>}
+            {versions.map((v) => (
+              <option value={v.id} key={v.id}>
+                {v.version} · {v.state.replaceAll("_", " ").toLowerCase()}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex-1" style={{ minWidth: "min(205px, 100%)" }}>
+          Metadata language
+          <select
+            disabled={busy}
+            value={locale}
+            onChange={(e) => switchScope(() => setSelection({ country, locale: e.target.value }))}
+          >
+            {[...store.locales, ...Object.keys(languages).filter((l) => !store.locales.includes(l))].map((l) => (
+              <option value={l} key={l}>
+                {language(l)}
+                {listings.some((r) => r.locale === l) ? "" : data.external || !version ? " · Unknown" : " · Missing"}
+                {store.locales.includes(l) ? " · Local" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="self-end">
+          <button className={s.btn} onClick={() => setTab("Optimize")}>
+            Edit draft
+          </button>
+        </div>
+      </div>
+      {data.external && (
+        <p className={s.note}>
+          Public copy · Language assumed from this storefront. Private keywords are unavailable. Keep your exports
+          before leaving this app.
+        </p>
+      )}
+      {data.metadataError || !version ? (
+        <p className={s.alert}>Metadata unavailable. You can still compare storefront positions and competition.</p>
+      ) : !listing && data.external ? (
+        <p className={s.note}>Public metadata for this language is unknown.</p>
+      ) : !listing ? (
+        <p className={s.note}>
+          No {language(locale)} listing for this version. Choose another language or start a draft.
+        </p>
+      ) : !store.locales.includes(locale) ? (
+        <p className={s.note}>
+          Comparing a language outside the default and additional languages Apple lists for {store.name}.
+        </p>
+      ) : null}
+      <nav className={s.tabs} aria-label="Keyword Lab sections">
+        {sections
+          .filter((t) => !(t === "Markets" && data.external))
+          .map((t) => (
+            <button key={t} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
+              {t}
+            </button>
+          ))}
+      </nav>
+      {error && (
+        <p role="alert" className={s.alert}>
+          {error}
+        </p>
+      )}
+      {(status || running) && (
+        <div className={s.spread}>
+          <span role="status" className={s.muted}>
+            {status}
+          </span>
+          {running && (
+            <button className={s.btn} onClick={() => controller.current?.abort()}>
+              Stop checks
+            </button>
+          )}
+        </div>
+      )}
+      {tab === "Rankings" && (
+        <>
+          <Research
+            key={country}
+            {...{ country, terms, setTerms, busy, run, seeds }}
+            external={data.external}
+            listing={listing}
+            saveSeeds={(values) =>
+              update(async () => {
+                const saved = await request("seeds", { appId: data.id, country, seeds: values });
+                setData((prev) => ({
+                  ...prev,
+                  seeds: [
+                    ...prev.seeds.filter((seed) => seed.country !== country),
+                    ...saved.filter((seed) => seed.country === country),
+                  ],
+                }));
+              }, "Keyword list saved.")
+            }
+          />
+          <Rankings
+            key={target}
+            {...{ data, country, platform, listing, listings, busy, run, compare, setCompare, toggleWatch, selectApp }}
+          />
+        </>
+      )}
+      {tab === "Ideas" && <Ideas key={target} {...{ research, queued, listing }} />}
+      {tab === "Competition" && <Competitors {...{ samples, country, selectApp, busy }} appId={data.id} />}
+      {tab === "Optimize" && (
+        <Editor
+          {...{ draft, edit, listing, locale, research, busy, saved }}
+          canSave={Boolean(version && !data.external)}
+          save={() =>
+            update(async () => {
+              const result = await request("draft", { appId: data.id, versionId: version.id, locale, ...draft });
+              setData((prev) => ({
+                ...prev,
+                drafts: [...prev.drafts.filter((d) => d.versionId !== version.id || d.locale !== locale), result],
+              }));
+              setEdits(undefined);
+              mark(false);
+            }, "Private draft saved. Your App Store listing is unchanged.")
+          }
+        />
+      )}
+      {tab === "Markets" && (
+        <Markets
+          {...{ traffic, busy, country, changeCountry }}
+          listings={version?.listings}
+          load={() =>
+            update(async () => {
+              setTraffic(await request("traffic", { appId: data.id }));
+            }, "Apple Search reports checked.")
+          }
+        />
+      )}
+      {tab === "Portfolio" && <Portfolio {...{ apps, busy, selectApp }} />}
+    </>
+  );
+}

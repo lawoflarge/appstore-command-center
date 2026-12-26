@@ -118,6 +118,7 @@ MIT: see [LICENSE](LICENSE).
 
 ## Reference documents
 
+- [Keyword Lab methodology and MCP workflow](docs/keyword-lab.md)
 - Design spec: [`docs/superpowers/specs/2026-05-19-appstore-command-center-design.md`](docs/superpowers/specs/2026-05-19-appstore-command-center-design.md)
 - Implementation plan: [`docs/superpowers/plans/2026-05-19-appstore-command-center.md`](docs/superpowers/plans/2026-05-19-appstore-command-center.md)
 

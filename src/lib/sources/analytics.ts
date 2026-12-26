@@ -217,7 +217,7 @@ function emptyDay(day: string): AnalyticsDay {
   return { day, impressions: 0, pageViews: 0, downloads: 0, sessions: 0, activeDevices: 0, deletions: 0, crashes: 0, bySource: {} };
 }
 
-function parseCount(value: string) {
+export function parseCount(value: string) {
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(value)) return;
   const count = Number(value.replaceAll(",", ""));
   if (Number.isSafeInteger(count)) return count;
@@ -227,7 +227,7 @@ export function splitLine(line: string, delim: string): string[] {
   return parseLine(line, delim).cells;
 }
 
-function parseLine(line: string, delim: string) {
+export function parseLine(line: string, delim: string) {
   const cells: string[] = [];
   let cur = "", quoted = false, valid = true;
   for (let i = 0; i < line.length; i++) {
