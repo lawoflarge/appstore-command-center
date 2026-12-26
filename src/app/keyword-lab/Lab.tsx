@@ -4,11 +4,12 @@ import type { App, Workspace, TrafficRow } from "@/lib/keyword-lab/contract";
 import { blank, languages, markets, plan, latest, key, type Sample, type Copy } from "@/lib/keyword-lab/engine";
 import { language, market, MarketOptions, Modal, message, num, request, type Platform } from "./common";
 import Rankings from "./Rankings";
+import Outcomes from "./Outcomes";
 import { Ideas, Editor, Competitors, Research } from "./Research";
 import { Markets, Portfolio } from "./Overview";
 import s from "./lab.module.css";
 
-const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Markets", "Portfolio"] as const;
+const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Outcomes", "Markets", "Portfolio"] as const;
 type Tab = (typeof sections)[number];
 
 export default function Lab({ apps }: { apps: App[] }) {
@@ -319,6 +320,7 @@ function Workbench({
     setStatus("");
   }, [country]);
   const store = market(country);
+  const canViewOutcomes = platform === "IOS" && !data.external && apps.some((app) => app.id === data.id);
   const versions = data.versions.filter((v) => v.platform === platform);
   const version =
     versions.find((v) => v.id === versionId) ?? versions.find((v) => v.state === "READY_FOR_SALE") ?? versions[0];
@@ -478,6 +480,7 @@ function Workbench({
       ) : null}
       <nav className={s.tabs} aria-label="Keyword Lab sections">
         {sections
+          .filter((t) => t !== "Outcomes" || canViewOutcomes)
           .filter((t) => !(t === "Markets" && data.external))
           .map((t) => (
             <button key={t} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
@@ -547,6 +550,7 @@ function Workbench({
           }
         />
       )}
+      {tab === "Outcomes" && canViewOutcomes && <Outcomes key={data.id} appId={data.id} />}
       {tab === "Markets" && (
         <Markets
           {...{ traffic, busy, country, changeCountry }}

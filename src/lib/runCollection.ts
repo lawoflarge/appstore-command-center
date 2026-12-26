@@ -9,6 +9,8 @@ import { ascFetchSubscriptionsTsv, collectSubscriptionsInto, type SubscriptionsR
 import { parseAnalyticsGroups, ensureOngoingRequest } from "@/lib/sources/analytics";
 import { listOngoingRequests, createOngoingRequest, fetchLatestAnalyticsCsv } from "@/lib/sources/asc-live";
 import { mapReviews, ascFetchReviews } from "@/lib/sources/reviews";
+import { metadata } from "@/lib/keyword-lab/apple";
+import { captureRelease } from "@/lib/keyword-lab/outcomes";
 import { collectRatings } from "@/lib/sources/ratings";
 import { collectKeywordRanks } from "@/lib/sources/keywords";
 import { runIntelligence } from "@/lib/intelligence/engine";
@@ -60,6 +62,7 @@ function makeDeps(e: Env, key: AscKey, config: Config, day: string, reportDay: s
       return parseAnalyticsGroups(groups);
     },
     collectReviews: async (appId) => mapReviews(await ascFetchReviews(key, appId)()),
+    recordRelease: (store, id, point, from) => captureRelease(store, id, point, from, () => metadata(id)),
     collectRatings: (appId, d) => collectRatings(appId, ["de", "us", "gb", "nl", "fr"], d),
     collectKeywords: (appId, d) => collectKeywordRanks(appId, keywordWatches(config.apps[appId]?.keywords), d),
     runIntelligence: (args) => runIntelligence(args),

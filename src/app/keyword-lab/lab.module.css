@@ -345,3 +345,51 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+.window,
+.keywordPair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-wrap: anywhere;
+}
+.window {
+  grid-template-columns: minmax(160px, 1fr) repeat(2, minmax(0, 1fr));
+}
+.window,
+.changes > section {
+  border-top: 1px solid var(--faint);
+  padding-top: 12px;
+}
+.window .alert {
+  grid-column: 1/-1;
+}
+.changes > section {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.keywordPair {
+  margin: 8px 0;
+}
+.keywordPair :is(ins, del) {
+  font-weight: 600;
+}
+.keywordPair ins {
+  color: var(--teal);
+}
+.keywordPair del {
+  color: var(--rose);
+}
+@media (max-width: 760px) {
+  .window {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .window > :first-child {
+    grid-column: 1/-1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .keywordPair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

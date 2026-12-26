@@ -18,7 +18,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -235,6 +235,17 @@ server.registerTool(
         popularity ?? w.seeds.find((r) => r.country === app.country && fold(r.term) === fold(term))?.popularity;
       return { source, sample, popularity: observed ?? null, estimates: score(sample, listing, locale, observed) };
     }),
+);
+
+server.registerTool(
+  "outcomes",
+  {
+    description:
+      "Read saved and published iOS keyword changes and worldwide app-wide Search totals across all platforms over equal 7- and 28-day windows. Null means incomplete. Check release overlap and caveats before proposing changes. Results cannot attribute downloads to individual keywords.",
+    inputSchema: actions.outcomes,
+    annotations,
+  },
+  (input) => reply(async () => ({ records: await run("outcomes", input) })),
 );
 
 server.registerTool(

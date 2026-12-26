@@ -7,6 +7,10 @@ export async function collectRatings(
   day: string,
 ): Promise<RatingPoint> {
   const byCountry: RatingPoint["byCountry"] = {};
+  let releaseUTC: string | undefined;
+  let latestInstant = -Infinity;
+  let fallback: RatingPoint["release"];
+  let fallbackInstant = -Infinity;
   let release: RatingPoint["release"];
   for (const c of countries) {
     const url = `https://itunes.apple.com/lookup?id=${appId}&country=${c}`;
@@ -15,7 +19,7 @@ export async function collectRatings(
     const j = (await res.json()) as {
       results: {
         averageUserRating?: number; userRatingCount?: number;
-        trackId?: number; version?: string; currentVersionReleaseDate?: string;
+        kind?: string; trackId?: number; version?: string; currentVersionReleaseDate?: string;
       }[];
     };
     const hit = j?.results?.[0];
@@ -28,7 +32,15 @@ export async function collectRatings(
       const instant = new Date(stamp);
       if (Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === stamp.slice(0, 10)) {
         const date = berlinDay(instant);
-        if (date <= day && (!release || date > release.date)) release = { version, date };
+        if (date <= day && instant.getTime() > fallbackInstant) {
+          fallbackInstant = instant.getTime();
+          fallback = { version, date };
+        }
+        if (hit.kind === "software" && date <= day && instant.getTime() > latestInstant) {
+          latestInstant = instant.getTime();
+          release = { version, date };
+          releaseUTC = stamp.slice(0, 10);
+        }
       }
     }
     const { userRatingCount: count, averageUserRating: avg } = hit;
@@ -46,5 +58,5 @@ export async function collectRatings(
     count += v.count;
     weighted += v.avg * v.count;
   }
-  return { day, byCountry, count, avg: count ? weighted / count : 0, ...(release && { release }) };
+  return { day, byCountry, count, avg: count ? weighted / count : 0, ...(release ? { release, releaseUTC } : fallback && { release: fallback }) };
 }

@@ -95,6 +95,7 @@ export interface OrchestratorDeps {
   collectSales: (apps: { appId: string; sku: string }[], day: string) => Promise<Record<string, SalesDay[]>>;
   collectAnalytics: (appId: string) => Promise<Record<string, any>>;
   collectReviews: (appId: string) => Promise<Review[]>;
+  recordRelease?: (store: Store, id: string, point: import("./store/paths").RatingPoint, from?: string) => Promise<void>;
   collectRatings: (appId: string, day: string) => Promise<any>;
   collectKeywords: (appId: string, day: string) => Promise<{ rows: KeywordRank[]; error?: string }>;
   runIntelligence: (args: { day: string; apps: AppInput[] }) => Promise<unknown>;
@@ -233,6 +234,13 @@ export async function runDailyCollection(input: {
       const rp = onOrAfter([await deps.collectRatings(id, day)], from);
       if (rp.length) await store.upsertDailyArray(ratingsPath(id, day), rp, `data: ratings ${id} ${day}`);
       mark(id, "ratings", true, { rows: rp.length });
+      if (rp[0]?.releaseUTC && deps.recordRelease) {
+        try {
+          await deps.recordRelease(store, id, rp[0], from);
+        } catch {
+          console.warn("Keyword snapshot unavailable. Retrying on the next ratings collection.");
+        }
+      }
     }
     catch (e: any) { mark(id, "ratings", false, { error: String(e?.message ?? e) }); }
 

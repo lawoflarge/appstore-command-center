@@ -12,6 +12,12 @@ Use the separate **Keyword Lab** dashboard tab. Portfolio discovery uses the sam
 6. In Markets, load up to four full Apple reporting weeks on demand. Search impressions, product page views, first downloads and the subset acquired without a page are independent observations. A replacement daily report containing only updates cannot erase earlier first downloads. Only seven verified daily dates can substitute for a missing weekly download report. Country totals include all platforms. Portfolio uses each app’s latest seven reported days and the prior seven. Incomplete windows stay unknown.
 7. Track selected iOS terms with the existing rotating collector. Its normal requests also supply competition data. Review changes over matched weekdays around a release and compare with unchanged markets. Do not equate aggregate Search changes with a particular keyword or promotion.
 
+8. Check Outcomes before changing another listing. The existing ratings collection checks the newest matching iOS release timestamp across its storefronts and captures all keyword fields from the matching live version. A missing or mismatched release is retried during the next collection. Outcomes uses the latest 20 comparisons per owned app. No additional scheduled job is required.
+
+The private data file at `data/<appId>/keyword-lab/releases.json` holds complete locale snapshots. The release operator can seed a pending comparison from a verified version draft, with the original terms, planned terms, rationale and known concurrent experiments for every locale. Ordinary editor drafts stay separate. A confirmed release supersedes its pending row. Recording actual keywords also covers releases made outside Keyword Lab. Use a separate immutable record of each original proposal for audit and rollback planning.
+
+The 7- and 28-day comparisons exclude the UTC release day, partial days, duplicates and periods with missing reports. They flag other observed releases within either window. All-platform Search totals reflect many factors. They cannot establish keyword-level causation. The first public storefront timestamp observed for a version can differ from availability in a particular region.
+
 ## Interpretation and limits
 
 [AppTweak’s analysis](https://help.apptweak.com/en/articles/4056262-how-to-analyze-your-keyword-list), [discovery workflow](https://help.apptweak.com/en/articles/4055902-find-keywords-for-your-app-using-our-keyword-suggestion-tools) and [Appfigures’ competitiveness methodology](https://help.appfigures.com/en/article/whats-keyword-competitiveness-how-is-it-calculated-and-why-is-it-important-to-know-nsdl1q/) informed the design. These are independent heuristics. Scores are rounded indices from 0 to 100. They are neither vendor scores nor probabilities.
@@ -24,7 +30,7 @@ Use the separate **Keyword Lab** dashboard tab. Portfolio discovery uses the sam
 
 ## Local MCP
 
-From the repository root with dependencies installed and the existing private dashboard environment, launch the server with `node --env-file=.env.local --import tsx scripts/keyword-lab-mcp.ts`. Keep credentials outside MCP configuration. The server uses local stdio, exposes no network listener, and provides eight read-only tools.
+From the repository root with dependencies installed and the existing private dashboard environment, launch the server with `node --env-file=.env.local --import tsx scripts/keyword-lab-mcp.ts`. Keep credentials outside MCP configuration. The server uses local stdio, exposes no network listener, and provides nine read-only tools.
 
 | Tool | Purpose |
 | --- | --- |
@@ -32,6 +38,7 @@ From the repository root with dependencies installed and the existing private da
 | `markets` | Filter storefronts and locale codes |
 | `discover` | Find public app IDs in a market |
 | `workspace` | Inspect version text, watchlists, drafts, saved samples and history |
+| `outcomes` | Compare saved and released iOS keywords with worldwide app-wide Search results |
 | `traffic` | Inspect verified weekly country aggregates for an owned app |
 | `search` | Measure a specific term, inspect top results and calculate scores |
 | `audit` | Check one owned version across configured locales and mapped markets |
