@@ -58,7 +58,7 @@ test.each([
 test("lookup includes a matching public release date in Berlin even with no ratings", async () => {
   const fetcher = vi.fn();
   for (const result of [
-    { trackId: 123, version: "1.2", currentVersionReleaseDate: "2026-05-16T22:17:00Z" },
+    { trackId: 123, kind: "software", version: "1.2", currentVersionReleaseDate: "2026-05-16T22:17:00Z" },
     { trackId: 123, version: "1.1", currentVersionReleaseDate: "2026-05-15T00:00:00Z" },
     { trackId: 321, version: "2.0", currentVersionReleaseDate: "2026-05-18T02:11:00Z" },
     { trackId: 123, version: "3.0", currentVersionReleaseDate: "2026-05-19T02:11:00Z" },
@@ -69,4 +69,24 @@ test("lookup includes a matching public release date in Berlin even with no rati
   expect(fetcher).toHaveBeenCalledTimes(5);
   expect(rating.count).toBe(0);
   expect(rating.release).toEqual({ version: "1.2", date: "2026-05-17" });
+});
+
+test("the newest iOS instant wins even within one Berlin day", async () => {
+  const versions = [
+    { kind: "software", version: "1.1", currentVersionReleaseDate: "2026-03-07T23:10:00Z" },
+    { kind: "software", version: "1.2", currentVersionReleaseDate: "2026-03-08T11:10:00Z" },
+    { kind: "mac-software", version: "3.0", currentVersionReleaseDate: "2026-03-08T12:10:00Z" },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ results: [{trackId: 123, ...versions.shift()}] })));
+  const rating = await collectRatings("123", ["de","us","gb"], "2026-03-08");
+  expect(rating.release).toEqual({ version: "1.2", date: "2026-03-08" });
+  expect(rating.releaseUTC).toBe("2026-03-08");
+});
+
+test("Mac releases remain available to alerts without triggering iOS keyword capture", async () => {
+  const hit = { trackId: 123, kind: "mac-software", version: "3.0", currentVersionReleaseDate: "2026-03-08T12:10:00Z" };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ results: [hit] })));
+  const rating = await collectRatings("123", ["de"], "2026-03-08");
+  expect(rating.release).toEqual({ version: "3.0", date: "2026-03-08" });
+  expect(rating.releaseUTC).toBeUndefined();
 });

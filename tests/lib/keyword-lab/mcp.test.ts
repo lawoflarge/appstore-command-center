@@ -19,6 +19,7 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
       "discover",
       "markets",
       "optimize",
+      "outcomes",
       "portfolio",
       "search",
       "traffic",

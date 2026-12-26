@@ -20,6 +20,7 @@ import { keywordWatches } from "@/lib/intelligence/keywords";
 import { fold, key, latest, markets, type Sample } from "./engine";
 import { actions, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
+import { outcomes } from "./outcomes";
 import { traffic } from "./traffic";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
@@ -202,7 +203,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   }
   const parsed = actions[action].parse(input),
     id = parsed.appId;
-  const db = action === "workspace" ? snapshot() : writer();
+  const db = action === "workspace" || action === "outcomes" ? snapshot() : writer();
   const { config, ids, cutoffs } = await catalog(db);
   const owned = ids.includes(id);
   if (action === "workspace") {
@@ -223,6 +224,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     return sample;
   }
   if (!owned) throw Error("Portfolio app required");
+  if (action === "outcomes") return outcomes(db, id, cutoffs[id]);
   if (action === "traffic") return traffic(id, cutoffs[id]);
   if (!write || berlinDay() < (cutoffs[id] ?? "")) throw Error("Write disabled");
   const store = writer();

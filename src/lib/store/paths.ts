@@ -76,6 +76,7 @@ export interface AnalyticsDay { day: string; impressions: number; pageViews: num
 }
 export interface RatingPoint {
   day: string; byCountry: Record<string, { avg: number; count: number }>; avg: number; count: number;
+  releaseUTC?: string;
   release?: { version: string; date: string };
 }
 export interface Review {

@@ -54,6 +54,7 @@ export const actions = {
   workspace: z.object({ appId, country, platform }),
   discover: z.object({ country, term, platform }),
   search: z.object({ appId, country, term, platform }),
+  outcomes: z.object({ appId }).strict(),
   traffic: z.object({ appId }),
   watch: z.object({ appId, country, term, enabled: z.boolean() }),
   seeds: z.object({ appId, country, seeds: z.array(seed).max(200) }),
@@ -66,6 +67,7 @@ export type Results = {
   workspace: Workspace;
   discover: Sample;
   search: Sample;
+  outcomes: import("./outcomes").Outcome[];
   traffic: TrafficRow[];
   watch: Workspace["watches"];
   seeds: Workspace["seeds"];
