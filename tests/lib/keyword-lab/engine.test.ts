@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { actions } from "@/lib/keyword-lab/contract";
 import { preview } from "@/lib/keyword-lab/audit";
+import { localePlan } from "@/lib/keyword-lab/locales";
 import {
   bytes,
   csv,
@@ -23,6 +24,15 @@ const listing = {
   keywords: "wood,saw",
   description: "The app calculates waste from sheet sizes.",
 };
+test("validates the lower and upper App Store name limits for localized proposals", () => {
+  for (const name of ["A", " 木 ", "x".repeat(31)]) {
+    expect(issues({ ...listing, name })).toEqual(["Use 2–30 characters for the name."]);
+  }
+  for (const name of ["木材", "x".repeat(30)]) {
+    expect(issues({ ...listing, name })).toEqual([]);
+  }
+});
+
 const top = Array.from({ length: 10 }, (_, i) => ({
   id: String(i),
   name: "Waste Calculator",
@@ -43,6 +53,44 @@ const s: Sample = {
   top,
 };
 afterEach(() => vi.unstubAllGlobals());
+
+test("title rarity measures phrase absence using the actual sample size without estimating demand", () => {
+  const partial = { ...s, top: [top[0], { ...top[1], name: "Wood planner" }, { ...top[2], name: "Wasteland" }] };
+  expect(score(partial, listing, "en-US")).toMatchObject({ titleRarity: 67, exact: 1, titleCount: 3 });
+  expect(score({ ...s, top: [] }, listing, "en-US").titleRarity).toBeNull();
+  expect(score(s, listing, "en-US").titleRarity).toBe(0);
+  expect(score({ ...s, term: "calculator waste" }, listing, "en-US").titleRarity).toBe(100);
+});
+
+test("locale proposals distinguish missing listings, unmeasured terms and sampled absence", () => {
+  const version = { id: "v", version: "1", platform: "IOS", state: "READY_FOR_SALE", listings: [listing] };
+  const rows = localePlan(
+    version,
+    {
+      samples: [s, { ...s, country: "MX", term: "madera", rank: null }, { ...s, country: "DE", term: "madera" }],
+      seeds: [{ country: "US", term: "madera", popularity: 5 }],
+    },
+    [
+      { ...listing, locale: "es-MX", term: "Madera", keywords: "madera,madera" },
+      { ...listing, term: "sheet", keywords: "sheet" },
+    ],
+  );
+  expect(rows).toHaveLength(50);
+  expect(rows.flatMap((r) => r.countries)).toHaveLength(311);
+  const es = rows.find((r) => r.locale === "es-MX")!;
+  expect(es.configured).toBe(false);
+  expect(es.primary).toContain("MX");
+  expect(es.primary).not.toContain("US");
+  expect(es.sampledCountries.sort()).toEqual(["MX", "US"]);
+  expect(es.proposal).toMatchObject({
+    before: null,
+    after: 100,
+    cleanup: { keywords: "madera" },
+    evidence: [{ country: "MX", popularity: null, rank: null, returned: 120 }],
+  });
+  expect(rows.find((r) => r.locale === "en-US")?.proposal).toMatchObject({ before: 0, after: 100, evidence: [] });
+  expect(rows.find((r) => r.locale === "vi")?.keywordBytes).toBeNull();
+});
 
 test("all Apple markets and metadata locales are addressable and scoped", () => {
   expect(new Set(markets.map((m) => m.code)).size).toBe(175);

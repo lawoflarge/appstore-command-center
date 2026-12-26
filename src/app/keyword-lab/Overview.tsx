@@ -1,6 +1,7 @@
 import { useState } from "react";
-import type { App, TrafficRow } from "@/lib/keyword-lab/contract";
-import { fold, markets, type Listing } from "@/lib/keyword-lab/engine";
+import type { App, TrafficRow, Version, Workspace } from "@/lib/keyword-lab/contract";
+import { fold, markets } from "@/lib/keyword-lab/engine";
+import { localePlan } from "@/lib/keyword-lab/locales";
 import { addDays } from "@/lib/dates";
 import { exportCSV, language, Limit, market, num } from "./common";
 import s from "./lab.module.css";
@@ -8,7 +9,8 @@ import s from "./lab.module.css";
 type MarketsProps = {
   busy: boolean;
   country: string;
-  listings?: Listing[];
+  version?: Version;
+  data: Workspace;
   traffic?: TrafficRow[];
   load: () => void;
   changeCountry: (country: string) => void;
@@ -25,7 +27,9 @@ function delta(current: number | null, previous?: number | null) {
   );
 }
 
-export function Markets({ traffic, busy, country, listings, changeCountry, load }: MarketsProps) {
+export function Markets({ traffic, busy, country, version, data, changeCountry, load }: MarketsProps) {
+  const listings = version?.listings;
+  const coverage = version && localePlan(version, data);
   const [query, filter] = useState("");
   const [selected, select] = useState("");
   const [missing, onlyMissing] = useState(false);
@@ -67,6 +71,58 @@ export function Markets({ traffic, busy, country, listings, changeCountry, load 
         </button>
       </div>
       {traffic && !dates.length && <p className={s.alert}>No weekly Search reports available for this period.</p>}
+      {coverage && version && (
+        <div className={s.row}>
+          <div className="flex-1" style={{ minWidth: "min(245px, 100%)" }}>
+            <strong>
+              {coverage.filter((r) => r.configured).length} of {coverage.length} locales configured
+            </strong>
+            <p className={s.muted}>
+              {coverage.filter((r) => !r.configured && r.sampledCountries.length > 0).length} missing locales serve
+              markets with saved searches. A country sample cannot establish the searcher’s language.
+            </p>
+          </div>
+          <button
+            className={s.btn}
+            onClick={() =>
+              exportCSV("locales-" + data.id + "-" + version.platform + "-" + version.version, [
+                [
+                  "App ID",
+                  "Platform",
+                  "Version",
+                  "State",
+                  "Locale",
+                  "Language",
+                  "Storefront",
+                  "Role",
+                  "Configured",
+                  "Keyword bytes",
+                  "Field warnings",
+                  "Saved country sample",
+                ],
+                ...coverage.flatMap((r) =>
+                  r.countries.map((code) => [
+                    data.id,
+                    version.platform,
+                    version.version,
+                    version.state,
+                    r.locale,
+                    language(r.locale),
+                    code,
+                    r.primary.includes(code) ? "Default" : "Additional",
+                    r.configured ? "Yes" : "No",
+                    r.keywordBytes,
+                    r.warnings.join(" "),
+                    r.sampledCountries.includes(code) ? "Yes" : "No",
+                  ]),
+                ),
+              ])
+            }
+          >
+            Export all locale pairs
+          </button>
+        </div>
+      )}
       <div className={s.row}>
         <input
           type="search"

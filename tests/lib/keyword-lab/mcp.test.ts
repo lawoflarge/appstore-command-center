@@ -19,6 +19,7 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
       "discover",
       "markets",
       "optimize",
+      "optimize_locales",
       "outcomes",
       "portfolio",
       "search",
@@ -40,6 +41,13 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     });
     expect(invalidSeeds.isError).toBe(true);
     expect(JSON.stringify(invalidSeeds.content)).toContain("seeds");
+    const copy = { locale: "es-MX", term: "cortes", name: "Sawgrid", subtitle: "Tableros", keywords: "madera" };
+    const duplicate = await client.callTool({
+      name: "optimize_locales",
+      arguments: { appId: "123", proposals: [copy, copy] },
+    });
+    expect(duplicate.isError).toBe(true);
+    expect(JSON.stringify(duplicate.content)).toContain("Duplicate locale");
     const offline = await client.callTool({ name: "portfolio", arguments: {} });
     expect(offline.isError).toBe(true);
     expect(JSON.stringify(offline.content)).not.toMatch(/ASC_|GITHUB_|AUTH_SECRET/);

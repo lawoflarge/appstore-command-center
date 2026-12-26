@@ -69,7 +69,8 @@ export function optimize(copy: Copy, locale: string, candidates: string[] = []) 
 
 export function issues(copy: Copy) {
   const warnings: string[] = [];
-  if (!copy.name.trim() || Array.from(copy.name).length > 30) warnings.push("Use 1–30 characters for the name.");
+  if (Array.from(copy.name.trim()).length < 2 || Array.from(copy.name).length > 30)
+    warnings.push("Use 2–30 characters for the name.");
   if (Array.from(copy.subtitle).length > 30) warnings.push("Shorten the subtitle to 30 characters.");
   if (!split(copy.keywords).length || bytes(copy.keywords) > 100) warnings.push("Use 1–100 UTF-8 bytes for keywords.");
   if (split(copy.keywords).join(",") !== copy.keywords) warnings.push("Use commas without extra spaces.");
@@ -166,7 +167,10 @@ export function score(sample: Sample, copy: Copy, locale: string, popularity?: n
     chance === null || !words.length
       ? null
       : Math.round(chance * (0.6 + (0.4 * Math.max(match, position)) / 100) * (0.7 + 0.3 * demand));
-  return { relevance: match, exact, median, difficulty, priority, chance, confidence };
+  // This is the complement of the title component already used in difficulty.
+  // Expose it separately without weighting it twice in the priority estimate.
+  const titleRarity = words.length && rivals.length ? Math.round((100 * (rivals.length - exact)) / rivals.length) : null;
+  return { relevance: match, exact, titleRarity, titleCount: rivals.length, median, difficulty, priority, chance, confidence };
 }
 export function plan(listing: Listing, seeds: Seed[], samples: Sample[], reviews: string[]) {
   const { locale } = listing;

@@ -67,6 +67,7 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
       popularity,
       locale: local?.locale,
       difficulty: metrics?.difficulty,
+      titleRarity: metrics?.titleRarity,
       priority: local ? metrics?.priority : null,
       chance: local ? metrics?.chance : null,
       relevance: local ? metrics?.relevance : null,
@@ -86,6 +87,7 @@ const columns = {
   rank: "Position",
   priority: "Effectiveness",
   difficulty: "Difficulty",
+  titleRarity: "Title rarity %",
   change: "Change",
   chance: "Chance",
   relevance: "Relevance",
@@ -159,6 +161,7 @@ export default function Rankings({
         position(r.rank),
         r.priority ?? null,
         r.difficulty ?? null,
+        r.titleRarity ?? null,
         r.change,
         r.chance ?? null,
         r.relevance ?? null,
@@ -263,6 +266,9 @@ export default function Rankings({
                     <td className={s.num}>
                       <Gauge value={r.difficulty ?? null} inverse />
                     </td>
+                    <td className={s.num}>
+                      {r.titleRarity == null ? "—" : `${r.titleRarity}% (${r.exact}/${r.sample?.top.length} match)`}
+                    </td>
                     <td className={s.num + " " + ((r.change ?? 0) > 0 ? s.up : (r.change ?? 0) < 0 ? s.down : "")}>
                       {(r.change ?? 0) > 0 ? "+" : ""}
                       {num(r.change)}
@@ -309,6 +315,10 @@ export default function Rankings({
           <li>
             <b>Difficulty</b> weighs title matches and median rating count across the top ten. Lower is easier. Coverage
             reflects how many results supplied rating counts.
+          </li>
+          <li>
+            <b>Title rarity</b> is the percentage of sampled titles without the exact phrase, including your own title
+            if it appears. The fraction counts matches among up to ten titles. A rare phrase may have little demand.
           </li>
           <li>
             <b>Relevance</b> measures word overlap with your selected title, subtitle and keywords. Other storefronts
