@@ -105,7 +105,18 @@ describe("country Search evidence", () => {
     add("last", "firsts", "2024-04-01", firsts.replaceAll(monday, "2024-03-31"), "DAILY");
     add("correction", "firsts", friday, file("Download Type", [monday, "GB", "Auto-update", "9"]), "DAILY");
     const complete = await traffic("123", monday);
-    expect(complete.find((r) => r.country === "GB")).toMatchObject({ downloads: 24, listDownloads: 18 });
+    expect(complete.find((r) => r.country === "GB")).toMatchObject({ downloads: 28, listDownloads: 21 });
+    add(
+      "later",
+      "firsts",
+      "2024-04-06",
+      file("Download Type", [monday, "GB", "First-time download", "1,200", "Product page", "App referrer"]),
+      "DAILY",
+    );
+    expect((await traffic("123", monday)).find((r) => r.country === "GB")).toMatchObject({
+      downloads: 24,
+      listDownloads: 18,
+    });
   });
 
   it("discards tied revisions and malformed rows without losing independent Discovery counts", async () => {

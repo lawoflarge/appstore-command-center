@@ -173,7 +173,7 @@ async function workspace(
 
 export function toggle(config: Config, appId: string, country: string, term: string, enabled: boolean) {
   const before = config.apps[appId] ?? { hidden: false, archived: false, keywords: [] };
-  const keywords = before.keywords.filter((w) => key(w) !== key({ country, term }));
+  const keywords = keywordWatches(before.keywords).filter((w) => key(w) !== key({ country, term }));
   if (enabled) keywords.push({ country: country.toLowerCase(), term });
   return { ...config, apps: { ...config.apps, [appId]: { ...before, keywords } } };
 }

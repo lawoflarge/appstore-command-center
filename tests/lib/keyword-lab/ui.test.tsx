@@ -93,6 +93,14 @@ test("market scope, comparison, new query, private draft, and country drilldown"
   click("Optimize");
   fireEvent.change(screen.getByLabelText(/Keywords ·/), { target: { value: "saw,cut" } });
   expect(screen.getByText("Search terms affected")).toBeTruthy();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const a = document.createElement("a");
+  a.href = "/aso";
+  document.body.append(a);
+  expect(fireEvent.click(a)).toBe(false);
+  expect(confirm).toHaveBeenCalledOnce();
+  confirm.mockRestore();
+  a.remove();
   click("Save draft");
   await waitFor(() =>
     expect(calls.at(-1)).toMatchObject({
@@ -106,4 +114,39 @@ test("market scope, comparison, new query, private draft, and country drilldown"
   expect(await screen.findByText(/No weekly Search reports/)).toBeTruthy();
   click("Portfolio");
   expect(screen.getByText("Portfolio search performance")).toBeTruthy();
+});
+
+test("failed metadata stays unknown even if traffic is available", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, versions: [], metadataError: true } }));
+  render(<Lab apps={[app]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Markets" }));
+  expect(screen.getByRole("button", { name: "Missing languages" })).toBeDisabled();
+  expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Covered")).toBeNull();
+});
+
+test("public competitor lookup uses the selected result country", async () => {
+  const queries: { appId: string; country: string }[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    queries.push(JSON.parse(String(init.body)).input);
+    return Response.json({ data: w });
+  });
+  const modal = HTMLDialogElement.prototype;
+  const { showModal, close } = modal;
+  modal.showModal = function () {
+    this.open = true;
+  };
+  modal.close = function () {
+    this.open = false;
+  };
+  try {
+    render(<Lab apps={[app]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "All markets" }));
+    fireEvent.click(screen.getByText("bois"));
+    fireEvent.click(screen.getByText("Wood planner"));
+    await waitFor(() => expect(queries.at(-1)).toMatchObject({ appId: "1", country: "FR" }));
+  } finally {
+    cleanup();
+    Object.assign(modal, { showModal, close });
+  }
 });

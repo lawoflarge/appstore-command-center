@@ -8,7 +8,7 @@ import s from "./lab.module.css";
 type MarketsProps = {
   busy: boolean;
   country: string;
-  listings: Listing[];
+  listings?: Listing[];
   traffic?: TrafficRow[];
   load: () => void;
   changeCountry: (country: string) => void;
@@ -35,18 +35,18 @@ export function Markets({ traffic, busy, country, listings, changeCountry, load 
     .reverse();
   const day = dates.includes(selected) ? selected : dates[0];
   const previous = day ? addDays(day, -7) : "";
-  const configured = new Set(listings.map((r) => r.locale));
+  const configured = new Set(listings?.map((r) => r.locale));
   const rows = markets
     .map((m) => ({
       ...m,
       current: traffic?.find((r) => r.country === m.code && r.day === day),
       previous: traffic?.find((r) => r.country === m.code && r.day === previous),
-      gaps: m.locales.filter((l) => !configured.has(l)),
+      gaps: listings ? m.locales.filter((l) => !configured.has(l)) : null,
     }))
     .filter(
       (m) =>
         fold(m.name + " " + m.code + " " + m.locales.map(language).join(" ")).includes(fold(query)) &&
-        (!missing || m.gaps.length),
+        (!missing || !m.gaps || m.gaps.length),
     )
     .sort(
       (a, b) =>
@@ -88,7 +88,12 @@ export function Markets({ traffic, busy, country, listings, changeCountry, load 
             </select>
           </div>
         )}
-        <button className={s.chip} aria-pressed={missing} onClick={() => onlyMissing(!missing)}>
+        <button
+          className={s.chip}
+          disabled={!listings}
+          aria-pressed={!!listings && missing}
+          onClick={() => onlyMissing(!missing)}
+        >
           Missing languages
         </button>
         <button
@@ -110,7 +115,7 @@ export function Markets({ traffic, busy, country, listings, changeCountry, load 
               ...rows.map((m) => [
                 m.name,
                 m.code,
-                m.gaps.join(", "),
+                m.gaps?.join(", ") ?? "Unknown",
                 day ?? null,
                 m.current?.impressions ?? null,
                 m.current?.productViews ?? null,
@@ -163,7 +168,7 @@ export function Markets({ traffic, busy, country, listings, changeCountry, load 
                     <td>{delta(m.current?.downloads ?? null, m.previous?.downloads)}</td>
                     <td>{num(m.current?.listDownloads)}</td>
                     <td style={{ whiteSpace: "normal", minWidth: 160 }}>
-                      {m.gaps.map(language).join(", ") || "Covered"}
+                      {m.gaps ? m.gaps.map(language).join(", ") || "Covered" : "Unknown"}
                     </td>
                   </tr>
                 ))}

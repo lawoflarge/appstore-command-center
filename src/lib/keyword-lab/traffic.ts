@@ -3,7 +3,7 @@ import { ascGetAllPages } from "@/lib/asc/client";
 import { ascKeyFromEnv } from "@/lib/asc/jwt";
 import { isCalendarDay, onOrAfter } from "@/lib/countFrom";
 import { addDays, dayRange, ymd } from "@/lib/dates";
-import { splitLine } from "@/lib/sources/analytics";
+import { parseLine, parseCount } from "@/lib/sources/analytics";
 import { download } from "@/lib/sources/weekly-referrals";
 import markets from "./markets.json";
 
@@ -37,33 +37,35 @@ function readSegment(
   metric: Metric,
   granularity: Granularity,
   periods: Periods,
+  positive: Set<string>,
 ) {
   const [header, ...lines] = text.replace(/^\uFEFF/, "").split(/\r?\n/);
-  const fields = splitLine(header, "\t");
+  const { cells: fields, valid: validHeader } = parseLine(header, "\t");
   const kind = metric === "downloads" ? "Download Type" : "Event";
   const cols = ["Date", "App Apple Identifier", "Territory", "Source Type", "Page Type", kind, "Counts"].map((name) =>
     fields.indexOf(name),
   );
-  if (cols.includes(-1) || new Set(fields).size !== fields.length) throw Error("Invalid search columns");
+  if (!validHeader || cols.includes(-1) || new Set(fields).size !== fields.length)
+    throw Error("Invalid search columns");
   for (const line of lines) {
     if (!line) continue;
-    const values = splitLine(line, "\t");
+    const { cells: values, valid } = parseLine(line, "\t");
     const [day, product, country, source, page, type, raw] = cols.map((i) => values[i]);
-    const n = Number(raw);
+    const n = parseCount(raw);
     if (
-      line.split('"').length % 2 !== 1 ||
+      !valid ||
+      !type?.trim() ||
       values.length !== fields.length ||
       product !== appId ||
       !isCalendarDay(day) ||
       day >= processed ||
-      !/^\d+$/.test(raw) ||
-      !Number.isSafeInteger(n) ||
+      n === undefined ||
       (granularity === "WEEKLY" && (new Date(day).getUTCDay() !== 1 || addDays(day, 6) >= processed))
     ) {
       throw Error("Invalid search report");
     }
-    // A replacement period containing only updates or other sources supersedes
-    // earlier Search counts too. Never synthesize a period from an empty file.
+    // Check for a positive delivery across ALL sources before filtering by country.
+    if (metric === "downloads" && type === "First-time download" && n > 0) positive.add(day);
     const totals: Totals = periods.get(day) ?? new Map();
     periods.set(day, totals);
     if (source !== "App Store search" || !countries.has(country)) continue;
@@ -100,7 +102,7 @@ async function snapshots(
   const first = addDays(oldest, granularity === "WEEKLY" ? 7 : 1);
   const pending = instances.filter((r) => r.attributes.processingDate >= first);
   if (pending.length > (granularity === "WEEKLY" ? 8 : 35)) throw Error("Unexpected report count");
-  const batches: { processed: string; periods: Periods }[] = [];
+  const batches: { processed: string; periods: Periods; positive: Set<string> }[] = [];
   // Bound concurrency and validate whole segments before accepting a snapshot.
   await Promise.all(
     Array.from({ length: 4 }, async () => {
@@ -116,17 +118,21 @@ async function snapshots(
         }
         const processed: string = instance.attributes.processingDate;
         const periods: Periods = new Map();
+        const positive = new Set<string>();
         for (const s of segments) {
-          readSegment(await download(s.attributes), appId, processed, metric, granularity, periods);
+          readSegment(await download(s.attributes), appId, processed, metric, granularity, periods, positive);
         }
-        batches.push({ processed, periods });
+        batches.push({ processed, periods, positive });
       }
     }),
   );
   const latest: Periods = new Map();
   const seen = new Map<string, string>();
-  for (const { processed, periods } of batches.sort((a, b) => b.processed.localeCompare(a.processed))) {
+  // Match parseAnalyticsGroups. An aged daily report can retain only updates.
+  const hasFirsts = new Set(batches.flatMap((b) => [...b.positive]));
+  for (const { processed, periods, positive } of batches.sort((a, b) => b.processed.localeCompare(a.processed))) {
     for (const [day, totals] of periods) {
+      if (granularity === "DAILY" && hasFirsts.has(day) && !positive.has(day)) continue;
       if (!seen.has(day)) {
         seen.set(day, processed);
         latest.set(day, totals);

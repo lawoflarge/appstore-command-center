@@ -57,14 +57,35 @@ export default function Lab({ apps }: { apps: App[] }) {
       e.preventDefault();
       e.returnValue = true;
     };
+    const linkGuard = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      const a = e.target instanceof Element ? e.target.closest("a") : null;
+      if (
+        !a ||
+        a.target === "_blank" ||
+        a.hasAttribute("download") ||
+        a.origin !== location.origin ||
+        a.pathname === location.pathname
+      )
+        return;
+      if (!window.confirm("Discard your unsaved metadata edits?")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener("click", linkGuard, true);
     window.addEventListener("beforeunload", guard);
-    return () => window.removeEventListener("beforeunload", guard);
+    return () => {
+      document.removeEventListener("click", linkGuard, true);
+      window.removeEventListener("beforeunload", guard);
+    };
   }, [dirty]);
-  function selectApp(value: string) {
+  function selectApp(value: string, store = country) {
     if (value !== id)
       change(() => {
         setData(undefined);
         setId(value);
+        setCountry(store);
       });
     setDiscover(false);
   }
@@ -252,7 +273,7 @@ type WorkProps = {
   apps: App[];
   country: string;
   platform: Platform;
-  selectApp: (id: string) => void;
+  selectApp: (id: string, store?: string) => void;
   changeCountry: (country: string) => void;
   busy: boolean;
   setBusy: (value: boolean) => void;
@@ -424,7 +445,7 @@ function Workbench({
             {[...store.locales, ...Object.keys(languages).filter((l) => !store.locales.includes(l))].map((l) => (
               <option value={l} key={l}>
                 {language(l)}
-                {listings.some((r) => r.locale === l) ? "" : " · Missing"}
+                {listings.some((r) => r.locale === l) ? "" : data.external || !version ? " · Unknown" : " · Missing"}
                 {store.locales.includes(l) ? " · Local" : ""}
               </option>
             ))}
@@ -442,8 +463,10 @@ function Workbench({
           before leaving this app.
         </p>
       )}
-      {data.metadataError ? (
+      {data.metadataError || !version ? (
         <p className={s.alert}>Metadata unavailable. You can still compare storefront positions and competition.</p>
+      ) : !listing && data.external ? (
+        <p className={s.note}>Public metadata for this language is unknown.</p>
       ) : !listing ? (
         <p className={s.note}>
           No {language(locale)} listing for this version. Choose another language or start a draft.
@@ -526,7 +549,8 @@ function Workbench({
       )}
       {tab === "Markets" && (
         <Markets
-          {...{ traffic, busy, country, listings, changeCountry }}
+          {...{ traffic, busy, country, changeCountry }}
+          listings={version?.listings}
           load={() =>
             update(async () => {
               setTraffic(await request("traffic", { appId: data.id }));

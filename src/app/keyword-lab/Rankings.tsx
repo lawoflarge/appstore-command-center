@@ -17,7 +17,7 @@ type Scope = {
 type Props = Scope & {
   busy: boolean;
   platform: Platform;
-  selectApp: (id: string) => void;
+  selectApp: (id: string, store?: string) => void;
   setCompare: (on: boolean) => void;
   run: (items: Query[]) => void;
   toggleWatch: (q: Query) => void;
@@ -387,7 +387,7 @@ export default function Rankings({
                             className={s.link}
                             onClick={() => {
                               setSelected("");
-                              selectApp(app.id);
+                              selectApp(app.id, focus.country);
                             }}
                           >
                             {app.name}
