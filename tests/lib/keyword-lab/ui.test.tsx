@@ -2,6 +2,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import Lab from "@/app/keyword-lab/Lab";
+import * as common from "@/app/keyword-lab/common";
 import type { Workspace } from "@/lib/keyword-lab/contract";
 vi.mock("@/app/keyword-lab/lab.module.css", () => ({ default: {} }));
 
@@ -142,12 +143,35 @@ test("editing a listing flags lost word coverage across its other storefronts", 
   fireEvent.click(screen.getByRole("button", { name: "Optimize" }));
   const keywords = screen.getByLabelText(/Keywords ·/);
   fireEvent.change(keywords, { target: { value: "wood" } });
-  const warning = within(screen.getByRole("region", { name: "Ranked searches losing word coverage" }));
+  const warning = within(screen.getByRole("region", { name: "Ranked searches to review" }));
   expect(warning.getByText("wood saw")).toBeTruthy();
   expect(warning.getByText(/JP · #3/)).toBeTruthy();
   expect(warning.queryByText(/DE · #2/)).toBeNull();
   fireEvent.change(keywords, { target: { value: "wood,saw" } });
-  expect(screen.queryByRole("region", { name: "Ranked searches losing word coverage" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Ranked searches to review" })).toBeNull();
+});
+
+test("a split phrase is flagged even if the draft keeps every word", async () => {
+  const samples = [{ ...sample, country: "JP", term: "panel planner", rank: 4 }];
+  vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, samples } }));
+  render(<Lab apps={[app]} />);
+  await screen.findByRole("table", { name: "Keyword rankings" });
+  fireEvent.click(screen.getByRole("button", { name: "Optimize" }));
+  fireEvent.change(screen.getByLabelText(/Subtitle ·/), { target: { value: "Planner for every panel" } });
+  const warning = within(screen.getByRole("region", { name: "Ranked searches to review" }));
+  expect(warning.getByText("panel planner")).toBeTruthy();
+  expect(warning.getByText(/JP · #4/)).toBeTruthy();
+  expect(warning.getByText(/Phrase removed from subtitle/)).toBeTruthy();
+  expect(warning.queryByText(/100% → 100%/)).toBeNull();
+  const exportRows = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => exportRows.mockRestore());
+  fireEvent.click(warning.getByRole("button", { name: /Export affected searches/ }));
+  expect(exportRows).toHaveBeenCalledWith("ranked-searches-en-US", [
+    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC", "Phrase removed from"],
+    ["en-US", "JP", "panel planner", 4, 100, 100, sample.checkedAt, "subtitle"],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Restore listing" }));
+  expect(screen.queryByRole("region", { name: "Ranked searches to review" })).toBeNull();
 });
 
 function mockDialog() {

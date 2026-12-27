@@ -32,12 +32,24 @@ export const split = (s: string) =>
 export const key = (s: Pick<KeywordRank, "country" | "term">) => s.country.toUpperCase() + "|" + fold(s.term);
 
 const segmenters = new Map<string, Intl.Segmenter>();
-export function tokens(text: string, locale: string) {
+function segments(text: string, locale: string) {
   const seg = segmenters.get(locale) ?? new Intl.Segmenter(locale, { granularity: "word" });
   segmenters.set(locale, seg);
-  return Array.from(seg.segment(fold(text)))
+  return Array.from(seg.segment(fold(text)));
+}
+
+export function tokens(text: string, locale: string) {
+  return segments(text, locale)
     .filter((s) => s.isWordLike)
     .map((s) => s.segment);
+}
+
+// Keep field boundaries. A name ending in "cut" and a subtitle starting
+// with "list" do not display the phrase "cut list" in either field.
+export function containsPhrase(field: string, words: string[], locale: string, contiguous = false) {
+  if (!words.length) return false;
+  const parts = contiguous ? segments(field, locale).map((s) => s.segment) : tokens(field, locale);
+  return parts.some((_, i) => words.every((word, j) => parts[i + j] === word));
 }
 
 export function optimize(copy: Copy, locale: string, candidates: string[] = []) {
@@ -51,7 +63,13 @@ export function optimize(copy: Copy, locale: string, candidates: string[] = []) 
   for (const [i, term] of [...original, ...candidates].entries()) {
     const words = tokens(term, locale);
     const extra = i >= original.length;
-    if (!words.length || seen.has(fold(term)) || words.every((w) => occupied.has(w))) {
+    // Segmenters can split a single written compound into several words.
+    // Preserve a distinct original such as 脈拍計 even if 脈拍 and 計 occur separately.
+    const compound = !extra && words.length > 1 && /^[\p{L}\p{M}\p{N}]+$/u.test(term);
+    const covered = compound
+      ? [copy.name, copy.subtitle, ...kept].some((field) => containsPhrase(field, words, locale, true))
+      : words.every((w) => occupied.has(w));
+    if (!words.length || seen.has(fold(term)) || covered) {
       if (!extra) removed.push(term);
       continue;
     }
@@ -148,9 +166,7 @@ export function score(sample: Sample, copy: Copy, locale: string, popularity?: n
   const words = tokens(sample.term, locale);
   // Difficulty is market-wide. Keep the same top ten for every app.
   const rivals = sample.top;
-  const exact = rivals.filter((r) =>
-    (" " + tokens(r.name, locale).join(" ") + " ").includes(" " + words.join(" ") + " "),
-  ).length;
+  const exact = rivals.filter((r) => containsPhrase(r.name, words, locale)).length;
   const counts = rivals.flatMap((r) => (r.ratings === null ? [] : [r.ratings])).sort((a, b) => a - b);
   const mid = Math.floor(counts.length / 2);
   const median = counts.length ? (counts[mid] + counts[Math.floor((counts.length - 1) / 2)]) / 2 : null;
@@ -206,7 +222,8 @@ export function csv(rows: (string | number | null)[][]) {
       row
         .map((v) => {
           const s = String(v ?? "");
-          return '"' + (/^[\s\uFEFF]*[=+@-]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"';
+          const prefix = /^[\s\uFEFF]*[=+@-]/.test(s.normalize("NFKC")) ? "'" : "";
+          return '"' + prefix + s.replace(/"/g, '""') + '"';
         })
         .join(","),
     )
