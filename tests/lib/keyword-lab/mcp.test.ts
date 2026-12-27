@@ -48,6 +48,14 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     });
     expect(duplicate.isError).toBe(true);
     expect(JSON.stringify(duplicate.content)).toContain("Duplicate locale");
+    for (const alternatives of [[" CORTES "], ["panel", "Panel"], ["a", "b", "c", "d", "e"]]) {
+      const badQueries = await client.callTool({
+        name: "optimize_locales",
+        arguments: { appId: "123", proposals: [{ ...copy, alternatives }] },
+      });
+      expect(badQueries.isError).toBe(true);
+      expect(JSON.stringify(badQueries.content)).toContain(alternatives.length > 4 ? "alternatives" : "Duplicate query");
+    }
     const offline = await client.callTool({ name: "portfolio", arguments: {} });
     expect(offline.isError).toBe(true);
     expect(JSON.stringify(offline.content)).not.toMatch(/ASC_|GITHUB_|AUTH_SECRET/);

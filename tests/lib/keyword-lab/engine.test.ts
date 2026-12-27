@@ -92,6 +92,52 @@ test("locale proposals distinguish missing listings, unmeasured terms and sample
   expect(rows.find((r) => r.locale === "vi")?.keywordBytes).toBeNull();
 });
 
+test("locale alternatives keep empty, missing and unranked evidence separate in each supported store", () => {
+  const version = { id: "v", version: "1", platform: "IOS", state: "READY_FOR_SALE", listings: [listing] };
+  const samples = [
+    { ...s, country: "JP", term: "Wood saw" },
+    { ...s, country: "US", term: "wood saw", rank: null },
+    { ...s, country: "US", term: "sheet", rank: null, returned: 0, top: [] },
+    { ...s, country: "DE", term: "sheet" },
+    { ...s, country: "US", term: "sheet", checkedAt: "2025-12-01T10:00:00Z" },
+  ];
+  const [us] = localePlan(
+    version,
+    { samples, seeds: [{ country: "JP", term: "wood saw", popularity: 3 }] },
+    [{ ...listing, term: "waste", keywords: "sheet,wood", alternatives: ["wood saw", "sheet", "cut list"] }],
+  ).filter((r) => r.locale === "en-US");
+  expect(us.proposal?.alternatives).toMatchObject([
+    {
+      term: "wood saw",
+      before: 100,
+      after: 50,
+      evidence: [
+        { country: "JP", rank: 14, popularity: 3, result: "ranked" },
+        { country: "US", rank: null, popularity: null, result: "outside_sample" },
+      ],
+    },
+    { term: "sheet", before: 0, after: 100, evidence: [{ country: "US", result: "empty", priority: null }] },
+    { term: "cut list", evidence: [] },
+  ]);
+  expect(us.proposal?.reducedCoverage).toEqual([
+    { country: "JP", term: "Wood saw", rank: 14, before: 100, after: 50, checkedAt: s.checkedAt },
+  ]);
+});
+
+test("coverage warnings include other ranked queries but ignore stale and unrelated markets", () => {
+  const version = { id: "v", version: "1", platform: "IOS", state: "READY_FOR_SALE", listings: [listing] };
+  const samples = [
+    { ...s, term: "saw", rank: 3 },
+    { ...s, term: "wood", country: "JP", rank: 1 },
+    { ...s, term: "wood", country: "DE", rank: 2 },
+    { ...s, term: "SAW", rank: null, checkedAt: "2026-01-02T10:00:00Z" },
+  ];
+  const rows = localePlan(version, { samples, seeds: [] }, [{ ...listing, term: "panel", keywords: "sheet" }]);
+  expect(rows.find((r) => r.locale === "en-US")?.proposal?.reducedCoverage).toEqual([
+    { country: "JP", term: "wood", rank: 1, before: 100, after: 0, checkedAt: s.checkedAt },
+  ]);
+});
+
 test("all Apple markets and metadata locales are addressable and scoped", () => {
   expect(new Set(markets.map((m) => m.code)).size).toBe(175);
   expect(new Set(markets.map((m) => m.territory)).size).toBe(175);

@@ -1,4 +1,5 @@
 import { preview } from "@/lib/keyword-lab/audit";
+import { reducedCoverage } from "@/lib/keyword-lab/locales";
 import { useState } from "react";
 import type { Draft } from "@/lib/keyword-lab/contract";
 import {
@@ -408,6 +409,7 @@ export function Competitors({
 }
 
 type EditProps = {
+  samples: Sample[];
   draft: Copy;
   edit: (value: Copy) => void;
   listing?: Listing;
@@ -418,9 +420,10 @@ type EditProps = {
   canSave: boolean;
   save: () => void;
 };
-export function Editor({ draft, edit, listing, locale, research, busy, saved, canSave, save }: EditProps) {
+export function Editor({ draft, edit, listing, locale, research, busy, saved, canSave, save, samples }: EditProps) {
   const alerts = issues(draft);
   const original = listing ?? blank;
+  const losses = listing ? reducedCoverage(listing, draft, samples) : [];
   const proposal = optimize(draft, locale, research.candidates);
   const changes = preview(draft, research.ranked, locale).filter((c) => c.before !== c.after);
   const items = research.suggestions
@@ -523,6 +526,31 @@ export function Editor({ draft, edit, listing, locale, research, busy, saved, ca
           )}
         </div>
         <div className={s.stack}>
+          {losses.length > 0 && (
+            <section aria-label="Ranked searches losing word coverage" className={s.alert}>
+              <h3>Ranked searches losing word coverage</h3>
+              <p>
+                This draft covers fewer words in these searches across stores that support this language. Apple does
+                not identify which language drove a position.
+              </p>
+              {losses.slice(0, 5).map((r) => (
+                <p key={r.country + "|" + r.term}>
+                  <bdi>{r.term}</bdi> · {r.country} · #{r.rank} · {r.before}% → {r.after}%
+                </p>
+              ))}
+              <button
+                className={s.btn}
+                onClick={() =>
+                  exportCSV("ranked-searches-" + locale, [
+                    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC"],
+                    ...losses.map((r) => [locale, r.country, r.term, r.rank, r.before, r.after, r.checkedAt]),
+                  ])
+                }
+              >
+                Export affected searches ({losses.length})
+              </button>
+            </section>
+          )}
           {changes.length > 0 && (
             <div>
               <h3>Search terms affected</h3>

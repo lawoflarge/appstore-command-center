@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import Lab from "@/app/keyword-lab/Lab";
 import type { Workspace } from "@/lib/keyword-lab/contract";
@@ -130,12 +130,27 @@ test("failed metadata stays unknown even if traffic is available", async () => {
   expect(screen.queryByText("Covered")).toBeNull();
 });
 
-test("public competitor lookup uses the selected result country", async () => {
-  const queries: { appId: string; country: string }[] = [];
-  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
-    queries.push(JSON.parse(String(init.body)).input);
-    return Response.json({ data: w });
-  });
+test("editing a listing flags lost word coverage across its other storefronts", async () => {
+  const samples = [
+    sample,
+    { ...sample, country: "JP", term: "wood saw", rank: 3 },
+    { ...sample, country: "DE", term: "wood saw", rank: 2 },
+  ];
+  vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, samples } }));
+  render(<Lab apps={[app]} />);
+  await screen.findByRole("table", { name: "Keyword rankings" });
+  fireEvent.click(screen.getByRole("button", { name: "Optimize" }));
+  const keywords = screen.getByLabelText(/Keywords ·/);
+  fireEvent.change(keywords, { target: { value: "wood" } });
+  const warning = within(screen.getByRole("region", { name: "Ranked searches losing word coverage" }));
+  expect(warning.getByText("wood saw")).toBeTruthy();
+  expect(warning.getByText(/JP · #3/)).toBeTruthy();
+  expect(warning.queryByText(/DE · #2/)).toBeNull();
+  fireEvent.change(keywords, { target: { value: "wood,saw" } });
+  expect(screen.queryByRole("region", { name: "Ranked searches losing word coverage" })).toBeNull();
+});
+
+function mockDialog() {
   const modal = HTMLDialogElement.prototype;
   const { showModal, close } = modal;
   modal.showModal = function () {
@@ -144,14 +159,52 @@ test("public competitor lookup uses the selected result country", async () => {
   modal.close = function () {
     this.open = false;
   };
-  try {
-    render(<Lab apps={[app]} />);
-    fireEvent.click(await screen.findByRole("button", { name: "All markets" }));
-    fireEvent.click(screen.getByText("bois"));
-    fireEvent.click(screen.getByText("Wood planner"));
-    await waitFor(() => expect(queries.at(-1)).toMatchObject({ appId: "1", country: "FR" }));
-  } finally {
-    cleanup();
+  onTestFinished(() => {
     Object.assign(modal, { showModal, close });
-  }
+  });
+}
+
+test("a zero-result catalog response is distinct from an app missing in returned results", async () => {
+  mockDialog();
+  const samples = [
+    { ...sample, term: "empty", rank: null, returned: 0, top: [] },
+    { ...sample, term: "unranked", rank: null },
+    { ...sample, term: "later", rank: null, returned: 0, top: [] },
+  ];
+  const history = [
+    { country: "US", term: "later", rank: 6, returned: 48, day: "2026-01-04" },
+    { country: "US", term: "empty", rank: null, returned: 0, day: "2026-01-02" },
+  ];
+  vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, samples, history } }));
+  render(<Lab apps={[app]} />);
+  const table = within(await screen.findByRole("table", { name: "Keyword rankings" }));
+  expect(table.getByText("No results")).toBeTruthy();
+  expect(table.getByText("Outside sample")).toBeTruthy();
+  expect(table.getByText("#6")).toBeTruthy();
+  expect(table.getByText("48")).toBeTruthy();
+  fireEvent.click(table.getByText("later"));
+  expect(screen.getByText(/0 results returned/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.change(screen.getByLabelText("Filter by opportunity"), { target: { value: "empty" } });
+  expect(table.getByText("empty")).toBeTruthy();
+  expect(table.queryByText("unranked")).toBeNull();
+  expect(table.queryByText("later")).toBeNull();
+  fireEvent.click(table.getByText("empty"));
+  expect(screen.getByText(/2 observed days/)).toBeTruthy();
+  expect(screen.getAllByText("No results").length).toBeGreaterThan(1);
+  expect(screen.queryByText("Outside sample")).toBeNull();
+});
+
+test("public competitor lookup uses the selected result country", async () => {
+  const queries: { appId: string; country: string }[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    queries.push(JSON.parse(String(init.body)).input);
+    return Response.json({ data: w });
+  });
+  mockDialog();
+  render(<Lab apps={[app]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "All markets" }));
+  fireEvent.click(screen.getByText("bois"));
+  fireEvent.click(screen.getByText("Wood planner"));
+  await waitFor(() => expect(queries.at(-1)).toMatchObject({ appId: "1", country: "FR" }));
 });

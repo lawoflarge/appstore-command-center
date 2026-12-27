@@ -1,7 +1,22 @@
 import type { Version, Workspace } from "./contract";
-import { bytes, fold, issues, languages, latest, markets, optimize, relevance, score, type Copy } from "./engine";
+import { bytes, fold, issues, languages, latest, markets, optimize, relevance, score, type Copy, type Listing } from "./engine";
 
-type Proposal = Copy & { locale: string; term: string };
+type Proposal = Copy & { locale: string; term: string; alternatives?: string[] };
+
+// A ranked country is evidence for the query. It does not identify which
+// display language or word caused the result.
+export function reducedCoverage(listing: Listing, draft: Copy, samples: Workspace["samples"]) {
+  const { locale } = listing;
+  const countries = new Set(markets.filter((m) => m.locales.includes(locale)).map((m) => m.code));
+  return latest(samples)
+    .flatMap(({ term, country, rank, checkedAt }) => {
+      if (rank == null || !countries.has(country)) return [];
+      const before = relevance(term, listing, locale);
+      const after = relevance(term, draft, locale);
+      return after < before ? [{ country, term, rank, before, after, checkedAt }] : [];
+    })
+    .sort((a, b) => a.rank - b.rank || a.country.localeCompare(b.country) || a.term.localeCompare(b.term));
+}
 
 // Evaluate every supported pair against a single app snapshot. A country
 // sample is evidence for its exact query only, even in multilingual stores.
@@ -11,27 +26,27 @@ export function localePlan(version: Version, data: Pick<Workspace, "samples" | "
     const listing = version.listings.find((item) => item.locale === locale);
     const input = proposals.find((item) => item.locale === locale);
     const copy = input ?? listing;
-    const term = input?.term;
     const countries = markets.filter((m) => m.locales.includes(locale));
     const relevant = samples.filter((s) => countries.some((m) => m.code === s.country));
-    const evidence =
-      term && input
-        ? relevant
-            .filter((s) => fold(s.term) === fold(term))
-            .map((s) => {
-              const popularity = data.seeds.find(
-                (t) => t.country === s.country && fold(t.term) === fold(s.term),
-              )?.popularity;
-              return {
-                country: s.country,
-                checkedAt: s.checkedAt,
-                rank: s.rank,
-                returned: s.returned,
-                popularity: popularity ?? null,
-                ...score(s, input, locale, popularity),
-              };
-            })
-        : [];
+    const evaluate = (term: string, draft: Copy) => ({
+      term,
+      before: listing ? relevance(term, listing, locale) : null,
+      after: relevance(term, draft, locale),
+      evidence: relevant
+        .filter((s) => fold(s.term) === fold(term))
+        .map((s) => {
+          const popularity = data.seeds.find((t) => t.country === s.country && fold(t.term) === fold(s.term))?.popularity;
+          return {
+            country: s.country,
+            checkedAt: s.checkedAt,
+            rank: s.rank,
+            returned: s.returned,
+            result: s.returned === 0 ? "empty" : s.rank == null ? "outside_sample" : "ranked",
+            popularity: popularity ?? null,
+            ...score(s, draft, locale, popularity),
+          };
+        }),
+    });
     return {
       locale,
       configured: Boolean(listing),
@@ -41,11 +56,10 @@ export function localePlan(version: Version, data: Pick<Workspace, "samples" | "
       warnings: copy ? issues(copy) : [],
       keywordBytes: copy ? bytes(copy.keywords) : null,
       proposal: input && {
-        term: input.term,
-        before: listing ? relevance(input.term, listing, locale) : null,
-        after: relevance(input.term, input, locale),
+        ...evaluate(input.term, input),
+        alternatives: (input.alternatives ?? []).map((query) => evaluate(query, input)),
+        reducedCoverage: listing ? reducedCoverage(listing, input, relevant) : [],
         cleanup: optimize(input, locale),
-        evidence,
       },
     };
   });

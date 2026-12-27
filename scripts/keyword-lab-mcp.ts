@@ -207,13 +207,21 @@ server.registerTool(
   "optimize_locales",
   {
     description:
-      "Check existing and missing locales using one owned version. Optionally compare up to 50 proposed listings, one per locale. Term fit is lexical. Only exact saved market queries provide rank evidence. No live searches or writes.",
+      "Check up to 50 proposed listings for one owned version. Compare one query and up to four alternatives per locale. See ranked queries losing word coverage across supported stores. Only exact saved queries provide evidence. No live searches or writes.",
     inputSchema: actions.workspace
       .omit({ country: true })
       .extend({
         versionId,
         proposals: z
-          .array(copy.extend({ locale, term }).strict())
+          .array(
+            copy
+              .extend({ locale, term, alternatives: z.array(term).max(4).optional() })
+              .strict()
+              .refine(({ term, alternatives = [] }) => {
+                const queries = [term, ...alternatives];
+                return new Set(queries.map(fold)).size === queries.length;
+              }, "Duplicate query"),
+          )
           .max(Object.keys(languages).length)
           .refine((rows) => new Set(rows.map((row) => row.locale)).size === rows.length, "Duplicate locale")
           .default([]),

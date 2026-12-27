@@ -536,6 +536,7 @@ function Workbench({
       {tab === "Optimize" && (
         <Editor
           {...{ draft, edit, listing, locale, research, busy, saved }}
+          samples={data.external ? [] : data.samples}
           canSave={Boolean(version && !data.external)}
           save={() =>
             update(async () => {
