@@ -148,9 +148,12 @@ async function workspace(
     .map((r) => ({ ...r, country: r.country.toUpperCase() }));
   const checked = onOrAfter(samples.flat(), from).filter((s) => s.day <= today);
   const merged = mergeSamples(scheduled, checked);
-  const positions = new Map<string, KeywordRank>();
-  for (const { day, term, country, rank } of [...records, ...merged]) {
-    positions.set(day + key({ term, country }), { day, term, country, rank });
+  const positions = new Map<string, Workspace["history"][number]>();
+  for (const row of [...records, ...merged]) {
+    const { day, term, country, rank } = row;
+    const point: Workspace["history"][number] = { day, term, country, rank };
+    if ("returned" in row && typeof row.returned === "number") point.returned = row.returned;
+    positions.set(day + key(row), point);
   }
   return {
     id,

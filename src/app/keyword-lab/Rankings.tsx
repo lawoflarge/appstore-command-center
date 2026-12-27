@@ -7,6 +7,7 @@ import { Gauge, Modal, Limit, exportCSV, language, market, num, type Platform } 
 import s from "./lab.module.css";
 
 type Query = Pick<KeywordRank, "term" | "country">;
+type Observation = Workspace["history"][number];
 type Scope = {
   data: Workspace;
   country: string;
@@ -25,7 +26,7 @@ type Props = Scope & {
 
 function summarize({ data, country, listing, listings, compare }: Scope) {
   const group = new Map<string, Query>();
-  const series = new Map<string, Map<string, KeywordRank>>();
+  const series = new Map<string, Map<string, Observation>>();
   const samples = new Map(latest(data.samples).map((row) => [key(row), row]));
   const watches = new Set(data.watches.map(key));
   const seeds = new Map(data.seeds.map((row) => [key(row), row]));
@@ -73,8 +74,9 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
       relevance: local ? metrics?.relevance : null,
       confidence: metrics?.confidence,
       rank: current?.rank,
+      empty: current?.returned === 0,
       day: current?.day,
-      returned: sample?.returned,
+      returned: current?.returned,
       exact: metrics?.exact,
       median: metrics?.median,
     };
@@ -96,8 +98,11 @@ const columns = {
   day: "Position date",
 };
 type Sort = keyof typeof columns;
-const position = (rank: number | null | undefined) =>
-  rank === null ? "Outside sample" : rank === undefined ? "—" : "#" + rank;
+function position(rank: number | null | undefined, empty = false) {
+  if (rank === undefined) return "—";
+  if (rank === null) return empty ? "No results" : "Outside sample";
+  return "#" + rank;
+}
 
 export default function Rankings({
   data,
@@ -137,7 +142,7 @@ export default function Rankings({
                 ? !r.sample
                 : filter === "close"
                   ? r.rank != null && r.rank > 10 && r.rank <= 25
-                  : true),
+                  : filter !== "empty" || r.empty),
     )
     .sort((a, b) => {
       const x = a[sort],
@@ -158,7 +163,7 @@ export default function Rankings({
         r.locale ?? null,
         r.term,
         r.country,
-        position(r.rank),
+        position(r.rank, r.empty),
         r.priority ?? null,
         r.difficulty ?? null,
         r.titleRarity ?? null,
@@ -211,6 +216,7 @@ export default function Rankings({
               <option value="all">All keywords</option>
               <option value="tracked">Tracked</option>
               <option value="unchecked">Needs research</option>
+              <option value="empty">No results</option>
               <option value="close">Positions 11–25</option>
               <option value="declining">Losing ground</option>
               <option value="easy">Difficulty under 40</option>
@@ -259,7 +265,7 @@ export default function Rankings({
                       </button>
                     </td>
                     <td title={market(r.country).name}>{r.country}</td>
-                    <td className={s.num}>{position(r.rank)}</td>
+                    <td className={s.num}>{position(r.rank, r.empty)}</td>
                     <td className={s.num}>
                       <Gauge value={r.priority ?? null} />
                     </td>
@@ -310,7 +316,8 @@ export default function Rankings({
         <ul className="mt-2 grid gap-2 text-sm">
           <li>
             <b>Position</b> shows the latest appearance in up to 200 catalog results. Native App Store placement can
-            differ. Change compares the last two observed days. A dot marks a tracked term.
+            differ. No results means the catalog returned zero apps. Outside sample means the app was absent from
+            the observed positions. Change compares the last two observed days. A dot marks a tracked term.
           </li>
           <li>
             <b>Difficulty</b> weighs title matches and median rating count across the top ten. Lower is easier. Coverage
@@ -372,7 +379,7 @@ export default function Rankings({
             <>
               <h3>Top results · {berlinTime(focus.sample.checkedAt)} Berlin</h3>
               <p className={s.muted}>
-                {num(focus.returned)} results returned · {num(focus.exact)} matching titles in the top ten ·{" "}
+                {num(focus.sample.returned)} results returned · {num(focus.exact)} matching titles in the top ten ·{" "}
                 {num(focus.median)} median ratings
               </p>
               <div className={s.wrap}>
@@ -421,7 +428,8 @@ export default function Rankings({
 }
 
 function History({ row, releases }: { row: Row; releases: Workspace["releases"] }) {
-  const ranks = new Map(row.history.map((r) => [r.day, r.rank]));
+  const ranks = new Map(row.history.map((r) => [r.day, r]));
+  const dailyPosition = (day: string) => position(ranks.get(day)?.rank, ranks.get(day)?.returned === 0);
   const [current] = row.history;
   const first = row.history[row.history.length - 1].day;
   const dates = dayRange([first, addDays(current.day, -89)].sort()[1], current.day);
@@ -431,16 +439,16 @@ function History({ row, releases }: { row: Row; releases: Workspace["releases"] 
     <section>
       <div className={s.spread}>
         <h3>Position history · {row.history.length} observed days</h3>
-        <span>{Number.isFinite(best) ? "Best #" + best : "Outside sample"}</span>
+        <span>{Number.isFinite(best) ? "Best #" + best : position(null, row.history.every((r) => r.returned === 0))}</span>
       </div>
       <div className="my-2 flex h-20 items-end gap-px border-b border-slate-300" aria-hidden>
         {dates.map((day) => {
-          const rank = ranks.get(day);
+          const rank = ranks.get(day)?.rank;
           return (
             <div
               key={day}
               className="flex-1 rounded-t-sm"
-              title={day + " · " + position(rank)}
+              title={day + " · " + dailyPosition(day)}
               style={{
                 height: rank == null ? (rank === null ? "3%" : "0") : 10 + 90 * (1 - (rank - 1) / lowest) + "%",
                 background: rank == null ? "#8b91a8" : "#6d5dfb",
@@ -468,7 +476,7 @@ function History({ row, releases }: { row: Row; releases: Workspace["releases"] 
                   .map((v) => v.version)
                   .join(", ")}
               </small>
-              <span>{position(ranks.get(day))}</span>
+              <span>{dailyPosition(day)}</span>
             </div>
           ))}
       </details>
