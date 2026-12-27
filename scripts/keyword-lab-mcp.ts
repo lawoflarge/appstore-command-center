@@ -207,7 +207,7 @@ server.registerTool(
   "optimize_locales",
   {
     description:
-      "Check up to 50 proposed listings for one owned version. Compare one query and up to four alternatives per locale. See ranked queries losing word coverage across supported stores. Only exact saved queries provide evidence. No live searches or writes.",
+      "Check up to 50 proposed listings for one owned version. Compare one query and up to four alternatives per locale. Flag ranked queries losing word coverage or disappearing as phrases from the name and subtitle. Only exact saved queries provide evidence. No live searches or writes.",
     inputSchema: actions.workspace
       .omit({ country: true })
       .extend({

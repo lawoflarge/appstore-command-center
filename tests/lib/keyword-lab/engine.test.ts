@@ -138,6 +138,44 @@ test("coverage warnings include other ranked queries but ignore stale and unrela
   ]);
 });
 
+test("a ranked phrase can leave visible copy without losing any of its words", () => {
+  const source = { ...listing, name: "Workshop: CUT-list", subtitle: "Sheet planner" };
+  const version = { id: "v", version: "1", platform: "IOS", state: "READY_FOR_SALE", listings: [source] };
+  const samples = [
+    { ...s, term: "cut list" },
+    { ...s, term: "sheet planner", country: "JP", rank: 6 },
+    { ...s, term: "sheet planner", country: "DE", rank: 1 },
+    { ...s, term: "work", rank: 2 },
+    { ...s, term: "list sheet", rank: 3 },
+    { ...s, term: "workshop", rank: 2 },
+    { ...s, term: "WORKSHOP", rank: null, checkedAt: "2026-01-02T10:00:00Z" },
+  ];
+  const input = { ...listing, term: "wood", name: "Sheet cut", subtitle: "List", keywords: "planner,wood" };
+  const forCopy = (copy: typeof input) =>
+    localePlan(version, { samples, seeds: [] }, [copy]).find((r) => r.locale === "en-US")?.proposal;
+  expect(forCopy(input)?.reducedCoverage).toEqual([]);
+  expect(forCopy(input)?.lostPhrases).toMatchObject([
+    { country: "JP", term: "sheet planner", lostFrom: "subtitle", before: 100, after: 100 },
+    { country: "US", term: "cut list", lostFrom: "name", before: 100, after: 100 },
+  ]);
+  expect(forCopy({ ...input, name: "Sheet planner", subtitle: "Cut list" })?.lostPhrases).toEqual([]);
+  const removed = forCopy({ ...input, keywords: "wood" });
+  expect(removed?.reducedCoverage).toMatchObject([{ term: "sheet planner", after: 50 }]);
+  expect(removed?.lostPhrases).toHaveLength(2);
+});
+
+test("cleanup preserves distinct compounds whose parts occur in separate terms", () => {
+  const ja = { name: "Pulse", subtitle: "心拍数・脈拍測定", keywords: "心拍計,脈拍計,脈拍計,心拍数" };
+  expect(optimize(ja, "ja")).toMatchObject({ keywords: "心拍計,脈拍計", removed: ["脈拍計", "心拍数"] });
+  expect(optimize({ ...ja, subtitle: "心拍計・脈拍計" }, "ja").keywords).toBe("心拍数");
+  expect(optimize({ ...ja, subtitle: "脈拍計測", keywords: "脈拍計" }, "ja").keywords).toBe("脈拍計");
+  expect(optimize({ ...ja, name: "税金計算機", subtitle: "", keywords: "税金計算,税務" }, "ja").keywords).toBe(
+    "税金計算,税務",
+  );
+  expect(optimize({ ...ja, subtitle: "脈拍 計", keywords: "脈拍計" }, "ja").keywords).toBe("脈拍計");
+  expect(optimize({ ...listing, keywords: "panel planner,planner panel,wood,wood" }, "en-US").keywords).toBe("wood");
+});
+
 test("all Apple markets and metadata locales are addressable and scoped", () => {
   expect(new Set(markets.map((m) => m.code)).size).toBe(175);
   expect(new Set(markets.map((m) => m.territory)).size).toBe(175);
@@ -195,6 +233,12 @@ test("proposals need owned evidence and independent support, preserve byte budge
   expect(optimize({ ...listing, keywords }, "ja", ["材"])).toMatchObject({ keywords, overflow: ["材"] });
   expect(optimize({ ...listing, keywords: "panel,wood,WOOD, saw" }, "en-US").keywords).toBe("wood,saw");
   expect(csv([["=formula", 'a"b', "+x", " @ABC", -1, null]])).toContain('"\'=formula"');
+});
+
+test("CSV protects normalized formula prefixes and preserves the exact localized query", () => {
+  expect(csv([["＝1+1", "　＋text", "＠name", "－abc", "木材＋板"]])).toBe(
+    '"\'＝1+1","\'　＋text","\'＠name","\'－abc","木材＋板"',
+  );
 });
 
 test("sample merges preserve past days and country, watches preserve transfer dates and settings", () => {

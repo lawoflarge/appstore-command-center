@@ -1,11 +1,14 @@
 import type { Version, Workspace } from "./contract";
-import { bytes, fold, issues, languages, latest, markets, optimize, relevance, score, type Copy, type Listing } from "./engine";
+import {
+  bytes, containsPhrase, fold, issues, languages, latest, markets, optimize, relevance, score, tokens,
+  type Copy, type Listing,
+} from "./engine";
 
 type Proposal = Copy & { locale: string; term: string; alternatives?: string[] };
 
 // A ranked country is evidence for the query. It does not identify which
 // display language or word caused the result.
-export function reducedCoverage(listing: Listing, draft: Copy, samples: Workspace["samples"]) {
+export function rankedChanges(listing: Listing, draft: Copy, samples: Workspace["samples"]) {
   const { locale } = listing;
   const countries = new Set(markets.filter((m) => m.locales.includes(locale)).map((m) => m.code));
   return latest(samples)
@@ -13,7 +16,12 @@ export function reducedCoverage(listing: Listing, draft: Copy, samples: Workspac
       if (rank == null || !countries.has(country)) return [];
       const before = relevance(term, listing, locale);
       const after = relevance(term, draft, locale);
-      return after < before ? [{ country, term, rank, before, after, checkedAt }] : [];
+      const words = tokens(term, locale);
+      const fields = ["name", "subtitle"] as const;
+      const lostFrom = fields.some((field) => containsPhrase(draft[field], words, locale))
+        ? undefined
+        : fields.find((field) => containsPhrase(listing[field], words, locale));
+      return after < before || lostFrom ? [{ country, term, rank, before, after, checkedAt, lostFrom }] : [];
     })
     .sort((a, b) => a.rank - b.rank || a.country.localeCompare(b.country) || a.term.localeCompare(b.term));
 }
@@ -28,6 +36,7 @@ export function localePlan(version: Version, data: Pick<Workspace, "samples" | "
     const copy = input ?? listing;
     const countries = markets.filter((m) => m.locales.includes(locale));
     const relevant = samples.filter((s) => countries.some((m) => m.code === s.country));
+    const changes = listing && input ? rankedChanges(listing, input, relevant) : [];
     const evaluate = (term: string, draft: Copy) => ({
       term,
       before: listing ? relevance(term, listing, locale) : null,
@@ -58,7 +67,8 @@ export function localePlan(version: Version, data: Pick<Workspace, "samples" | "
       proposal: input && {
         ...evaluate(input.term, input),
         alternatives: (input.alternatives ?? []).map((query) => evaluate(query, input)),
-        reducedCoverage: listing ? reducedCoverage(listing, input, relevant) : [],
+        reducedCoverage: changes.filter((r) => r.after < r.before),
+        lostPhrases: changes.filter((r) => r.lostFrom),
         cleanup: optimize(input, locale),
       },
     };

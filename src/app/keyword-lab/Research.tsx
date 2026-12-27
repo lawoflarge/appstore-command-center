@@ -1,5 +1,5 @@
 import { preview } from "@/lib/keyword-lab/audit";
-import { reducedCoverage } from "@/lib/keyword-lab/locales";
+import { rankedChanges } from "@/lib/keyword-lab/locales";
 import { useState } from "react";
 import type { Draft } from "@/lib/keyword-lab/contract";
 import {
@@ -423,7 +423,7 @@ type EditProps = {
 export function Editor({ draft, edit, listing, locale, research, busy, saved, canSave, save, samples }: EditProps) {
   const alerts = issues(draft);
   const original = listing ?? blank;
-  const losses = listing ? reducedCoverage(listing, draft, samples) : [];
+  const losses = listing ? rankedChanges(listing, draft, samples) : [];
   const proposal = optimize(draft, locale, research.candidates);
   const changes = preview(draft, research.ranked, locale).filter((c) => c.before !== c.after);
   const items = research.suggestions
@@ -527,23 +527,25 @@ export function Editor({ draft, edit, listing, locale, research, busy, saved, ca
         </div>
         <div className={s.stack}>
           {losses.length > 0 && (
-            <section aria-label="Ranked searches losing word coverage" className={s.alert}>
-              <h3>Ranked searches losing word coverage</h3>
+            <section aria-label="Ranked searches to review" className={s.alert}>
+              <h3>Ranked searches to review</h3>
               <p>
-                This draft covers fewer words in these searches across stores that support this language. Apple does
-                not identify which language drove a position.
+                The draft drops a search word or breaks up a phrase in the name or subtitle.
+                Apple does not identify which language drove a position.
               </p>
               {losses.slice(0, 5).map((r) => (
                 <p key={r.country + "|" + r.term}>
-                  <bdi>{r.term}</bdi> · {r.country} · #{r.rank} · {r.before}% → {r.after}%
+                  <bdi>{r.term}</bdi> · {r.country} · #{r.rank}
+                  {r.lostFrom && <span> · Phrase removed from {r.lostFrom}</span>}
+                  {r.after < r.before && <span> · Word coverage {r.before}% → {r.after}%</span>}
                 </p>
               ))}
               <button
                 className={s.btn}
                 onClick={() =>
                   exportCSV("ranked-searches-" + locale, [
-                    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC"],
-                    ...losses.map((r) => [locale, r.country, r.term, r.rank, r.before, r.after, r.checkedAt]),
+                    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC", "Phrase removed from"],
+                    ...losses.map((r) => [locale, r.country, r.term, r.rank, r.before, r.after, r.checkedAt, r.lostFrom ?? ""]),
                   ])
                 }
               >
