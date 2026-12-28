@@ -243,14 +243,32 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
 export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolean; selectApp: (id: string) => void }) {
   const [query, filter] = useState("");
   const [sort, setSort] = useState("decline");
+  const [complete, setComplete] = useState(false);
   const rows = apps
-    .map((a) => ({ ...a, loss: a.search !== null && a.previous !== null ? a.previous - a.search : null }))
     .filter((a) => fold(a.name + " " + a.id).includes(fold(query)))
+    .map((app) => {
+      const { id, name, tracked, completeWeeks } = app;
+      const source = complete ? completeWeeks : app;
+      const search = source?.search ?? null;
+      const previous = source?.previous ?? null;
+      const impressions = source?.impressions ?? null;
+      const previousImpressions = completeWeeks?.previousImpressions ?? null;
+      return {
+        id, name, tracked, search, previous, impressions, previousImpressions,
+        through: source?.through ?? "",
+        loss: search !== null && previous !== null ? previous - search : null,
+        impressionLoss: complete && impressions !== null && previousImpressions !== null
+          ? previousImpressions - impressions
+          : null,
+      };
+    })
     .sort((a, b) =>
       sort === "name"
         ? a.name.localeCompare(b.name)
         : sort === "search"
           ? (b.search ?? -1) - (a.search ?? -1)
+          : sort === "impressions"
+            ? (b.impressionLoss ?? -Infinity) - (a.impressionLoss ?? -Infinity)
           : sort === "tracked"
             ? b.tracked - a.tracked
             : (b.loss ?? -Infinity) - (a.loss ?? -Infinity),
@@ -263,9 +281,11 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
           className={s.btn}
           disabled={!rows.length}
           onClick={() =>
-            exportCSV("portfolio-search", [
-              ["App ID", "App", "Through", "Search impressions", "Search first downloads", "Previous week", "Tracked"],
-              ...rows.map((a) => [a.id, a.name, a.through, a.impressions, a.search, a.previous, a.tracked]),
+            exportCSV(complete ? "portfolio-search-complete" : "portfolio-search", [
+              ["App ID", "App", "Through", "Search impressions", ...(complete ? ["Prior Search impressions"] : []),
+                "Search first downloads", complete ? "Prior Search first downloads" : "Previous week", "Tracked"],
+              ...rows.map((a) => [a.id, a.name, a.through, a.impressions,
+                ...(complete ? [a.previousImpressions] : []), a.search, a.previous, a.tracked]),
             ])
           }
         >
@@ -273,8 +293,10 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
         </button>
       </div>
       <p className={s.muted}>
-        Each app compares its latest seven reporting days with the prior seven. Through dates can differ. Incomplete
-        weeks appear as dashes.
+        {complete
+          ? "Each app compares two consecutive weeks with complete Search impressions and first downloads. The end date can move back up to seven days while reports arrive."
+          : "Each app compares its latest seven download days with the prior seven. Apple may report impressions later."}
+        {" "}Dates can differ by app. A dash means data is incomplete.
       </p>
       <div className={s.row}>
         <input
@@ -285,9 +307,21 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
           value={query}
           onChange={(e) => filter(e.target.value)}
         />
+        <select
+          aria-label="Reporting window"
+          value={complete ? "complete" : "latest"}
+          onChange={(e) => {
+            setComplete(e.target.value === "complete");
+            if (sort === "impressions") setSort("decline");
+          }}
+        >
+          <option value="latest">Latest downloads</option>
+          <option value="complete">Complete weeks</option>
+        </select>
         <div>
           <select aria-label="Sort apps" value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="decline">Largest drop</option>
+            <option value="decline">Largest download drop</option>
+            {complete && <option value="impressions">Largest impression drop</option>}
             <option value="search">Most downloads</option>
             <option value="tracked">Most tracked</option>
             <option value="name">Name</option>
@@ -304,9 +338,11 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
                 <th>App</th>
                 <th>Through</th>
                 <th>Impressions</th>
+                {complete && <th>Prior impressions</th>}
+                {complete && <th>Impression change</th>}
                 <th>First downloads</th>
-                <th>Prior week</th>
-                <th>Change</th>
+                <th>Prior downloads</th>
+                <th>Download change</th>
                 <th>Tracked</th>
               </tr>
             </thead>
@@ -320,6 +356,8 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
                   </td>
                   <td>{a.through || "—"}</td>
                   <td>{num(a.impressions)}</td>
+                  {complete && <td>{num(a.previousImpressions)}</td>}
+                  {complete && <td>{delta(a.impressions, a.previousImpressions)}</td>}
                   <td>{num(a.search)}</td>
                   <td>{num(a.previous)}</td>
                   <td>{delta(a.search, a.previous)}</td>

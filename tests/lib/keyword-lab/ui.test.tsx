@@ -2,6 +2,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import Lab from "@/app/keyword-lab/Lab";
+import { Portfolio } from "@/app/keyword-lab/Overview";
 import * as common from "@/app/keyword-lab/common";
 import type { Workspace } from "@/lib/keyword-lab/contract";
 vi.mock("@/app/keyword-lab/lab.module.css", () => ({ default: {} }));
@@ -16,6 +17,34 @@ const app = {
   through: "",
   impressions: null,
 };
+test("complete Search weeks keep dates, gaps, and prior impressions together in the table and export", () => {
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  const found = {
+    ...app, through: "2026-01-15", search: 47, previous: 13,
+    completeWeeks: { through: "2026-01-14", search: 12, previous: 12, impressions: 649, previousImpressions: 976 },
+  };
+  const gap = { ...app, id: "43", name: "Other", through: "2026-01-15", search: 29, completeWeeks: null };
+  render(<Portfolio apps={[gap, found]} busy={false} selectApp={() => {}} />);
+  expect(screen.getByText("47")).toBeTruthy();
+  const choose = screen.getByLabelText("Reporting window");
+  fireEvent.change(choose, { target: { value: "complete" } });
+  expect(screen.getByText("2026-01-14")).toBeTruthy();
+  expect(screen.getByText("649")).toBeTruthy();
+  expect(screen.getByText("976")).toBeTruthy();
+  expect(screen.getByText("-327")).toBeTruthy();
+  expect(screen.queryByText("29")).toBeNull();
+  expect(screen.queryByText("2026-01-15")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  const [name, rows] = output.mock.calls[0];
+  expect(name).toBe("portfolio-search-complete");
+  expect(rows[1]).toEqual(["42", "Workshop", "2026-01-14", 649, 976, 12, 12, 0]);
+  expect(rows[2]).toEqual(["43", "Other", "", null, null, null, null, 0]);
+  fireEvent.change(choose, { target: { value: "latest" } });
+  expect(screen.getByText("47")).toBeTruthy();
+  expect(screen.queryByText("976")).toBeNull();
+});
+
 const listing = {
   locale: "en-US",
   name: "Workshop",

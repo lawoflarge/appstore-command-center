@@ -13,6 +13,13 @@ export type App = {
   previous: number | null;
   through: string;
   impressions: number | null;
+  completeWeeks?: {
+    through: string;
+    impressions: number;
+    previousImpressions: number;
+    search: number;
+    previous: number;
+  } | null;
 };
 export type Version = { id: string; platform: string; state: string; version: string; listings: Listing[] };
 export type Draft = Copy & { locale: string; versionId: string; updated: string };

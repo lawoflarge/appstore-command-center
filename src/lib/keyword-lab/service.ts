@@ -14,13 +14,12 @@ import {
   type Review,
 } from "@/lib/store/paths";
 import { addDays, berlinDay, dayRange, monthsBetween, rowsInMonth } from "@/lib/dates";
-import { countFromMap, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
-import { reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
+import { countFromMap, isCalendarDay, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { fold, key, latest, markets, type Sample } from "./engine";
 import { actions, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
-import { outcomes } from "./outcomes";
+import { outcomes, searchTotals } from "./outcomes";
 import { traffic } from "./traffic";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
@@ -44,31 +43,34 @@ async function catalog(db: Store) {
 }
 
 export function compare(rows: AnalyticsDay[], today: string) {
-  const byDay = new Map(rows.map((d) => [d.day, d]));
-  const through =
-    rows
-      .map((r) => r.day)
-      .filter((d) => d < today && !byDay.get(d)?.downloadsPending)
-      .sort()
-      .pop() ?? "";
-  const sum = (end: string) => {
-    const dates = dayRange(addDays(end, -6), end);
-    const week = dates.flatMap((d) => byDay.get(d) ?? []);
-    const totals = week.length === 7 ? sourceTotals(week) : undefined;
-    return totals ? (totals.get("App Store search") ?? 0) : null;
-  };
-  if (!through) return { through, search: null, previous: null, impressions: null };
-  const counts = dayRange(addDays(through, -6), through).map((d) => {
-    const row = byDay.get(d);
-    const split = row && reconciledTraffic(row);
-    return split ? (split["App Store search"]?.impressions ?? 0) : null;
-  });
-  return {
-    through,
-    search: sum(through),
-    previous: sum(addDays(through, -7)),
-    impressions: counts.includes(null) ? null : counts.reduce<number>((s, n) => s + (n ?? 0), 0),
-  };
+  const byDay = new Map<string, AnalyticsDay>();
+  for (const row of rows) {
+    if (row.day < today && isCalendarDay(row.day)) byDay.set(row.day, row);
+  }
+  const through = [...byDay.values()].filter((r) => !r.downloadsPending).map((r) => r.day).sort().pop() ?? "";
+  if (!through) return { through, search: null, previous: null, impressions: null, completeWeeks: null };
+
+  const week = (end: string) => searchTotals(byDay, dayRange(addDays(end, -6), end));
+  const latest = week(through);
+  const prior = week(addDays(through, -7));
+  // Discovery can lag downloads. Keep the latest figures intact and expose a separate pair of complete weeks.
+  let completeWeeks: App["completeWeeks"] = null;
+  for (let offset = 0; offset <= 7; offset++) {
+    const end = addDays(through, -offset);
+    const a = offset ? week(end) : latest;
+    if (a.impressions === null || a.downloads === null) continue;
+    const b = offset ? week(addDays(end, -7)) : prior;
+    if (b.impressions === null || b.downloads === null) continue;
+    completeWeeks = {
+      through: end,
+      impressions: a.impressions,
+      previousImpressions: b.impressions,
+      search: a.downloads,
+      previous: b.downloads,
+    };
+    break;
+  }
+  return { through, search: latest.downloads, previous: prior.downloads, impressions: latest.impressions, completeWeeks };
 }
 
 export async function portfolio(): Promise<App[]> {

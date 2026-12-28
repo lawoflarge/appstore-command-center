@@ -36,7 +36,7 @@ From the repository root with dependencies installed and the existing private da
 
 | Tool | Purpose |
 | --- | --- |
-| `portfolio` | Discover all current IDs, watched counts and weekly Search performance |
+| `portfolio` | Discover current IDs, watched counts, the latest Search totals and two complete comparison weeks |
 | `markets` | Filter storefronts and locale codes |
 | `discover` | Find public app IDs in a market |
 | `workspace` | Inspect version text, watchlists, drafts, saved samples and history |
@@ -46,6 +46,10 @@ From the repository root with dependencies installed and the existing private da
 | `audit` | Check one owned version across configured locales and mapped markets |
 | `optimize` | Generate a reviewable proposal with up to five additional live queries |
 | `optimize_locales` | Evaluate up to 50 proposed locales against one owned version, including languages that have no listing yet |
+
+Use **Latest downloads** for the most recent download week. Apple can deliver Discovery later, so impressions can still be blank. For an impression comparison, choose **Complete weeks**. It finds the latest 14 consecutive days with both a reconciled download breakdown and Search traffic for each app. It can move the end date back up to seven days. The two weeks always cover the same weekdays. A verified day with no traffic counts as zero.
+
+The MCP `portfolio` response keeps the original fields and adds `completeWeeks`. Use the nested `through` date for both `search` (first downloads) and `impressions`. Compare them with `previous` and `previousImpressions` for the preceding seven days. A null `completeWeeks` means no pair qualified. Check end dates before comparing apps. The portfolio figures combine storefronts and cannot establish the effect of an individual keyword.
 
 Use Markets → Export all locale pairs to identify missing metadata for the selected version. The export includes every mapped market regardless of the visible filters. A saved country sample can come from any language. It does not show which language Apple displayed or confirm distribution in that country.
 
