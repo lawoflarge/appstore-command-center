@@ -282,6 +282,38 @@ test("a missing or pending day is never counted as zero", () => {
   ).toBeNull();
 });
 
+test("a late Discovery report keeps the newest downloads and compares two earlier complete weeks", () => {
+  const series = Array.from({ length: 15 }, (_, i) => ({
+    day: "2026-01-" + String(i + 1).padStart(2, "0"),
+    downloads: i === 14 ? 8 : 1,
+    bySource: { "App Store search": i === 14 ? 8 : 1 },
+    impressions: i < 7 ? 10 : 4,
+    pageViews: 1,
+    trafficBySource: { "App Store search": { impressions: i < 7 ? 10 : 4, pageViews: 1 } },
+    sessions: 0,
+    activeDevices: 0,
+    deletions: 0,
+    crashes: 0,
+  }));
+  const missing = { ...series[14], impressions: 0, pageViews: 0, trafficBySource: undefined };
+  const late = [...series.slice(0, 14), missing];
+  const view = (rows: Parameters<typeof compare>[0]) => compare(rows, "2026-01-16");
+  expect(view(late)).toMatchObject({
+    through: "2026-01-15", search: 14, previous: 7, impressions: null,
+    completeWeeks: { through: "2026-01-14", impressions: 28, previousImpressions: 70, search: 7, previous: 7 },
+  });
+  expect(view([...late, { ...missing, discoveryReported: true }]).completeWeeks).toEqual({
+    through: "2026-01-15", impressions: 24, previousImpressions: 64, search: 14, previous: 7,
+  });
+  expect(view([...late, series[14]]).completeWeeks?.impressions).toBe(28);
+  expect(view(late.slice(1)).completeWeeks).toBeNull();
+  expect(view([...late, { ...series[10], downloadsPending: true }]).completeWeeks).toBeNull();
+  expect(view([...late, { ...series[3], downloads: 17 }]).completeWeeks).toBeNull();
+  expect(view([...late, { ...series[3], impressions: 23 }]).completeWeeks).toBeNull();
+  expect(view([...late, { ...series[3], pageViews: 0, impressions: 0, discoveryReported: true }]).completeWeeks).toBeNull();
+  expect(view([]).completeWeeks).toBeNull();
+});
+
 test("scheduled rank collection reuses top ten without an extra fetch", async () => {
   const api = vi.fn(async () =>
     Response.json({ resultCount: 1, results: [{ trackId: 123, trackName: "Test", userRatingCount: 1 }] }),

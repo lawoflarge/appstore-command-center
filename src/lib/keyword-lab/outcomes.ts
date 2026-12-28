@@ -29,16 +29,18 @@ export type Outcome = Omit<Entry, "recorded"> & {
 const path = (id: string) => "data/" + id + "/keyword-lab/releases.json";
 const search = "App Store search";
 
-function totals(rows: Map<string, AnalyticsDay>, days: string[]): Metrics {
+export function searchTotals(rows: Map<string, AnalyticsDay>, days: string[]): Metrics {
   const values = days.flatMap((day) => rows.get(day) ?? []);
   if (!days.length || days.length !== values.length) return { impressions: null, downloads: null };
   const sources = sourceTotals(values);
   const traffic = values.map((row) => {
     if (
-      row.discoveryReported &&
+      row.discoveryReported === true &&
       row.impressions === 0 &&
       row.pageViews === 0 &&
-      !Object.keys(row.trafficBySource ?? {}).length
+      (row.trafficBySource === undefined ||
+        (row.trafficBySource && typeof row.trafficBySource === "object" &&
+          !Array.isArray(row.trafficBySource) && !Object.keys(row.trafficBySource).length))
     )
       return {} as NonNullable<AnalyticsDay["trafficBySource"]>;
     return reconciledTraffic(row);
@@ -101,8 +103,8 @@ export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(n
     windows: windows(e.release).map((w) => ({
       days: w.days,
       through: w.after.at(-1) ?? null,
-      before: totals(rows, w.before),
-      after: totals(rows, w.after),
+      before: searchTotals(rows, w.before),
+      after: searchTotals(rows, w.after),
       overlap: entries.some(
         (other) =>
           other.version !== e.version &&

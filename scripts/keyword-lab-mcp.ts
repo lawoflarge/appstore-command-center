@@ -116,7 +116,7 @@ server.registerTool(
   "portfolio",
   {
     description:
-      "List currently discovered portfolio apps, their IDs, keyword watches and aggregate App Store search performance.",
+    "List portfolio apps, keyword watches and weekly App Store Search totals. The latest download week may lack impressions. completeWeeks gives the newest pair of seven-day periods with both metrics, ending up to seven days earlier. Use its own through date. Null means incomplete.",
     inputSchema: actions.portfolio.strict(),
     annotations,
   },
