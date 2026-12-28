@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { downloadsSeries, totals, analyticsTotals, portfolioDownloads } from "@/lib/aggregate/downloads";
+import { downloadsSeries, totals, analyticsTotals, portfolioDownloads, downloadCoverage } from "@/lib/aggregate/downloads";
 import { addDays } from "@/lib/dates";
 import type { AnalyticsDay, SalesDay } from "@/lib/store/paths";
 
@@ -44,4 +44,41 @@ test("portfolio uses one shared analytics date and an exact 28-day window", () =
   const delayed = [{ ...b[0], downloadsPending: true as const }, b[1]];
   expect(portfolioDownloads({ a, b: delayed })?.day).toBe("2026-12-12");
   expect(portfolioDownloads({ a, b: delayed.slice(0, 1) })).toEqual(portfolioDownloads({ a }));
+});
+
+test("disjoint report dates still give a dated subtotal without adding older, pending or inactive values", () => {
+  const [older, latest] = analytics;
+  const coverage = downloadCoverage({
+    early: [older, { ...latest, downloadsPending: true }],
+    late: [latest, { ...latest, downloads: 0 }],
+    new: [{ ...latest, downloadsPending: true }],
+    retired: [{ ...latest, day: "2026-05-19" }],
+  }, ["early", "late", "new", "empty"]);
+  expect(coverage).toEqual({
+    shared: null,
+    latest: { day: latest.day, downloads: 0, apps: 1 },
+    pending: ["early"],
+    unreported: ["new", "empty"],
+  });
+});
+
+test("separates the newest available day from the complete portfolio and excludes discovery-only days", () => {
+  const [older, latest] = analytics;
+  const future = { ...latest, day: "2026-05-19", downloadsPending: true as const };
+  expect(downloadCoverage({ a: [latest, older, future], b: [older, future] }, ["a", "b"])).toEqual({
+    shared: { day: older.day, downloads: 10, apps: 2, total28: null },
+    latest: { day: latest.day, downloads: 8, apps: 1 },
+    pending: ["b"],
+    unreported: [],
+  });
+  expect(downloadCoverage({ a: [future] }, ["a"])).toEqual({
+    shared: null, latest: null, pending: [], unreported: ["a"],
+  });
+});
+
+test("matching dates use the same cohort and amounts for both summaries", () => {
+  const { latest, shared, pending } = downloadCoverage({ a: analytics, b: analytics }, ["a", "b"]);
+  expect(shared).toMatchObject({ day: "2026-05-18", downloads: 16, apps: 2 });
+  expect(shared).toMatchObject(latest!);
+  expect(pending).toEqual([]);
 });

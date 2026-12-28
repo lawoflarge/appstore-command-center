@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { chunk, selectOldestBatch, selectRoundRobinBatch, syncCoverage } from "@/lib/batch";
+import { chunk, selectOldestBatch, selectRoundRobinBatch, syncCoverage, syncFailures } from "@/lib/batch";
 import type { RunStatus } from "@/lib/store/paths";
 
 const current = { at: "2026-12-16T01:00:00Z", ok: true };
@@ -46,6 +46,21 @@ test("coverage counts only successful, recent analytics and reports failed app c
 
 test("chunk splits into bounded slices, last one short", () => {
   expect(chunk([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 4)).toEqual([[1, 2, 3, 4], [5, 6, 7, 8], [9, 10]]);
+});
+
+test("limits diagnostic labels to known sources and never exposes provider errors", () => {
+  const limited = { ...current, ok: false, error: "ASC 429 private provider response" };
+  const other = { ...older, ok: false, error: "private details 429" };
+  const marks = {
+    a: { analytics: current, reviews: limited, ratings: other },
+    b: { analytics: older },
+    c: { "private source": other },
+    hidden: { analytics: limited },
+  };
+  expect(syncFailures(["a", "b", "c", "missing"], marks)).toEqual([
+    { id: "a", sources: ["Reviews (Apple rate limit)", "Ratings"] },
+    { id: "c", sources: ["Other"] },
+  ]);
 });
 
 test("chunk handles empty + degenerate size", () => {

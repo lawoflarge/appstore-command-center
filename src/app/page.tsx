@@ -4,12 +4,12 @@ import { Stat } from "@/components/glass/Stat";
 import { Card } from "@/components/glass/Card";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
 import { buildGlance, visibleAppIds } from "@/lib/aggregate/api";
-import { portfolioDownloads } from "@/lib/aggregate/downloads";
+import { downloadCoverage } from "@/lib/aggregate/downloads";
 import { runStatusPath, dashboardsPath, type RunStatus } from "@/lib/store/paths";
 import { readInsights } from "@/lib/intelligence/current";
 import { buildActionItems } from "@/lib/intelligence/actions";
 import { ActionCard } from "@/components/insights/ActionCard";
-import { syncCoverage } from "@/lib/batch";
+import { syncCoverage, syncFailures } from "@/lib/batch";
 import { berlinDay, berlinTime } from "@/lib/dates";
 import { ConfigurableDashboard } from "@/components/dashboard/ConfigurableDashboard";
 import { defaultsFor } from "@/lib/dashboards/defaults";
@@ -51,27 +51,49 @@ export default async function Glance() {
   const topActions = buildActionItems(insights).slice(0, 3);
   const dashboardApps = ids.map((id) => ({ id, name: raw.apps[id]?.name ?? id }));
   const total = g.apps.reduce((s, a) => s + a.total, 0);
-  const portfolio = portfolioDownloads(raw.analytics);
   const rating = g.blendedRating;
   const active = new Set(status?.activeAppIds ?? ids);
   const visibleActive = ids.filter((id) => active.has(id));
+  const { shared, latest, pending, unreported } = downloadCoverage(raw.analytics, visibleActive);
+  const daily = shared ?? latest;
+  const dayLabel = shared ? "Downloads" : "Partial downloads";
+  const appName = (id: string) => raw.apps[id]?.name ?? id;
   const coverage = syncCoverage(visibleActive, status?.perApp ?? {}, Date.now());
+  const failures = syncFailures(visibleActive, status?.perApp ?? {});
   const syncedAt = status?.lastRun && berlinTime(status.lastRun);
   const lastRunCopy = status && syncedAt
     ? `Last sync ${syncedAt} in Berlin (${fmtAgo(status.lastRun)}) · Analytics checked in the last 24 hours for ${coverage.recent} of ${visibleActive.length} active apps`
     : "No sync yet. Use Refresh to collect your first reports.";
-  const dataThroughCopy = portfolio
-    ? `Daily count and 28-day average use first-time downloads through ${fmtDay(portfolio.day)} across ${portfolio.apps} reporting apps. Individual apps may have newer data.`
-    : "Waiting for a shared reporting date from App Store Analytics.";
   return (
     <main>
       <Nav asOf={today} />
       <h1 className="mb-5 text-2xl font-bold tracking-tight">Glance</h1>
       <div className="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Stat label="First-time downloads" value={total.toLocaleString()} />
-        <Stat label={portfolio ? `Downloads on ${fmtDay(portfolio.day)}` : "Daily downloads"} value={portfolio?.downloads.toLocaleString() ?? "N/A"} />
-        <Stat label="Daily average (28 days)" value={portfolio?.total28 == null ? "N/A" : (portfolio.total28 / 28).toFixed(1)} />
+        <Stat label={daily ? `${dayLabel} on ${fmtDay(daily.day)}` : "Daily downloads"} value={daily?.downloads.toLocaleString() ?? "N/A"} />
+        <Stat label="Daily average (28 days)" value={shared?.total28 == null ? "N/A" : (shared.total28 / 28).toFixed(1)} />
         <Stat label="Avg rating" value={rating.count ? `${rating.avg.toFixed(2)}★` : "—"} />
+      </div>
+      <div className="mb-5 space-y-1 text-xs leading-relaxed text-[var(--ink-2)]">
+        {shared && <p>
+          {fmtDay(shared.day)} is the latest date shared by {shared.apps} reporting {shared.apps === 1 ? "app" : "apps"}.
+          {shared.total28 != null && ` The 28-day average ends on ${fmtDay(shared.day)}.`}
+        </p>}
+        {latest && pending.length > 0 && (
+          <details>
+            <summary className="cursor-pointer text-[var(--accent)]">
+              {fmtDay(latest.day)} · {latest.downloads.toLocaleString()} first-time {latest.downloads === 1 ? "download" : "downloads"} from {latest.apps} of {latest.apps + pending.length} reporting apps · {pending.length} pending
+            </summary>
+            <p className="mt-1">Missing download reports for {pending.map(appName).join(", ")}.</p>
+          </details>
+        )}
+        {latest && shared?.total28 == null && <p>The average needs 28 days of complete download reports.</p>}
+        {unreported.length > 0 && (
+          <details>
+            <summary className="cursor-pointer">{unreported.length} {unreported.length === 1 ? "app has" : "apps have"} no download history in App Store Analytics yet.</summary>
+            <p>{unreported.map(appName).join(", ")}</p>
+          </details>
+        )}
       </div>
       <div className="mb-5">
         <div className="mb-2 flex items-center justify-between">
@@ -90,15 +112,21 @@ export default async function Glance() {
           </p>
         )}
       </div>
-      <div className="mb-2 flex flex-wrap items-center gap-3">
+      <div className="mb-4 space-y-2">
         <p className="text-xs text-[var(--muted,#666)]">{lastRunCopy}</p>
         {coverage.failed > 0 && (
-          <p className="text-xs text-[var(--bad)]">
-            {coverage.failed} {coverage.failed === 1 ? "app has" : "apps have"} a failed sync. Some results may be out of date.
-          </p>
+          <details className="text-xs text-[var(--bad)]">
+            <summary className="cursor-pointer">
+              {coverage.failed} {coverage.failed === 1 ? "app has" : "apps have"} a failed sync. Show affected sources
+            </summary>
+            <ul className="mt-1 space-y-1">
+              {failures.map(({ id, sources }) => (
+                <li key={id}><Link className="underline" href={`/app/${id}`}>{appName(id)}</Link> · {sources.join(", ")}</li>
+              ))}
+            </ul>
+          </details>
         )}
       </div>
-      {dataThroughCopy && <p className="mb-4 text-xs text-[var(--ink-2)]">{dataThroughCopy}</p>}
       <div className="grid gap-3">
         {g.apps.map((a) => (
           <Link key={a.appId} href={`/app/${a.appId}`} className="glass glass-link block p-5">
@@ -111,7 +139,7 @@ export default async function Glance() {
                 ) : (
                   <span className="num text-lg">
                     <span className="font-semibold">{a.today}</span> latest
-                    {a.latestDay && a.latestDay !== portfolio?.day ? (
+                    {a.latestDay && a.latestDay !== daily?.day ? (
                       <span className="ml-1 text-xs text-[var(--ink-2)]" title="Latest report for this app">· {fmtDay(a.latestDay)}</span>
                     ) : null}
                   </span>

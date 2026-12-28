@@ -8,13 +8,36 @@ export function hasReportedDownloads(rows: AnalyticsDay[]) {
   return rows.some(row => !row.downloadsPending);
 }
 
-// Apple reports apps on different schedules. Use the latest day all reporting
-// apps share. A new app contributes from its first report, never before transfer.
-export function portfolioDownloads(analytics: Record<string, Pick<AnalyticsDay, "day" | "downloads" | "downloadsPending">[]>) {
-  const apps = Object.values(analytics).map(rows => {
-    const byDay = new Map(rows.filter(r => !r.downloadsPending).map(r => [r.day, r.downloads]));
-    return { byDay, first: [...byDay.keys()].sort()[0] };
-  }).filter(app => app.byDay.size > 0);
+type DownloadRows = Record<string, Pick<AnalyticsDay, "day" | "downloads" | "downloadsPending">[]>;
+
+// Keep a newer, incomplete day separate from the comparable portfolio figures.
+// An app with no first report yet cannot hold up the apps with download history.
+export function downloadCoverage(analytics: DownloadRows, ids: string[]) {
+  const unreported: string[] = [];
+  const apps = ids.flatMap(id => {
+    const byDay = new Map((analytics[id] ?? []).filter(r => !r.downloadsPending).map(r => [r.day, r.downloads]));
+    if (!byDay.size) {
+      unreported.push(id);
+      return [];
+    }
+    const days = [...byDay.keys()].sort();
+    return [{ id, byDay, first: days[0], last: days[days.length - 1] }];
+  });
+  const day = apps.reduce((last, app) => app.last > last ? app.last : last, "");
+  const pending = apps.filter(a => a.last < day).map(a => a.id);
+  const latest = day ? {
+    day, apps: apps.length - pending.length,
+    downloads: apps.reduce((sum, a) => sum + (a.byDay.get(day) ?? 0), 0),
+  } : null;
+  return { shared: sharedDownloads(apps), latest, pending, unreported };
+}
+
+export function portfolioDownloads(analytics: DownloadRows) {
+  return downloadCoverage(analytics, Object.keys(analytics)).shared;
+}
+
+// A new app contributes from its first report, never before transfer.
+function sharedDownloads(apps: { byDay: Map<string, number>; first: string }[]) {
   if (!apps.length) return null;
   const day = [...apps[0].byDay.keys()].sort().reverse().find(d => apps.every(a => a.byDay.has(d)));
   if (!day) return null;
