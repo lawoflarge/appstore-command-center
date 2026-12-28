@@ -44,3 +44,20 @@ export function syncCoverage(ids: string[], perApp: RunStatus["perApp"], now: nu
   }
   return { recent, failed };
 }
+
+const sourceNames = new Map([
+  ["meta", "App details"], ["sales", "Sales"], ["analytics", "Analytics"],
+  ["reviews", "Reviews"], ["ratings", "Ratings"], ["keywords", "Keywords"],
+  ["intelligence", "Insights"],
+]);
+
+// Provider errors can contain private URLs. Only expose known labels and causes.
+export function syncFailures(ids: string[], perApp: RunStatus["perApp"]) {
+  return ids.flatMap(id => {
+    const sources = Object.entries(perApp[id] ?? {}).filter(([, mark]) => !mark.ok).map(([key, mark]) => {
+      const source = sourceNames.get(key) ?? "Other";
+      return /^ASC 429\b/.test(mark.error ?? "") ? source + " (Apple rate limit)" : source;
+    });
+    return sources.length ? [{ id, sources }] : [];
+  });
+}
