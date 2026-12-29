@@ -10,8 +10,11 @@ function Comparison({ label, before, after }: { label: string; before: number | 
     <div>
       <dt className={s.muted}>{label}</dt>
       <dd className={s.row}>
-        <span>
+        <span aria-hidden="true">
           {num(before)} → <strong>{num(after)}</strong>
+        </span>
+        <span className="sr-only">
+          Before {before === null ? "unavailable" : num(before)}. After {after === null ? "unavailable" : num(after)}.
         </span>
         {change !== null && (
           <span className={change > 0 ? s.up : change < 0 ? s.down : s.muted}>
@@ -65,6 +68,13 @@ function Release({ row }: { row: Outcome }) {
           </div>
           <Comparison label="First downloads" before={before.downloads} after={after.downloads} />
           <Comparison label="Impressions" before={before.impressions} after={after.impressions} />
+          {(before.pages || after.pages) && (
+            <>
+              <Comparison label="No page" before={before.pages?.list ?? null} after={after.pages?.list ?? null} />
+              <Comparison label="Product page" before={before.pages?.product ?? null} after={after.pages?.product ?? null} />
+              <Comparison label="Other pages" before={before.pages?.other ?? null} after={after.pages?.other ?? null} />
+            </>
+          )}
           {overlap && (
             <div className={s.alert}>
               <dt className="sr-only">Caution</dt>
@@ -141,7 +151,9 @@ export default function Outcomes({ appId, locale }: { appId: string; locale: str
         <>
           <p className={s.muted}>
             App-wide totals include all platforms. Each comparison excludes the iOS release day (UTC). A dash means data is
-            unavailable. Small samples, seasonality and other changes can shift these totals. They cannot isolate
+            unavailable. The page breakdown shows where Apple recorded first downloads. “No page” includes downloads
+            from search results. The breakdown appears only for windows with complete page data.
+            Small samples, seasonality and other changes can shift these totals. They cannot isolate
             the effect of a keyword or language.
           </p>
           {rows.map((row) => (

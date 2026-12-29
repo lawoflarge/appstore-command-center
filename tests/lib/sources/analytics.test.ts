@@ -5,6 +5,102 @@ import { ensureOngoingRequest, parseAnalyticsCsv, parseAnalyticsCsvs, parseAnaly
 const engagementCsv = readFileSync(__dirname + "/../../fixtures/analytics-app-store-engagement.csv", "utf8");
 const downloadsCsv = readFileSync(__dirname + "/../../fixtures/analytics-app-downloads.csv", "utf8");
 
+const pageHeader = "Date,Download Type,Source Type,Page Type,Counts";
+const firstSearch = "2026-03-01,First-time download,App Store search,";
+const withPages = (values: string[]) => [pageHeader, ...values.map((v) => firstSearch + v)].join("\n");
+
+test.each(["", "  ", firstSearch + "7", "Date,Download Type,Counts,Counts"])(
+  "an empty or damaged named segment cannot replace a complete download snapshot (%j)", (bad) => {
+    const report = "App Downloads Standard";
+    const groups = [
+      { report, processingDate: "2026-03-02", segments: [withPages(["No page,9"])] },
+      { report, processingDate: "2026-03-03", segments: [withPages(["Product page,2"]), bad] },
+    ];
+    expect(parseAnalyticsGroups(groups)["2026-03-01"]).toMatchObject({
+      downloads: 9, downloadsProcessed: "2026-03-02", searchDownloadPages: { list: 9, product: 0, other: 0 },
+    });
+    groups[1].segments[1] = pageHeader;
+    expect(parseAnalyticsGroups(groups)["2026-03-01"].downloads).toBe(2);
+  },
+);
+
+test("conflicting positive page mixes on a tied date stay unknown in both orders", () => {
+  const groups = ["Product page,2", "No page,2"].map(value => ({
+    report: "App Downloads Standard", processingDate: "2026-03-02", segments: [withPages([value])],
+  }));
+  for (const input of [groups, [...groups].reverse()]) {
+    const row = parseAnalyticsGroups(input)["2026-03-01"];
+    expect(row.downloads).toBe(2);
+    expect(row.searchDownloadPages).toBeUndefined();
+  }
+});
+
+test("tied deliveries retain only matching totals, sources and partitions", () => {
+  const group = (csv: string) => ({
+    report: "App Downloads Standard", processingDate: "2026-03-02", segments: [csv],
+  });
+  const search = group(withPages(["No page,2"]));
+  const browse = group(withPages(["Product page,2"]).replace("App Store search", "App Store browse"));
+  const update = group(pageHeader + "\n2026-03-01,Auto-update,App Store search,No page,5");
+  const legacy = group("Date,Download Type,Counts\n2026-03-01,Auto-update,5");
+  const day = (...groups: ReturnType<typeof group>[]) => parseAnalyticsGroups(groups)["2026-03-01"];
+  for (const [a, b] of [[search, browse], [browse, search]]) {
+    expect(day(a, b)).toMatchObject({ downloads: 2, bySource: {} });
+    expect(day(a, b).searchDownloadPages).toBeUndefined();
+  }
+  expect(day(search, search).searchDownloadPages?.list).toBe(2);
+  expect(day(update, legacy).searchDownloadPages).toBeUndefined();
+  expect(day(legacy, update).searchDownloadPages).toBeUndefined();
+  expect(day(update, update).searchDownloadPages?.list).toBe(0);
+  const higher = group(withPages(["Product page,5"]));
+  expect(day(higher, search, search).downloadsPending).toBe(true);
+  expect(day(search, higher).downloadsPending).toBe(true);
+  expect(day(search, { ...higher, processingDate: "9999-12-31" }).downloads).toBe(2);
+});
+
+test("counts only reported Search first downloads by page, across segments", () => {
+  const rows = parseAnalyticsCsvs([
+    withPages(["No page,5", "Product page,2", "Store sheet,1"]),
+    [
+      withPages(["Product page,9"]),
+      "2026-03-01,Auto-update,App Store search,No page,11",
+      "2026-03-01,First-time download,Web referrer,No page,3",
+    ].join("\n"),
+  ]);
+  expect(rows["2026-03-01"].downloads).toBe(20);
+  expect(rows["2026-03-01"].searchDownloadPages).toEqual({ list: 5, product: 11, other: 1 });
+});
+
+test("an incomplete page split or source never changes total downloads", () => {
+  const part = withPages(["No page,3"]);
+  for (const extra of [
+    withPages([",2"]),
+    "Date,Download Type,Source Type,Counts\n" + firstSearch + "2",
+    pageHeader + "\n2026-03-01,First-time download,,Product page,2",
+  ]) {
+    const row = parseAnalyticsCsvs([part, extra])["2026-03-01"];
+    expect(row.downloads).toBe(5);
+    expect(row.searchDownloadPages).toBeUndefined();
+  }
+});
+
+test("rolling replacements keep the exact split from the winning download instance", () => {
+  const report = "App Downloads Standard";
+  const days = parseAnalyticsGroups([
+    { report, processingDate: "2026-03-02", segments: [withPages(["No page,2"])] },
+    { report, processingDate: "2026-03-03", segments: [withPages(["Product page,2"])] },
+    { report, processingDate: "2026-03-04", segments: [
+      withPages(["No page,0"]) + "\n2026-03-03,Auto-update,App Store search,No page,8",
+    ] },
+    { report: "App Store Discovery and Engagement Standard", processingDate: "2026-03-04", segments: [
+      "Date,Event,Source Type,Page Type,Counts\n2026-03-02,Page view,App Store search,Product page,5",
+    ] },
+  ]);
+  expect(days["2026-03-01"].searchDownloadPages).toEqual({ list: 0, product: 2, other: 0 });
+  expect(days["2026-03-02"].searchDownloadPages).toBeUndefined();
+  expect(days["2026-03-03"].searchDownloadPages).toEqual({ list: 0, product: 0, other: 0 });
+});
+
 test("parseAnalyticsCsv handles long-format engagement CSV (impressions + page views)", () => {
   const days = parseAnalyticsCsv(engagementCsv);
   expect(days["2026-05-18"]).toMatchObject({
@@ -122,7 +218,10 @@ test("a malformed segment invalidates just its Discovery date for the entire ins
     expect(days["2026-06-02"].impressions).toBe(4);
     const onlyDownloads = parseAnalyticsGroups([downloads]);
     expect(parseAnalyticsGroups([newest, downloads])["2026-06-01"]).toEqual(onlyDownloads["2026-06-01"]);
-    expect(parseAnalyticsCsvs([...order, ...downloads.segments])["2026-06-01"]).toEqual(onlyDownloads["2026-06-01"]);
+    expect(onlyDownloads["2026-06-01"].downloadsProcessed).toBe(downloads.processingDate);
+    expect(parseAnalyticsCsvs([...order, ...downloads.segments])["2026-06-01"]).toEqual({
+      ...onlyDownloads["2026-06-01"], downloadsProcessed: undefined,
+    });
   }
 });
 

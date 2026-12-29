@@ -6,6 +6,58 @@ const day = (over: Record<string, unknown> = {}) => ({
   sessions: 0, activeDevices: 0, deletions: 0, crashes: 0, bySource: {}, ...over,
 }) as any;
 
+test("older successes after a skipped report cannot replace a newer download snapshot", () => {
+  const recent = day({
+    downloads: 2, bySource: { "App Store search": 2 }, searchDownloadPages: { list: 0, product: 2, other: 0 },
+    downloadsProcessed: "2026-06-05",
+  });
+  const stale = day({
+    downloads: 4, bySource: { "App Store search": 3, "Web referrer": 1 },
+    searchDownloadPages: { list: 3, product: 0, other: 0 }, downloadsProcessed: "2026-06-03", impressions: 12,
+  });
+  for (const merged of [mergeAnalyticsDay(recent, stale), mergeAnalyticsDay(stale, recent)]) {
+    expect(merged).toMatchObject({ ...recent, impressions: 12 });
+  }
+  const tied = { ...recent, searchDownloadPages: { list: 2, product: 0, other: 0 } };
+  const unknown = mergeAnalyticsDay(recent, tied);
+  expect(unknown.searchDownloadPages).toBeUndefined();
+  expect(mergeAnalyticsDay(unknown, tied).searchDownloadPages).toBeUndefined();
+  expect(mergeAnalyticsDay(unknown, { ...tied, downloadsProcessed: "2026-06-06" }).searchDownloadPages)
+    .toEqual(tied.searchDownloadPages);
+  const corrupt = { ...recent, downloadsProcessed: "9999-12-31" };
+  expect(mergeAnalyticsDay(corrupt, stale)).toMatchObject(stale);
+  expect(mergeAnalyticsDay(stale, corrupt)).toMatchObject(stale);
+  const otherSource = { ...recent, bySource: { "App Store browse": 2 } };
+  const conflict = mergeAnalyticsDay(otherSource, recent);
+  expect(conflict.bySource).toEqual({});
+  expect(mergeAnalyticsDay(conflict, recent).searchDownloadPages).toBeUndefined();
+  const differentCount = { ...stale, downloadsProcessed: recent.downloadsProcessed };
+  const waiting = mergeAnalyticsDay(recent, differentCount);
+  expect(waiting.downloadsPending).toBe(true);
+  expect(mergeAnalyticsDay(waiting, recent).downloadsPending).toBe(true);
+  expect(mergeAnalyticsDay(waiting, stale).downloadsPending).toBe(true);
+  const updates = day({ downloadsProcessed: "2026-06-11", searchDownloadPages: { list: 0, product: 0, other: 0 } });
+  for (const pending of [mergeAnalyticsDay(waiting, updates), mergeAnalyticsDay(updates, waiting)]) {
+    expect(pending.downloadsPending).toBe(true);
+    expect(pending.searchDownloadPages).toBeUndefined();
+    expect(mergeAnalyticsDay(pending, stale).downloadsPending).toBe(true);
+    expect(mergeAnalyticsDay(pending, { ...recent, downloadsProcessed: "2026-06-06" }).downloads).toBe(2);
+  }
+  expect(mergeAnalyticsDay(waiting, { ...recent, downloadsProcessed: "2026-06-06" }).downloadsPending).toBeFalsy();
+});
+
+test("never borrows a Search split from a different positive or an unreported day", () => {
+  const firsts = { downloads: 2, bySource: { "App Store search": 2 } };
+  const split = { list: 2, product: 0, other: 0 };
+  const prior = day({ ...firsts, searchDownloadPages: split });
+  const zero = { list: 0, product: 0, other: 0 };
+  const observed = day({ searchDownloadPages: zero });
+  expect(mergeAnalyticsDay(prior, observed).searchDownloadPages).toEqual(split);
+  expect(mergeAnalyticsDay(prior, day(firsts)).searchDownloadPages).toBeUndefined();
+  expect(mergeAnalyticsDay(observed, day({ downloadsPending: true })).searchDownloadPages).toEqual(zero);
+  expect(mergeAnalyticsDay(day(), observed).searchDownloadPages).toEqual(zero);
+});
+
 // The bug: Apple's rolling report drops a date to 0 ~16 days later; newest-wins then wiped the
 // real count. mergeAnalyticsDay must keep the recorded positive when the re-fetch reports 0.
 test("keeps a recorded positive when the re-fetched day reports 0 downloads", () => {

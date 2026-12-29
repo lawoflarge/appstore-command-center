@@ -1,11 +1,11 @@
 import { isCalendarDay } from "@/lib/countFrom";
 import { addDays, dayRange, rowsInMonth, ymd } from "@/lib/dates";
-import { reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
+import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
 import { analyticsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import type { Version } from "./contract";
 
-type Metrics = { impressions: number | null; downloads: number | null };
+type Metrics = { impressions: number | null; downloads: number | null; pages?: AnalyticsDay["searchDownloadPages"] };
 type Change = { locale: string; before: string; after: string; reason: string };
 export type Entry = {
   version: string;
@@ -49,6 +49,24 @@ export function searchTotals(rows: Map<string, AnalyticsDay>, days: string[]): M
     downloads: sources ? (sources.get(search) ?? 0) : null,
     impressions: traffic.every(Boolean) ? traffic.reduce((n, t) => n + (t?.[search]?.impressions ?? 0), 0) : null,
   };
+}
+
+function releaseTotals(rows: Map<string, AnalyticsDay>, days: string[]): Metrics {
+  const totals = searchTotals(rows, days);
+  if (totals.downloads === null) return totals;
+  const pages = { list: 0, product: 0, other: 0 };
+  for (const day of days) {
+    const row = rows.get(day);
+    const split = row && reconciledSearchPages(row);
+    if (!split) return totals;
+    pages.list += split.list;
+    pages.product += split.product;
+    pages.other += split.other;
+  }
+  if (Number.isSafeInteger(totals.downloads) && pages.list + pages.product + pages.other === totals.downloads) {
+    return { ...totals, pages };
+  }
+  return totals;
 }
 
 function windows(date: string | null) {
@@ -103,8 +121,8 @@ export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(n
     windows: windows(e.release).map((w) => ({
       days: w.days,
       through: w.after.at(-1) ?? null,
-      before: searchTotals(rows, w.before),
-      after: searchTotals(rows, w.after),
+      before: releaseTotals(rows, w.before),
+      after: releaseTotals(rows, w.after),
       overlap: entries.some(
         (other) =>
           other.version !== e.version &&

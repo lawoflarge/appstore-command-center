@@ -76,6 +76,20 @@ test("loads global outcomes on demand, distinguishes unknown from zero and highl
   expect(screen.getByText("Test panel planning.")).toBeTruthy();
 });
 
+test("shows Apple page counts without treating an incomplete window as zero", async () => {
+  const window = outcome.windows[0];
+  const after = { ...window.after, pages: { list: 2, product: 0, other: 1 } };
+  const data = [{ ...outcome, windows: [{ ...window, after }] }];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) =>
+    Response.json({ data: JSON.parse(String(init.body)).action === "workspace" ? workspace : data }));
+  render(<Lab apps={[app]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  expect((await screen.findByText("No page")).nextElementSibling?.textContent).toContain("— → 2");
+  expect(screen.getByText("Product page").nextElementSibling?.textContent).toContain("— → 0");
+  expect(screen.getByText("Other pages").nextElementSibling?.textContent).toContain("— → 1");
+  expect(screen.getByText("Before unavailable. After 0.")).toBeTruthy();
+});
+
 test("retries after an error and cancels pending requests when switching to Mac", async () => {
   let signal: AbortSignal | undefined;
   let count = 0;

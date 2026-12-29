@@ -42,6 +42,26 @@ function day(d: string) {
   };
 }
 const week = dayRange("2026-02-22", "2026-02-28").map(day);
+
+test("release page counts are subsets of Search firsts and require a verified split every day", async () => {
+  const pages = { list: 1, product: 0, other: 0 };
+  const complete = week.map((r) => ({ ...r, searchDownloadPages: pages }));
+  const result = async (rows: unknown[]) => {
+    const { db } = fixture([sample], rows);
+    return (await outcomes(db, "123", "", "2026-04-04"))[0].windows[0];
+  };
+  const valid = await result(complete);
+  expect(valid.before.pages).toEqual({ list: 7, product: 0, other: 0 });
+  expect(valid.after.pages).toBeUndefined();
+  for (const split of [
+    undefined, null, [], "bad", { ...pages, list: 2 }, { ...pages, list: 2, product: -1 },
+    { ...pages, list: 0.5, product: 0.5 }, { ...pages, product: "0" },
+  ]) {
+    const partial = await result([{ ...complete[0], searchDownloadPages: split }, ...complete.slice(1)]);
+    expect(partial.before.pages).toBeUndefined();
+    expect(partial.before.downloads).toBe(7);
+  }
+});
 const point = (version: string, d = release): RatingPoint => ({
   day: d,
   byCountry: {},
