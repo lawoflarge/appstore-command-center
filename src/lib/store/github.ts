@@ -68,9 +68,10 @@ export async function ghPutJson(
 // request per file — a handful of reloads exhausted GitHub's 5,000/hr quota, after which every
 // read 403'd and the whole page threw (digest 192268049, 2026-08-25). The tarball endpoint
 // returns the entire data repo in a single response; GitHub redirects it to codeload, which
-// costs no API quota at all. The repo is ~90 kB gzipped, so this trades ~700 billed requests
-// for one free one.
-export async function ghGetSnapshot(cfg: GhConfig): Promise<Map<string, unknown>> {
+// costs no API quota at all. Most pages need only a fraction of the files in the archive.
+export type JsonSnapshot = Pick<ReadonlyMap<string, unknown>, "get" | "has" | "keys" | "entries">;
+
+export async function ghGetSnapshot(cfg: GhConfig): Promise<JsonSnapshot> {
   const res = await fetch(`${API}/repos/${cfg.repo}/tarball/${cfg.branch}`, {
     headers: headers(cfg), cache: "no-store",
   });
@@ -83,7 +84,7 @@ export async function ghGetSnapshot(cfg: GhConfig): Promise<Map<string, unknown>
 // prefix matters because GitHub nests everything under "<owner>-<repo>-<40-char-sha>/", which
 // pushes real paths past the 100-byte name field. That root is stripped so the keys match the
 // paths in lib/store/paths.ts.
-function parseJsonTar(buf: Buffer): Map<string, unknown> {
+function parseJsonTar(buf: Buffer): JsonSnapshot {
   const out = new Map<string, unknown>();
   let root: string | null = null;
   for (let off = 0; off + 512 <= buf.length; ) {
@@ -105,12 +106,33 @@ function parseJsonTar(buf: Buffer): Map<string, unknown> {
     if (root === null && !isPax && slash > 0) root = full.slice(0, slash);
     // typeflag "0" (or NUL, which older writers emit) is a regular file.
     if (root !== null && (type === 0x30 || type === 0) && full.endsWith(".json")) {
-      const text = buf.subarray(off + 512, off + 512 + size).toString("utf8");
-      // A file that won't parse is left out of the snapshot, so its reader falls back exactly
-      // as it would for a missing file rather than the bad file taking down every page.
-      try { out.set(full.slice(root.length + 1), JSON.parse(text)); } catch {}
+      out.set(full.slice(root.length + 1), buf.subarray(off + 512, off + 512 + size));
     }
     off += 512 + Math.ceil(size / 512) * 512;
   }
-  return out;
+  // Only raw entries are Buffers. Replace each one on first access so a dashboard
+  // request never has to decode unrelated months of storefront results.
+  function get(path: string): unknown {
+    const raw = out.get(path);
+    if (!Buffer.isBuffer(raw)) return raw;
+    try {
+      const value: unknown = JSON.parse(raw.toString("utf8"));
+      out.set(path, value);
+      return value;
+    } catch {
+      out.delete(path);
+      return undefined;
+    }
+  }
+  // Full enumeration must also skip malformed files, including on the first pass.
+  function decoded() {
+    for (const path of out.keys()) get(path);
+    return out;
+  }
+  return {
+    get,
+    has: path => get(path) !== undefined,
+    keys: () => decoded().keys(),
+    entries: () => decoded().entries(),
+  };
 }
