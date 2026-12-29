@@ -1,4 +1,5 @@
 import { isCalendarDay } from "@/lib/countFrom";
+import { berlinDay } from "@/lib/dates";
 import type { AnalyticsDay } from "@/lib/store/paths";
 
 // Keep category names only. Apple can add new values, and Source Info may
@@ -24,6 +25,56 @@ export function sourceTotals(week: AnalyticsDay[]) {
   return sources;
 }
 
+// Keep only a complete partition of this day's Search firsts. A missing Page
+// Type or a Discovery-only date cannot establish a zero for either category.
+export function reconciledSearchPages(row: AnalyticsDay): AnalyticsDay["searchDownloadPages"] {
+  const pages = row.searchDownloadPages;
+  if (!pages || typeof pages !== "object" || Array.isArray(pages)) return;
+  const { list, product, other } = pages;
+  if (![list, product, other].every(n => Number.isSafeInteger(n) && n >= 0)) return;
+  const totals = sourceTotals([row]);
+  if (totals && list + product + other === (totals.get("App Store search") ?? 0)) return { list, product, other };
+}
+
+type DownloadFields = Pick<AnalyticsDay,
+  "downloads" | "bySource" | "downloadsPending" | "downloadsProcessed" | "searchDownloadPages">;
+
+// Use the same winner within a batch and across refreshes. An update-only
+// delivery can age out an earlier positive. A failed fetch can leave only an
+// older positive. Neither should replace the last known positive snapshot.
+export function mergeDownloads(prev: AnalyticsDay, inc: AnalyticsDay, today = berlinDay()): DownloadFields {
+  const date = ({ downloadsProcessed: d, day }: AnalyticsDay) =>
+    isCalendarDay(d) && d >= day && d <= today ? d : "";
+  const a = date(prev), b = date(inc);
+  const tie = Boolean(a) && a === b;
+  const pending = (downloadsProcessed: string): DownloadFields => ({
+    downloads: 0, bySource: {}, downloadsPending: true, downloadsProcessed, searchDownloadPages: undefined,
+  });
+  // Only a newer positive can resolve a dated conflict between positives.
+  // An update-only row may simply mean the first downloads aged out.
+  if (prev.downloadsPending && inc.downloadsPending && (a || b)) return pending(a > b ? a : b);
+  if (a && prev.downloadsPending && (!inc.downloads || a >= b)) return pending(a);
+  if (b && inc.downloadsPending && (!prev.downloads || b >= a)) return pending(b);
+  const sameKind = Boolean(prev.downloads) === Boolean(inc.downloads);
+  const choosePrevious = sameKind ? a > b || (!b && !inc.downloads && !inc.searchDownloadPages) : prev.downloads > 0;
+  const winner = choosePrevious ? prev : inc;
+  const fields: DownloadFields = {
+    downloads: winner.downloads, bySource: winner.bySource,
+    downloadsPending: inc.downloadsPending && prev.downloadsPending,
+    downloadsProcessed: date(winner) || undefined, searchDownloadPages: reconciledSearchPages(winner),
+  };
+  if (!tie || !sameKind) return fields;
+  // Tied deliveries have no relative order. Keep only the levels that agree.
+  if (prev.downloads !== inc.downloads) return pending(a);
+  const left = sourceTotals([prev]), right = sourceTotals([inc]);
+  if (!left || !right || [...SOURCE_TYPES].some(k => (left.get(k) ?? 0) !== (right.get(k) ?? 0)))
+    return { ...fields, bySource: {}, searchDownloadPages: undefined };
+  const p = reconciledSearchPages(prev), q = reconciledSearchPages(inc);
+  if (!p || !q || p.list !== q.list || p.product !== q.product || p.other !== q.other)
+    fields.searchDownloadPages = undefined;
+  return fields;
+}
+
 type TrafficDay = Pick<AnalyticsDay, "impressions" | "pageViews" | "trafficBySource">;
 
 export function reconciledTraffic(row: TrafficDay): AnalyticsDay["trafficBySource"] {
@@ -44,6 +95,7 @@ export function reconciledTraffic(row: TrafficDay): AnalyticsDay["trafficBySourc
 function reconcileDays(rows: Record<string, AnalyticsDay>) {
   for (const row of Object.values(rows)) {
     if (!reconciledTraffic(row)) delete row.trafficBySource;
+    if (!reconciledSearchPages(row)) delete row.searchDownloadPages;
   }
   return rows;
 }
@@ -88,7 +140,9 @@ const DISCOVERY = "App Store Discovery and Engagement Standard";
 // impressions/pageViews), so merging per date across reports stays correct.
 export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string, AnalyticsDay> {
   const byReport = new Map<string, AnalyticsCsvGroup[]>();
+  const today = berlinDay();
   for (const g of groups) {
+    if (g.report === DOWNLOADS && (!isCalendarDay(g.processingDate) || g.processingDate > today)) continue;
     const list = byReport.get(g.report);
     if (list) list.push(g); else byReport.set(g.report, [g]);
   }
@@ -101,13 +155,18 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
     for (const inst of newestFirst) {
       const { downloads, traffic } = parseInstance(inst.segments, report);
       for (const [day, row] of Object.entries(report === DOWNLOADS ? downloads : traffic)) {
-        if (claimed.has(day)) continue; // a newer instance of this report already supplied this date
+        if (claimed.has(day)) continue;
         if (report === DOWNLOADS && !downloadCoverage.get(day)) downloadCoverage.set(day, row !== null);
         if (!row) continue;
-        // A rolling zero confirms coverage but cannot erase an earlier
-        // positive delivery. Keep looking until the newest positive wins.
-        if (row.downloads || row.impressions || row.pageViews) claimed.add(day);
-        if (report === DOWNLOADS && day > downloadsThrough) downloadsThrough = day;
+        if (report === DOWNLOADS) {
+          if (day > inst.processingDate) continue;
+          if (day > downloadsThrough) downloadsThrough = day;
+          row.downloadsProcessed = inst.processingDate;
+          const current = acc[day] ??= emptyDay(day);
+          Object.assign(current, mergeDownloads(current, row, today));
+          continue;
+        }
+        if (row.impressions || row.pageViews) claimed.add(day);
         mergeDayInto(acc, row);
       }
     }
@@ -128,8 +187,6 @@ function mergeDayInto(acc: Record<string, AnalyticsDay>, d: AnalyticsDay): void 
   if (d.discoveryReported) t.discoveryReported = true;
   t.impressions += d.impressions;
   t.pageViews += d.pageViews;
-  t.downloads += d.downloads;
-  for (const [src, n] of Object.entries(d.bySource)) t.bySource[src] = (t.bySource[src] ?? 0) + n;
   for (const [source, counts] of Object.entries(d.trafficBySource ?? {})) {
     const bucket = trafficBucket(t, source);
     bucket.impressions += counts.impressions;
@@ -157,9 +214,8 @@ function parseInstance(chunks: string[], report?: string): { downloads: ReportDa
 function mergeChunkInto(
   downloads: ReportDays, traffic: ReportDays, text: string, report?: string,
 ): "undated" | void {
-  if (!text || !text.trim()) return;
+  if (!text || !text.trim()) return report ? "undated" : undefined;
   const lines = text.split(/\r?\n/).filter((l) => l.trim());
-  if (lines.length < 2) return;
   const delim = lines[0].includes("\t") ? "\t" : ",";
   const { cells: header, valid: validHeader } = parseLine(lines[0], delim);
   const idx = (name: string) => header.indexOf(name);
@@ -168,12 +224,14 @@ function mergeChunkInto(
   const iDownloadType = idx("Download Type");
   const iEvent = idx("Event");
   const iSource = idx("Source Type");
+  const iPage = idx("Page Type");
   const kind = report ?? (iDownloadType >= 0 ? DOWNLOADS : iEvent >= 0 ? DISCOVERY : undefined);
   if (kind !== DOWNLOADS && kind !== DISCOVERY) return;
   const days = kind === DOWNLOADS ? downloads : traffic;
   const iType = kind === DOWNLOADS ? iDownloadType : iEvent;
   const validColumns = validHeader && iType >= 0 && iCounts >= 0 && new Set(header).size === header.length &&
     (kind === DOWNLOADS ? iEvent < 0 : iDownloadType < 0);
+  if (report && lines.length === 1 && (!validColumns || iDate < 0)) return "undated";
   for (let i = 1; i < lines.length; i++) {
     const { cells, valid } = parseLine(lines[i], delim);
     const day = cells[iDate];
@@ -193,12 +251,12 @@ function mergeChunkInto(
       days[day] = null;
       continue;
     }
-    if (kind === DOWNLOADS && type !== "First-time download") {
-      if (n > 0) days[day] ??= emptyDay(day);
-      continue;
-    }
+    const update = kind === DOWNLOADS && type !== "First-time download";
+    if (update && n === 0) continue;
     const metric = kind === DOWNLOADS ? "downloads" : type === "Impression" ? "impressions" : "pageViews";
     const d = (days[day] ??= emptyDay(day));
+    if (kind === DOWNLOADS && iPage >= 0) d.searchDownloadPages ??= { list: 0, product: 0, other: 0 };
+    if (update) continue;
     if (!Number.isSafeInteger(d[metric] + n)) {
       days[day] = null;
       continue;
@@ -208,8 +266,14 @@ function mergeChunkInto(
     d[metric] += n;
     const source = cells[iSource]?.trim();
     if (!SOURCE_TYPES.has(source)) continue;
-    if (metric === "downloads") d.bySource[source] = (d.bySource[source] ?? 0) + n;
-    else trafficBucket(d, source)[metric] += n;
+    if (metric === "downloads") {
+      d.bySource[source] = (d.bySource[source] ?? 0) + n;
+      const page = cells[iPage]?.trim();
+      if (source === "App Store search" && page && d.searchDownloadPages) {
+        const key = page === "No page" ? "list" : page === "Product page" ? "product" : "other";
+        d.searchDownloadPages[key] += n;
+      }
+    } else trafficBucket(d, source)[metric] += n;
   }
 }
 

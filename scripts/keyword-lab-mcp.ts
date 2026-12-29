@@ -311,7 +311,7 @@ server.registerTool(
   "outcomes",
   {
     description:
-      "Read saved and published iOS keyword changes and worldwide app-wide Search totals across all platforms over equal 7- and 28-day windows. Null means incomplete. Check release overlap and caveats before proposing changes. Results cannot attribute downloads to individual keywords.",
+      "Read iOS keyword changes and global App Store Search totals across platforms for paired 7- and 28-day windows. Optional pages partitions first downloads by Apple Page Type into list (No page), product (Product page) and other. Null totals and missing pages mean incomplete data. Check overlapping releases. These counts cannot attribute downloads to keywords.",
     inputSchema: actions.outcomes,
     annotations,
   },

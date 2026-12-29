@@ -8,7 +8,7 @@ import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
-import { reconciledTraffic } from "@/lib/sources/analytics";
+import { mergeDownloads, reconciledTraffic } from "@/lib/sources/analytics";
 import { funnelWeeks } from "@/lib/intelligence/funnel";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
@@ -22,12 +22,10 @@ import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/
 export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): AnalyticsDay {
   const merged: AnalyticsDay = {
     ...inc,
-    downloadsPending: inc.downloadsPending && prev.downloadsPending,
+    ...mergeDownloads(prev, inc),
     discoveryReported: inc.discoveryReported || prev.discoveryReported,
-    downloads: inc.downloads > 0 ? inc.downloads : prev.downloads,
     impressions: inc.impressions > 0 ? inc.impressions : prev.impressions,
     pageViews: inc.pageViews > 0 ? inc.pageViews : prev.pageViews,
-    bySource: inc.downloads > 0 ? inc.bySource : prev.bySource,
   };
   // Keep the entire prior split only when both traffic totals aged out.
   // A partial restatement cannot explain a total carried from another report.
