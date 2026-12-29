@@ -20,6 +20,7 @@ import { fold, key, latest, markets, type Sample } from "./engine";
 import { actions, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
 import { outcomes, searchTotals } from "./outcomes";
+import { appendProposal, proposals } from "./proposals";
 import { traffic } from "./traffic";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
@@ -192,6 +193,12 @@ export function mergeSamples(prev: Sample[] | null, incoming: Sample[]) {
   return [...map.values()];
 }
 
+// Intentionally outside the web and MCP action lists. Only a local operator can append a snapshot.
+export async function recordProposal(id: string, value: unknown) {
+  const db = writer();
+  await appendProposal(db, id, value, await catalog(db));
+}
+
 export async function run<K extends Action>(action: K, input: Input<K>, write = false): Promise<Results[K]> {
   return dispatch(action, input, write) as Promise<Results[K]>;
 }
@@ -208,7 +215,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   }
   const parsed = actions[action].parse(input),
     id = parsed.appId;
-  const db = action === "workspace" || action === "outcomes" ? snapshot() : writer();
+  const db = action === "workspace" || action === "outcomes" || action === "proposals" ? snapshot() : writer();
   const { config, ids, cutoffs } = await catalog(db);
   const owned = ids.includes(id);
   if (action === "workspace") {
@@ -229,6 +236,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     return sample;
   }
   if (!owned) throw Error("Portfolio app required");
+  if (action === "proposals") return proposals(db, id, actions.proposals.parse(input).revision, cutoffs[id]);
   if (action === "outcomes") return outcomes(db, id, cutoffs[id]);
   if (action === "traffic") return traffic(id, cutoffs[id]);
   if (!write || berlinDay() < (cutoffs[id] ?? "")) throw Error("Write disabled");

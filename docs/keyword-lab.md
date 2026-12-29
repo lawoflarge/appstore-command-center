@@ -32,7 +32,7 @@ Title rarity shows how many of the sampled titles omit the exact normalized sequ
 
 ## Local MCP
 
-From the repository root with dependencies installed and the existing private dashboard environment, launch the server with `node --env-file=.env.local --import tsx scripts/keyword-lab-mcp.ts`. Keep credentials outside MCP configuration. The server uses local stdio, exposes no network listener, and provides ten read-only tools.
+From the repository root with dependencies installed and the existing private dashboard environment, launch the server with `node --env-file=.env.local --import tsx scripts/keyword-lab-mcp.ts`. Keep credentials outside MCP configuration. The server uses local stdio, exposes no network listener, and provides eleven read-only tools.
 
 | Tool | Purpose |
 | --- | --- |
@@ -41,11 +41,18 @@ From the repository root with dependencies installed and the existing private da
 | `discover` | Find public app IDs in a market |
 | `workspace` | Inspect version text, watchlists, drafts, saved samples and history |
 | `outcomes` | Compare saved and released iOS keywords with worldwide app-wide Search results |
+| `proposals` | Read a private iOS proposal, its original indexed fields and dated storefront samples |
 | `traffic` | Inspect verified weekly country aggregates for an owned app |
 | `search` | Measure a specific term, inspect top results and calculate scores |
 | `audit` | Check one owned version across configured locales and mapped markets |
 | `optimize` | Generate a reviewable proposal with up to five additional live queries |
 | `optimize_locales` | Evaluate up to 50 proposed locales against one owned version, including languages that have no listing yet |
+
+Open **Outcomes → Show private proposals** for the selected portfolio app. Choose a saved revision and language. The export includes every locale and preserves three separate timestamps for the store lookup, query observation and saved revision. Missing searches have blank result counts. Zero means the catalog returned an empty set. A blank rank with a positive count means the app was absent from that sample.
+
+Call `proposals` with `appId` to discover revisions and the latest locale summary. Supply its `revision` and a `locale` from that summary to inspect the earlier name, subtitle, keywords, proposed fields and country samples. An empty locale list means the selected proposal does not contain that language. A saved revision has no release date or attributed downloads.
+
+The local release operator can call `recordProposal(appId, snapshot)` from the Keyword Lab service after verifying the private data repository and source packet. Use its SHA-256 digest as the revision and keep the original save timestamp on retries. Include only the reviewed indexing fields and market evidence. Store query dates and the store lookup as UTC instants with milliseconds. For a query without results, use null rank, difficulty, priority and confidence. The operation appends to `data/<appId>/keyword-lab/proposals.json` after active portfolio and acquisition checks. A conflicting retry fails. Apple version IDs, editor drafts and release outcomes are independent. There is no browser or MCP write action for proposals.
 
 Use **Latest downloads** for the most recent download week. Apple can deliver Discovery later, so impressions can still be blank. For an impression comparison, choose **Complete weeks**. It finds the latest 14 consecutive days with both a reconciled download breakdown and Search traffic for each app. It can move the end date back up to seven days. The two weeks always cover the same weekdays. A verified day with no traffic counts as zero.
 

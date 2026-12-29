@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import type { Outcome } from "@/lib/keyword-lab/outcomes";
 import { language, message, num, request } from "./common";
+import Proposals from "./Proposals";
 import s from "./lab.module.css";
 
 function Comparison({ label, before, after }: { label: string; before: number | null; after: number | null }) {
@@ -100,7 +101,7 @@ function Release({ row }: { row: Outcome }) {
   );
 }
 
-export default function Outcomes({ appId }: { appId: string }) {
+export default function Outcomes({ appId, locale }: { appId: string; locale: string }) {
   const [rows, setRows] = useState<Outcome[]>();
   const [error, setError] = useState("");
   const [revision, reload] = useState(0);
@@ -127,6 +128,7 @@ export default function Outcomes({ appId }: { appId: string }) {
           {error ? "Try again" : "Refresh outcomes"}
         </button>
       </div>
+      <Proposals appId={appId} locale={locale} />
       {error ? (
         <p role="alert" className={s.alert}>
           {error}

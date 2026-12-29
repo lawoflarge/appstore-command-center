@@ -56,12 +56,14 @@ export const copy = z.object({
   keywords: z.string().max(500),
 });
 const platform = z.enum(["IOS", "MAC_OS"]).default("IOS");
+export const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const actions = {
   portfolio: z.object({}),
   workspace: z.object({ appId, country, platform }),
   discover: z.object({ country, term, platform }),
   search: z.object({ appId, country, term, platform }),
   outcomes: z.object({ appId }).strict(),
+  proposals: z.strictObject({ appId, revision: revision.optional() }),
   traffic: z.object({ appId }),
   watch: z.object({ appId, country, term, enabled: z.boolean() }),
   seeds: z.object({ appId, country, seeds: z.array(seed).max(200) }),
@@ -75,6 +77,7 @@ export type Results = {
   discover: Sample;
   search: Sample;
   outcomes: import("./outcomes").Outcome[];
+  proposals: Awaited<ReturnType<typeof import("./proposals").proposals>>;
   traffic: TrafficRow[];
   watch: Workspace["watches"];
   seeds: Workspace["seeds"];

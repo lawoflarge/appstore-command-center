@@ -29,6 +29,20 @@ test("authentication, origin, action and app ID validation precede private acces
   expect(run).toHaveBeenCalledWith("workspace", body.input, true);
 });
 
+test("private proposal reads reject writes and require an authenticated same-origin request", async () => {
+  const body = { action: "proposals", input: { appId: "42" } };
+  expect((await POST(request(body))).status).toBe(401);
+  user.mockResolvedValue({ user: {} });
+  expect((await POST(request(body, "https://other.example"))).status).toBe(403);
+  expect((await POST(request({ ...body, action: "recordProposal" }))).status).toBe(400);
+  expect((await POST(request({ ...body, input: { ...body.input, rows: [] } }))).status).toBe(400);
+  expect(run).not.toHaveBeenCalled();
+  run.mockResolvedValue({ revisions: [], selected: null });
+  const res = await POST(request(body));
+  expect(res.headers.get("cache-control")).toBe("private, no-store");
+  expect(await res.json()).toEqual({ data: { revisions: [], selected: null } });
+});
+
 test("never returns upstream errors or accepts oversized drafts", async () => {
   user.mockResolvedValue({ user: {} });
   run.mockRejectedValue(new Error("private marker"));
