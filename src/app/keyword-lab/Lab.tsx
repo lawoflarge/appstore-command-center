@@ -551,7 +551,7 @@ function Workbench({
           }
         />
       )}
-      {tab === "Outcomes" && canViewOutcomes && <Outcomes key={data.id} appId={data.id} />}
+      {tab === "Outcomes" && canViewOutcomes && <Outcomes key={data.id} appId={data.id} locale={locale} />}
       {tab === "Markets" && (
         <Markets
           {...{ traffic, busy, country, changeCountry }}

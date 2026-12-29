@@ -19,7 +19,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -282,6 +282,28 @@ server.registerTool(
       const observed =
         popularity ?? w.seeds.find((r) => r.country === app.country && fold(r.term) === fold(term))?.popularity;
       return { source, sample, popularity: observed ?? null, estimates: score(sample, listing, locale, observed) };
+    }),
+);
+
+server.registerTool(
+  "proposals",
+  {
+    description:
+      "Inspect private iOS keyword proposals for an owned app, including builds without Apple version IDs. Defaults to the latest revision. Supply a locale for exact original and proposed text and dated country samples. A proposal does not confirm submission or release.",
+    inputSchema: actions.proposals.extend({ locale: locale.optional() }).strict(),
+    annotations,
+  },
+  ({ locale, ...input }) =>
+    reply(async () => {
+      const { revisions, selected } = await run("proposals", input);
+      if (!selected) return { appId: input.appId, revisions, selected: null };
+      const rows = locale
+        ? selected.rows.filter((r) => r.locale === locale)
+        : selected.rows.map((r) => ({
+            locale: r.locale, newLocale: !r.before, checked: r.queries.length,
+            ranked: r.queries.filter((q) => q.rank !== null).length,
+          }));
+      return { appId: input.appId, revisions, selected: { ...selected, rows } };
     }),
 );
 

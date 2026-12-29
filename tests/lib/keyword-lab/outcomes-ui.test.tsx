@@ -2,6 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import Lab from "@/app/keyword-lab/Lab";
+import * as common from "@/app/keyword-lab/common";
 import type { Outcome } from "@/lib/keyword-lab/outcomes";
 vi.mock("@/app/keyword-lab/lab.module.css", () => ({ default: {} }));
 
@@ -49,6 +50,7 @@ const outcome: Outcome = {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -100,4 +102,74 @@ test("hides private outcomes for external listings", async () => {
   render(<Lab apps={[app]} />);
   await screen.findByRole("button", { name: "Rankings" });
   expect(screen.queryByRole("button", { name: "Outcomes" })).toBeNull();
+});
+
+test("load a draft on demand without changing outcomes, including a same-version revision and empty results", async () => {
+  const versions = ["a".repeat(64), "b".repeat(64)];
+  const exported = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  const priorTime = "2025-03-07T06:00:00.000Z";
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    const { action, input } = JSON.parse(String(init.body));
+    calls.push(action);
+    if (action === "workspace") return Response.json({ data: workspace });
+    if (action === "outcomes") return Response.json({ data: [outcome] });
+    const revisions = versions.map((revision) => ({
+      revision, version: "2.0", build: "7", recorded: "2025-03-07T09:00:00.000Z", locales: 2,
+    }));
+    const current = revisions.find((v) => v.revision === input.revision) ?? revisions[0];
+    const proposed = { name: current === revisions[0] ? "Board plans" : "Earlier copy", subtitle: "Check offcuts", keywords: "timber,sheets" };
+    const queries = [
+      { term: "panel saw", country: "GB", returned: 8, rank: 3, priority: 61, difficulty: 23, confidence: "Medium" },
+      { term: "offcut", country: "GB", returned: 0, rank: null, priority: null, difficulty: null, confidence: null },
+      { term: "rip cut", country: "GB", returned: 4, rank: null, priority: 12, difficulty: 22, confidence: "Low" },
+    ].map((q) => ({ ...q, checkedAt: "2025-03-07T08:30:00.000Z" }));
+    const rows = [
+      { locale: "en-GB", before: { ...proposed, name: "Previous name", keywords: "wood" }, proposed, queries },
+      { locale: "de-DE", before: null, proposed: { ...proposed, name: "Zuschnitt" }, queries: [] },
+    ];
+    const selected = { ...current, appId: app.id, baseline: "1.0", checkedAt: priorTime, rows };
+    return Response.json({ data: { revisions, selected } });
+  });
+  render(<Lab apps={[app]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  await screen.findByText("+3");
+  expect(calls).toEqual(["workspace", "outcomes"]);
+  fireEvent.click(screen.getByRole("button", { name: "Show private proposals" }));
+  await screen.findByText("Board plans");
+  expect(screen.getByText("Previous name")).toBeTruthy();
+  expect(screen.getByText(/Store copy · 1\.0/)).toBeTruthy();
+  expect(screen.getByText("3 of 8")).toBeTruthy();
+  expect(screen.getByText("No results")).toBeTruthy();
+  expect(screen.getByText("Outside first 4")).toBeTruthy();
+  const picker = screen.getByLabelText("Saved revision");
+  picker.focus();
+  fireEvent.change(picker, { target: { value: versions[1] } });
+  expect(screen.queryByText("Board plans")).toBeNull();
+  expect(screen.getByRole("button", { name: /Export all 2 locales/ })).toBeDisabled();
+  await screen.findByText("Earlier copy");
+  expect(document.activeElement).toBe(picker);
+  fireEvent.change(screen.getByLabelText("Proposal language"), { target: { value: "de-DE" } });
+  expect(screen.getByText("Zuschnitt")).toBeTruthy();
+  expect(screen.getByText("No prior listing")).toBeTruthy();
+  expect(screen.getByText("No saved searches for this language.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Export all 2 locales/ }));
+  const [filename, csv] = exported.mock.calls[0];
+  expect(filename).toBe("proposal-42-bbbbbbbbbb");
+  expect(csv).toHaveLength(5);
+  const [keys, first, empty, absent, unmeasured] = csv;
+  for (const data of csv.slice(1)) {
+    expect(data).toHaveLength(keys.length);
+    expect(data[keys.indexOf("Store copy checked UTC")]).toBe(priorTime);
+    expect(data[keys.indexOf("Saved UTC")]).toBe("2025-03-07T09:00:00.000Z");
+  }
+  expect(first[keys.indexOf("Query checked UTC")]).toBe("2025-03-07T08:30:00.000Z");
+  expect(empty[keys.indexOf("Results")]).toBe(0);
+  expect(absent[keys.indexOf("Results")]).toBe(4);
+  expect(unmeasured[keys.indexOf("Results")]).toBeNull();
+  expect(unmeasured[keys.indexOf("Query checked UTC")]).toBeNull();
+  expect(screen.getByText("+3")).toBeTruthy();
+  expect(calls).toEqual(["workspace", "outcomes", "proposals", "proposals"]);
+  fireEvent.click(screen.getByRole("button", { name: "Hide private proposals" }));
+  expect(screen.queryByText("Zuschnitt")).toBeNull();
 });

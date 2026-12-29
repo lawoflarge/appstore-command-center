@@ -22,6 +22,7 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
       "optimize_locales",
       "outcomes",
       "portfolio",
+      "proposals",
       "search",
       "traffic",
       "workspace",
@@ -35,6 +36,10 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     expect(invalidId.isError).toBe(true);
     const excess = await client.callTool({ name: "portfolio", arguments: { write: true } });
     expect(excess.isError).toBe(true);
+    for (const args of [{ appId: "42", revision: "../draft" }, { appId: "42", write: true }, { appId: "42", locale: "zz" }]) {
+      const bad = await client.callTool({ name: "proposals", arguments: args });
+      expect(bad.isError).toBe(true);
+    }
     const invalidSeeds = await client.callTool({
       name: "optimize",
       arguments: { appId: "123", country: "US", locale: "en-US", seeds: Array(6).fill({ term: "sample" }) },
