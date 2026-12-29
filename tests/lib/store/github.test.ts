@@ -153,6 +153,56 @@ test("ghGetSnapshot returns every JSON file keyed by repo-relative path", async 
   expect(snap.has("README.md")).toBe(false); // non-JSON is skipped
 });
 
+test("a dashboard read leaves keyword history unopened and the first reader decodes it once", async () => {
+  const history = "data/123/keyword-lab/IOS-2026-12.json";
+  const rows = JSON.stringify([{ term: "板取り 計算", rank: 5 }]);
+  const tgz = tarball("owner-repo-abc123", {
+    "data/run-status.json": '{"count":41}',
+    [history]: rows,
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(tgz))));
+  const parse = vi.spyOn(JSON, "parse");
+  const snap = await ghGetSnapshot(cfg);
+  expect(snap.get("data/run-status.json")).toEqual({ count: 41 });
+  expect(parse).not.toHaveBeenCalledWith(rows);
+  const sample = snap.get(history);
+  expect(sample).toEqual([{ term: "板取り 計算", rank: 5 }]);
+  expect(snap.get(history)).toBe(sample);
+  expect(parse.mock.calls.filter(([text]) => text === rows)).toHaveLength(1);
+});
+
+test("revenue backfill can iterate the same decoded entries twice without exposing raw buffers", async () => {
+  const tgz = tarball("owner-repo-abc123", {
+    "data/123/sales.json": '[{"count":3}]',
+    "bad.json": "{",
+    "data/config.json": '{"apps":{}}',
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(tgz))));
+  const snap = await ghGetSnapshot(cfg);
+  const first = [...snap.entries()];
+  expect(first).toEqual([["data/123/sales.json", [{ count: 3 }]], ["data/config.json", { apps: {} }]]);
+  expect([...snap.entries()]).toEqual(first);
+  expect(first[0][1]).toBe(snap.get("data/123/sales.json"));
+});
+
+test("snapshot enumeration skips malformed entries and keeps valid falsy JSON", async () => {
+  const tgz = tarball("owner-repo-abc123", {
+    "bad.json": "{",
+    "empty.json": "null",
+    "off.json": "false",
+    "zero.json": "0",
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(tgz))));
+  const snap = await ghGetSnapshot(cfg);
+  expect([...snap.keys()]).toEqual(["empty.json", "off.json", "zero.json"]);
+  expect(snap.has("bad.json")).toBe(false);
+  expect(snap.get("bad.json")).toBeUndefined();
+  expect(snap.has("empty.json")).toBe(true);
+  expect(snap.get("empty.json")).toBeNull();
+  expect(snap.get("off.json")).toBe(false);
+  expect(snap.get("zero.json")).toBe(0);
+});
+
 test("ghGetSnapshot reassembles paths that overflow TAR's 100-byte name field", async () => {
   // Real paths run to ~119 chars once GitHub's "owner-repo-<40-char-sha>/" root is prepended,
   // so the ustar prefix field carries the front of the path. Dropping it loses the file.

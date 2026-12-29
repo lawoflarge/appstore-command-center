@@ -1,11 +1,11 @@
 import { env } from "@/env";
-import { ghGetJson, ghPutJson, ghGetSnapshot, type GhConfig } from "./github";
+import { ghGetJson, ghPutJson, ghGetSnapshot, type GhConfig, type JsonSnapshot } from "./github";
 
 export interface GhBackend {
   get<T>(path: string): Promise<{ value: T; sha: string } | null>;
   put(path: string, value: unknown, sha: string | null, message: string): Promise<void>;
   /** Every JSON file in the repo in one request. Absent backends fall back to per-file gets. */
-  snapshot?(): Promise<Map<string, unknown>>;
+  snapshot?(): Promise<JsonSnapshot>;
 }
 
 export function ghBackendFromEnv(): GhBackend {
@@ -67,8 +67,8 @@ export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
   // shared across renders: there is no quota reason to hold it, and a per-render snapshot
   // means every page sees the current commit and an in-app save shows up immediately.
   // Memoised as the *promise* so a parallel fan-out of reads still takes only one.
-  let snapshot: Promise<Map<string, unknown> | null> | null = null;
-  function loadSnapshot(): Promise<Map<string, unknown> | null> {
+  let snapshot: Promise<JsonSnapshot | null> | null = null;
+  function loadSnapshot(): Promise<JsonSnapshot | null> {
     if (!gh.snapshot) return Promise.resolve(null);
     snapshot ??= gh.snapshot().catch(() => {
       // Falling back to per-file reads keeps the page alive, but it is the expensive path
