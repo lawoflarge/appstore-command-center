@@ -59,7 +59,7 @@ const platform = z.enum(["IOS", "MAC_OS"]).default("IOS");
 export const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const actions = {
   portfolio: z.object({}),
-  workspace: z.object({ appId, country, platform }),
+  workspace: z.object({ appId, country, platform, scope: z.enum(["visible", "portfolio"]).optional() }),
   discover: z.object({ country, term, platform }),
   search: z.object({ appId, country, term, platform }),
   outcomes: z.object({ appId }).strict(),

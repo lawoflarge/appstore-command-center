@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect, useRef, useMemo } from "react";
+import { country as shopCountry } from "@/lib/keyword-lab/contract";
 import type { App, Workspace, TrafficRow } from "@/lib/keyword-lab/contract";
 import { blank, languages, markets, plan, latest, key, type Sample, type Copy } from "@/lib/keyword-lab/engine";
 import { language, market, MarketOptions, Modal, message, num, request, type Platform } from "./common";
@@ -12,16 +13,31 @@ import s from "./lab.module.css";
 const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Outcomes", "Markets", "Portfolio"] as const;
 type Tab = (typeof sections)[number];
 
-export default function Lab({ apps }: { apps: App[] }) {
-  const preferred =
-    apps.filter((a) => !a.hidden).sort((a, b) => b.tracked - a.tracked || a.name.localeCompare(b.name))[0] ?? apps[0];
-  const [selection, setSelection] = useState({ id: preferred?.id ?? "", owned: Boolean(preferred) });
+type LabProps = { apps: App[]; requested?: string; marketsView?: boolean; storefront?: string };
+
+function entryKey(id?: string, markets?: boolean, country = "US") {
+  return id ? `${id}/${country}/${markets ? "markets" : "rankings"}` : "";
+}
+
+function choice(app?: App, publicId = "") {
+  return { id: app?.id ?? publicId, scope: app ? (app.hidden ? "portfolio" : "visible") : undefined } as const;
+}
+
+export default function Lab({ apps, requested, marketsView, storefront }: LabProps) {
+  const visible = apps.filter((a) => !a.hidden).sort((a, b) => b.tracked - a.tracked || a.name.localeCompare(b.name));
+  const linked = visible.find((a) => a.id === requested);
+  const preferred = linked ?? visible[0];
+  const initialCountry = linked && storefront ? storefront : "US";
+  const entry = entryKey(linked?.id, marketsView, initialCountry);
+  const [opened, setOpened] = useState(entry);
+  const [selection, setSelection] = useState(choice(preferred));
   // Only an explicit public selection may open a workspace outside the portfolio.
-  const removed = selection.owned && !apps.some((a) => a.id === selection.id);
+  const removed = selection.scope && !apps.some((a) =>
+    a.id === selection.id && (selection.scope === "portfolio" || !a.hidden));
   const id = removed ? preferred?.id ?? "" : selection.id;
-  const [country, setCountry] = useState("US");
+  const [country, setCountry] = useState(initialCountry);
   const [platform, setPlatform] = useState<Platform>("IOS");
-  const [discover, setDiscover] = useState(!id);
+  const [discover, setDiscover] = useState(apps.length === 0);
   const [revision, reload] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loaded, setData] = useState<Workspace>();
@@ -30,11 +46,18 @@ export default function Lab({ apps }: { apps: App[] }) {
   const [unsaved, setUnsaved] = useState<Copy | false>(false);
   const [recovery, setRecovery] = useState<Copy>();
   const dirty = Boolean(unsaved || recovery);
+  const [discard, setDiscard] = useState<{ entry: string; draft: Copy }>();
+  const accepted = discard && discard.draft === unsaved && discard.entry === entry;
   const external = !apps.some((a) => a.id === id);
+  const scope = selection.scope ?? (external ? undefined : "visible");
   const data = loaded?.id === id && (!external || loaded.external) ? loaded : undefined;
-  if (removed) {
-    setSelection({ id, owned: Boolean(id) });
-    if (unsaved) setRecovery(unsaved);
+  // A changed query can reuse this component. Keep unsaved drafts across refreshes.
+  if (removed || (entry !== opened && (!dirty || accepted) && !busy)) {
+    setDiscard(undefined);
+    setOpened(entry);
+    setCountry(initialCountry);
+    setSelection(choice(preferred));
+    if (removed && unsaved) setRecovery(unsaved);
     setUnsaved(false);
     setBusy(false);
     setLoading(false);
@@ -54,7 +77,7 @@ export default function Lab({ apps }: { apps: App[] }) {
     setLoading(true);
     setError("");
     setData(undefined);
-    request("workspace", { appId: id, country: externalStore, platform }, controller.signal)
+    request("workspace", { appId: id, country: externalStore, platform, scope }, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setData(result);
       })
@@ -65,7 +88,7 @@ export default function Lab({ apps }: { apps: App[] }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [id, platform, revision, externalStore, external, recovery]);
+  }, [id, platform, revision, externalStore, scope, recovery]);
   useEffect(() => {
     if (!dirty) return;
     const guard = (e: BeforeUnloadEvent) => {
@@ -80,12 +103,25 @@ export default function Lab({ apps }: { apps: App[] }) {
         a.target === "_blank" ||
         a.hasAttribute("download") ||
         a.origin !== location.origin ||
-        a.pathname === location.pathname
+        (a.pathname === location.pathname && a.search === location.search)
       )
         return;
       if (!window.confirm("Discard your unsaved metadata edits?")) {
         e.preventDefault();
         e.stopPropagation();
+        setDiscard(undefined);
+      } else if (a.pathname === location.pathname && unsaved) {
+        // Next may keep this component mounted. Discard only the exact copy
+        // that was confirmed, when the router renders the corresponding entry.
+        const params = new URLSearchParams(a.search);
+        const ids = params.getAll("appId"), views = params.getAll("view");
+        const match = ids.length === 1 && apps.some(app => app.id === ids[0] && !app.hidden);
+        const countries = params.getAll("country");
+        const selected = countries.length === 1 ? shopCountry.safeParse(countries[0]).data : undefined;
+        setDiscard({
+          entry: entryKey(match ? ids[0] : undefined, views.length === 1 && views[0] === "markets", selected),
+          draft: unsaved,
+        });
       }
     };
     document.addEventListener("click", linkGuard, true);
@@ -94,7 +130,7 @@ export default function Lab({ apps }: { apps: App[] }) {
       document.removeEventListener("click", linkGuard, true);
       window.removeEventListener("beforeunload", guard);
     };
-  }, [dirty]);
+  }, [dirty, unsaved, apps]);
   if (recovery) return (
     <div className={s.stack}>
       <h1>Copy your unsaved edits</h1>
@@ -108,7 +144,7 @@ export default function Lab({ apps }: { apps: App[] }) {
     if (value !== id)
       change(() => {
         setData(undefined);
-        setSelection({ id: value, owned: apps.some((a) => a.id === value) });
+        setSelection(choice(apps.find((a) => a.id === value), value));
         setCountry(store);
       });
     setDiscover(false);
@@ -130,7 +166,7 @@ export default function Lab({ apps }: { apps: App[] }) {
         <label className="flex-1" style={{ minWidth: "min(210px, 100%)" }}>
           App
           <select value={id} disabled={busy} onChange={(e) => selectApp(e.target.value)}>
-            {external && <option value={id}>{data?.name || id || "Select a public app"}</option>}
+            {external && <option value={id}>{data?.name || id || "Select an app"}</option>}
             {apps.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
@@ -191,6 +227,7 @@ export default function Lab({ apps }: { apps: App[] }) {
         <Workbench
           key={id + platform}
           initial={data}
+          entry={opened}
           apps={apps}
           country={country}
           platform={platform}
@@ -294,6 +331,7 @@ function FindApp({
 
 type WorkProps = {
   initial: Workspace;
+  entry: string;
   apps: App[];
   country: string;
   platform: Platform;
@@ -307,6 +345,7 @@ type WorkProps = {
 
 function Workbench({
   initial,
+  entry,
   apps,
   country,
   platform,
@@ -320,7 +359,16 @@ function Workbench({
   const [data, setData] = useState(initial);
   const [versionId, setVersion] = useState("");
   const [selection, setSelection] = useState({ country: "", locale: "" });
-  const [tab, setTab] = useState<Tab>("Rankings");
+  const entryTab = !initial.external && entry.startsWith(`${initial.id}/`) && entry.endsWith("/markets") ? "Markets" : "Rankings";
+  const [edits, setEdits] = useState<{ target: string; copy: Copy }>();
+  const [lastEntry, setLastEntry] = useState(entry);
+  const [tab, setTab] = useState<Tab>(entryTab);
+  // Keep the latest drafts, watches and samples when only the URL tab changes.
+  if (entry !== lastEntry) {
+    setLastEntry(entry);
+    setEdits(undefined);
+    setTab(entryTab);
+  }
   const [traffic, setTraffic] = useState<TrafficRow[]>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -333,7 +381,6 @@ function Workbench({
         initial.seeds.length > 0),
   );
   const [running, setRunning] = useState(false);
-  const [edits, setEdits] = useState<{ target: string; copy: Copy }>();
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(false);
   useEffect(() => {

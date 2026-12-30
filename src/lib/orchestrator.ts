@@ -8,7 +8,7 @@ import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
-import { mergeDownloads, reconciledTraffic } from "@/lib/sources/analytics";
+import { guardDisputedDay, mergeDownloads, mergeDiscovery } from "@/lib/sources/analytics";
 import { funnelWeeks } from "@/lib/intelligence/funnel";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
@@ -20,22 +20,11 @@ import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/
 // Treat an incoming 0 as "no data for this aged day", not a revision: keep the recorded positive.
 // A genuine non-zero revision (estimates settling) is still honored.
 export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): AnalyticsDay {
-  const merged: AnalyticsDay = {
+  return guardDisputedDay({
     ...inc,
     ...mergeDownloads(prev, inc),
-    discoveryReported: inc.discoveryReported || prev.discoveryReported,
-    impressions: inc.impressions > 0 ? inc.impressions : prev.impressions,
-    pageViews: inc.pageViews > 0 ? inc.pageViews : prev.pageViews,
-  };
-  // Keep the entire prior split only when both traffic totals aged out.
-  // A partial restatement cannot explain a total carried from another report.
-  const traffic = inc.impressions || inc.pageViews ? inc : prev;
-  if (traffic.impressions === merged.impressions && traffic.pageViews === merged.pageViews) {
-    merged.trafficBySource = reconciledTraffic(traffic);
-  } else {
-    delete merged.trafficBySource;
-  }
-  return merged;
+    ...mergeDiscovery(prev, inc),
+  });
 }
 
 // Build a real intelligence input from the freshly collected analytics + keywords.

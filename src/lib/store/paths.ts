@@ -72,6 +72,8 @@ export interface KickbacksDay { day: string; earningsUsd: number; earningsEur: n
 export interface AnalyticsDay { day: string; impressions: number; pageViews: number; downloads: number; downloadsPending?: true; sessions: number; activeDevices: number; deletions: number; crashes: number; bySource: Record<string, number>;
   /** Discovery supplied an Impression or Page view count for this date, including zero. */
   discoveryReported?: true;
+  /** Winning Discovery processing date. With both counts zero and no discoveryReported, a tie remains disputed. */
+  discoveryProcessed?: string;
   /** First downloads in App Store search from one dated Downloads delivery. */
   searchDownloadPages?: { list: number; product: number; other: number };
   /** Winning App Downloads processing date. Discovery has its own delivery schedule. */

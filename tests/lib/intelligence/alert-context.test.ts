@@ -120,3 +120,122 @@ test("optional read failures and a release before transfer leave the original al
   expect(app.funnel).toEqual(saved.apps["12"].funnel);
   expect(buildActionItems(seen)).toHaveLength(2);
 });
+
+function searchRows() {
+  return traffic().map((row, i) => {
+    const list = i < 7 ? 3 : 1;
+    return {
+      ...row, downloadsProcessed: row.day, downloads: list + 1,
+      bySource: { "App Store search": list + 1 },
+      searchDownloadPages: { list, product: 1, other: 0 },
+    };
+  });
+}
+function snapshotFor(rows: AnalyticsDay[], saved = rows) {
+  const { funnelToday, funnelBaseline } = funnelWeeks(saved, snapshot);
+  const funnel = diagnoseFunnel(funnelToday, funnelBaseline, "2026-07-04");
+  const data = { generatedAt: snapshot, apps: { "12": {
+    name: "Example", opportunities: [], forecast: { soFar: 42, projected: 60 },
+    anomaly: { appId: "12", day: "2026-07-04", value: 2, baseline: 1, metric: "downloads",
+      direction: "spike", z: 4, nearRelease: false, cause: "No release nearby" },
+    funnel,
+  } } };
+  const reader = { readJson: async <T>(key: string, fallback: T) =>
+    (key === "data/insights.json" ? data : key.includes("/analytics/") ? rows : fallback) as T };
+  return readInsights(reader, { apps: {} }).then(buildActionItems);
+}
+
+test("complete Search acquisition separates list, product page and daily firsts", async () => {
+  const items = await snapshotFor(searchRows());
+  expect(items[0].detail).toContain("Search 28 → 14");
+  expect(items[0].detail).toContain("Results list 21 → 7");
+  expect(items[0].detail).toContain("Product page 7 → 7");
+  expect(items[0].recommendation).toMatch(/results list/i);
+  expect(items[0].destination).toBe("markets");
+  expect(items[1].detail).toContain("Search 2");
+  expect(items[1].detail).not.toContain("28 → 14");
+});
+
+test("incomplete or stale day and page data never imply a zero or a list outcome", async () => {
+  const rows: AnalyticsDay[] = searchRows();
+  delete rows[0].searchDownloadPages;
+  expect((await snapshotFor(rows))[0].detail).not.toContain("Results list");
+  rows[0] = { ...rows[0], downloads: 0, downloadsProcessed: undefined, bySource: {} };
+  const [partial] = await snapshotFor(rows);
+  expect(partial.detail).toContain("6 of 7");
+  expect(partial.recommendation).toMatch(/coverage|missing/i);
+  rows[13].downloads = 3;
+  const [funnel, spike] = await snapshotFor(rows, searchRows());
+  expect(funnel.detail).not.toContain("Search impressions");
+  expect(spike.detail).not.toContain("Search 2");
+});
+
+test("eligibility of Search visibility alerts needs both weeks of dated evidence", async () => {
+  const rows = searchRows().map((row, i) => {
+    const n = i < 7 ? 4 : 2;
+    return { ...row, impressions: n * 25, pageViews: n * 5,
+      trafficBySource: { "App Store search": { impressions: n * 25, pageViews: n * 5 } } };
+  });
+  const result = await snapshotFor(rows);
+  expect(result[0].kind).toBe("search_visibility");
+  expect(result[0].detail).toContain("Search impressions 700 → 350");
+  expect(result[0].recommendation).toMatch(/storefront/i);
+  const partial: AnalyticsDay[] = [...rows];
+  partial[2] = { ...rows[2], bySource: {} };
+  expect((await snapshotFor(partial)).some(r => r.kind === "search_visibility")).toBe(false);
+  partial[2] = { ...rows[2], trafficBySource: undefined };
+  expect((await snapshotFor(partial)).some(r => r.kind === "search_visibility")).toBe(false);
+});
+
+test("channel shifts describe gains as well as losses", async () => {
+  const rows = traffic();
+  for (const r of rows.slice(7)) {
+    r.bySource["Web referrer"] = 1;
+    r.downloads += 1;
+  }
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("App referrals 56 → 21");
+  expect(item.detail).toContain("Web referrals 0 → 7");
+  expect(item.destination).toBe("referrals");
+});
+
+test("a later delivery cannot enrich a saved alert or classify its loss", async () => {
+  const prior = searchRows();
+  for (const bad of ["2026-07-08", "2026-07-02", "oops"]) {
+    const rows = searchRows();
+    rows[13].downloadsProcessed = bad;
+    const [card, daily] = await snapshotFor(rows, prior);
+    expect(card.detail).not.toContain("Results list");
+    expect(daily.detail).not.toContain("Search 2");
+    expect(card.destination).toBeUndefined();
+  }
+  const amended: AnalyticsDay[] = [...prior];
+  amended[13] = { ...prior[13], discoveryProcessed: "2026-07-08" };
+  expect((await snapshotFor(amended, prior))[0].detail).not.toContain("Search impressions");
+});
+
+test("no observed Downloads rows cannot create a zero by source", async () => {
+  const rows: AnalyticsDay[] = searchRows();
+  for (const r of rows.slice(7)) {
+    r.downloads = 0;
+    r.bySource = {};
+    delete r.searchDownloadPages;
+    delete r.downloadsProcessed;
+  }
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("0 of 7");
+  expect(item.detail).not.toContain("Search 28 → 0");
+  expect(item.recommendation).toMatch(/coverage/);
+});
+
+test("a revised source split suppresses a contradicted visibility alert", async () => {
+  const rows: AnalyticsDay[] = searchRows().map((row, i) => {
+    const n = i < 7 ? 4 : 2;
+    return { ...row, impressions: n * 25, pageViews: n * 5,
+      trafficBySource: { "App Store search": { impressions: n * 25, pageViews: n * 5 } } };
+  });
+  const corrected = rows.map(r => ({ ...r, bySource: { "Web referrer": r.downloads } }));
+  expect((await snapshotFor(corrected, rows)).some(t => t.kind === "search_visibility")).toBe(false);
+  rows[12].discoveryProcessed = "2026-07-08";
+  expect((await snapshotFor(rows)).some(t => t.kind === "search_visibility")).toBe(false);
+});

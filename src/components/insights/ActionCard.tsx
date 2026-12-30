@@ -15,10 +15,17 @@ const LABEL: Record<Severity, string> = {
 
 export function ActionCard({ item, variant = "full" }: { item: ActionItem; variant?: "full" | "compact" }) {
   const color = COLOR[item.severity];
-  const referrals = /^\d{1,12}$/.test(item.appId) && ["anomaly_drop", "anomaly_spike", "funnel_pvd", "funnel_ipv"].includes(item.kind) && (
-    <Link href={`/app/${item.appId}?referrals=1#weekly-referrals`} prefetch={false} aria-label={`Referrals for ${item.appName}`}
+  const fallback = ["anomaly_drop", "anomaly_spike", "funnel_pvd", "funnel_ipv"].includes(item.kind);
+  const target = item.destination ?? (fallback ? "referrals" : undefined);
+  const country = item.storefront && /^[a-z]{2}$/i.test(item.storefront) ? `&country=${item.storefront.toUpperCase()}` : "";
+  const [label, href] = target === "markets" ? ["Search markets", `/keyword-lab?appId=${item.appId}&view=markets`]
+    : target === "rankings" ? ["Rankings", `/keyword-lab?appId=${item.appId}${country}`]
+    : target === "app" ? ["App details", `/app/${item.appId}`]
+    : ["Referrals", `/app/${item.appId}?referrals=1#weekly-referrals`];
+  const action = /^\d{1,12}$/.test(item.appId) && target && (
+    <Link href={href} prefetch={false} aria-label={`${label} for ${item.appName}`}
       className="inline-flex min-h-11 shrink-0 items-center rounded text-sm font-medium underline underline-offset-4 focus-visible:outline-2">
-      Referrals<span aria-hidden="true">&nbsp;→</span>
+      {label}<span aria-hidden="true">&nbsp;→</span>
     </Link>
   );
 
@@ -31,7 +38,7 @@ export function ActionCard({ item, variant = "full" }: { item: ActionItem; varia
           <span className="block truncate font-medium">{item.appName}</span>
           <span className="block text-[var(--ink-2)] sm:truncate"><span aria-hidden="true" className="hidden sm:inline">· </span>{item.title}</span>
         </div>
-        {referrals}
+        {action}
       </div>
     );
   }
@@ -48,7 +55,7 @@ export function ActionCard({ item, variant = "full" }: { item: ActionItem; varia
         <div className="mt-1 font-medium">{item.title}</div>
         <div className="mt-0.5 text-sm text-[var(--ink-2)]">{item.detail}</div>
         <div className="mt-2 text-sm" style={{ color }}><span aria-hidden>→ </span><span>{item.recommendation}</span></div>
-        {referrals}
+        {action}
       </div>
     </Card>
   );

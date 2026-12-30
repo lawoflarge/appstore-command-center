@@ -81,3 +81,15 @@ it("keeps a confirmed zero separate from a missing report", async () => {
   expect(screen.getByText("Awaiting report")).toBeTruthy();
   expect(screen.getByText(/Through 2026-07-01/)).toBeTruthy();
 });
+
+it("separates incomplete week coverage from checked apps and flags partial forecast inputs", async () => {
+  const waiting = { ...app("1", "2026-07-02", 2), funnelToday: null, funnelBaseline: null };
+  readJson.mockResolvedValue(await runIntelligence({
+    day: "2026-07-03", apps: [waiting, app("2", "2026-07-03", 4)],
+  }));
+  render(await InsightsPage());
+  expect(screen.getByText(/Waiting for two complete weeks/).textContent).toContain("App 1");
+  expect(screen.getByText(/Waiting for two complete weeks/).textContent).not.toContain("App 2");
+  expect(screen.getByText(/2 forecasts use partial months/)).toBeTruthy();
+  expect(screen.queryByText("No alerts in this snapshot.")).toBeNull();
+});
