@@ -10,6 +10,7 @@ function authHeaders(key: AscKey) {
 
 export async function ascGetJson<T = unknown>(key: AscKey, url: string): Promise<T> {
   const res = await fetch(url.startsWith("http") ? url : BASE + url, {
+    redirect: "error", // Each page must come from the validated Apple endpoint.
     headers: authHeaders(key),
   });
   if (!res.ok) throw new Error(`ASC ${res.status} ${url}: ${await res.text()}`);

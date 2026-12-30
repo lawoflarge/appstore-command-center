@@ -16,6 +16,7 @@ export type FunnelStage = {
 export interface NextCheck {
   destination: "referrals" | "markets" | "app";
   recommendation: string;
+  checkPageTest?: true;
 }
 export interface FunnelDiagnosis {
   leak: "impression_to_pageView" | "pageView_to_install" | "search_visibility" | "none";

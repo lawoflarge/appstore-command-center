@@ -22,6 +22,7 @@ export interface ActionItem {
   recommendation: string;
   destination?: NextCheck["destination"] | "rankings";
   storefront?: string;
+  checkPageTest?: true;
   score: number;
 }
 
@@ -65,6 +66,7 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
       title: visibility ? "Fewer Search impressions and first downloads" :
         byView ? "Fewer downloads per 100 page views" : "Fewer page views per 100 impressions",
       detail: a.funnel.message,
+      checkPageTest: a.funnel.nextCheck?.checkPageTest,
       destination: a.funnel.nextCheck?.destination ?? (visibility ? "markets" : undefined),
       recommendation: a.funnel.nextCheck?.recommendation ?? (visibility
         ? "Check Search impressions by storefront in Keyword Lab." : byView
