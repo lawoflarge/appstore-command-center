@@ -41,10 +41,15 @@ export default async function InsightsPage() {
   const month = snapshotMonth(insights.generatedAt);
   const day = month ? berlinDay(new Date(insights.generatedAt)) : "";
   const reporting = entries.filter(([, app]) => hasReport(app));
+  const partial = reporting.filter(([, { forecast }]) =>
+    forecast.reportedDays !== undefined && forecast.eligibleDays !== undefined &&
+    forecast.reportedDays < forecast.eligibleDays).length;
   const projected = reporting.reduce((sum, [, app]) => sum + app.forecast.projected, 0);
 
   const appsWithItems = new Set(items.map((i) => i.appId));
-  const allClear = entries.filter(([id]) => !appsWithItems.has(id)).map(([, a]) => a.name);
+  const withoutAlerts = entries.filter(([id]) => !appsWithItems.has(id));
+  const allClear = withoutAlerts.filter(([, a]) => a.funnel.comparison).map(([, a]) => a.name);
+  const waiting = withoutAlerts.filter(([, a]) => !a.funnel.comparison).map(([, a]) => a.name);
 
   const byTier = (tier: Severity): ActionItem[] => items.filter((i) => i.severity === tier);
 
@@ -67,6 +72,9 @@ export default async function InsightsPage() {
               <div className="num mt-1 text-2xl font-bold">{Math.round(projected).toLocaleString("en-US")}</div>
               <div className="text-xs text-[var(--ink-2)]">
                 {reporting.length} of {entries.length} {entries.length === 1 ? "app" : "apps"} reporting
+                {partial > 0 && <span className="block">
+                  {partial === 1 ? "1 forecast uses a partial month" : `${partial} forecasts use partial months`} with missing days
+                </span>}
               </div>
             </>
           ) : <div className="mt-1 text-sm">Awaiting reports</div>}
@@ -88,11 +96,15 @@ export default async function InsightsPage() {
         );
       })}
 
-      {items.length === 0 && entries.length > 0 && (
+      {items.length === 0 && entries.length > 0 && !waiting.length && (
         <Card>No alerts in this snapshot.</Card>
       )}
 
-      {items.length > 0 && allClear.length > 0 && (
+      {waiting.length > 0 && (
+        <p className="mb-4 text-sm text-[var(--ink-2)]">Waiting for two complete weeks of traffic and downloads for {waiting.join(", ")}.</p>
+      )}
+
+      {(items.length > 0 || waiting.length > 0) && allClear.length > 0 && (
         <p className="mb-6 text-sm text-[var(--ink-2)]">No alerts for {allClear.join(", ")}.</p>
       )}
 

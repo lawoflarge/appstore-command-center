@@ -220,6 +220,8 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   const owned = ids.includes(id);
   if (action === "workspace") {
     const p = actions.workspace.parse(input);
+    // The portfolio may have changed since the dashboard rendered.
+    if (p.scope && (!owned || (p.scope === "visible" && config.apps[id]?.hidden))) throw Error("App unavailable");
     return workspace(db, id, p.country, p.platform, owned, config, cutoffs[id]);
   }
   if (action === "search") {

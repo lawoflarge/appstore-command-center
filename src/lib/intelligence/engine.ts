@@ -17,6 +17,8 @@ export interface AppInsight {
   countFrom?: string;
   name: string;
   anomaly: Anomaly | null;
+  /** Added only after the alert date and count reconcile with stored analytics. */
+  dailySources?: string;
   funnel: FunnelDiagnosis;
   opportunities: Opportunity[];
   forecast: Forecast;
