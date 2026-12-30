@@ -61,5 +61,5 @@ test("reloading a workspace keeps daily result counts and omits old competitor d
   db.readJson.mockImplementation((path: string, fallback: unknown) => files.get(path) ?? fallback);
   const workspace = await run("workspace", { appId: "42", country: "US", platform: "IOS" });
   expect(workspace.samples).toEqual([samples[1]]);
-  expect(workspace.history).toEqual([legacy, ...samples.map(({ day }) => ({ ...query, day, returned: 0 }))]);
+  expect(workspace.history).toEqual([legacy, ...samples.map(({ day, checkedAt }) => ({ ...query, day, checkedAt, returned: 0 }))]);
 });

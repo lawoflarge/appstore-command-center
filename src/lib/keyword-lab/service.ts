@@ -22,6 +22,7 @@ import { metadata, lookup, search } from "./apple";
 import { outcomes, searchTotals } from "./outcomes";
 import { appendProposal, proposals } from "./proposals";
 import { traffic } from "./traffic";
+import { priorPositions } from "./prior-positions";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
 const writer = () => makeStore(ghBackendFromEnv());
@@ -105,6 +106,16 @@ const samplePath = (id: string, platform: string, day: string) => `${root(id)}/$
 const seedsPath = (id: string) => root(id) + "/seeds.json";
 const draftsPath = (id: string) => root(id) + "/drafts.json";
 
+async function readPositions(db: Store, id: string) {
+  try {
+    return await db.readJson<unknown>(`${root(id)}/positions-IOS.json`, null);
+  } catch (error) {
+    // Match the snapshot reader if the optional file cannot be parsed on a direct read.
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 async function workspace(
   db: Store,
   id: string,
@@ -136,7 +147,7 @@ async function workspace(
     start = addDays(today, -89),
     from = cutoff && cutoff > start ? cutoff : start;
   const months = monthsBetween(start.slice(0, 7), today.slice(0, 7));
-  const [meta, versions, samples, history, reviews, drafts, seeds] = await Promise.all([
+  const [meta, versions, samples, history, reviews, drafts, seeds, earlier] = await Promise.all([
     db.readJson<AppMeta | null>(appMetaPath(id), null),
     metadata(id).catch(() => null),
     Promise.all(months.map((m) => db.readJson<Sample[]>(samplePath(id, platform, m), []))),
@@ -144,6 +155,7 @@ async function workspace(
     db.readJson<Review[]>(reviewsPath(id), []),
     db.readJson<Workspace["drafts"]>(draftsPath(id), []),
     db.readJson<Workspace["seeds"]>(seedsPath(id), []),
+    mac ? null : readPositions(db, id),
   ]);
   const records = onOrAfter(history.flat(), from).filter((r) => r.day <= today);
   const scheduled = records
@@ -151,11 +163,15 @@ async function workspace(
     .map((r) => ({ ...r, country: r.country.toUpperCase() }));
   const checked = onOrAfter(samples.flat(), from).filter((s) => s.day <= today);
   const merged = mergeSamples(scheduled, checked);
+  const current = latest(merged);
   const positions = new Map<string, Workspace["history"][number]>();
   for (const row of [...records, ...merged]) {
     const { day, term, country, rank } = row;
     const point: Workspace["history"][number] = { day, term, country, rank };
     if ("returned" in row && typeof row.returned === "number") point.returned = row.returned;
+    if ("checkedAt" in row && typeof row.checkedAt === "string" && Number.isFinite(Date.parse(row.checkedAt))) {
+      point.checkedAt = row.checkedAt;
+    }
     positions.set(day + key(row), point);
   }
   return {
@@ -164,8 +180,8 @@ async function workspace(
     external: false,
     versions: versions ?? [],
     metadataError: !versions,
-    samples: latest(merged),
-    history: [...positions.values()],
+    samples: current,
+    history: [...positions.values(), ...priorPositions(earlier, id, current, positions, from)],
     drafts,
     seeds,
     watches: mac ? [] : keywordWatches(config.apps[id]?.keywords),
