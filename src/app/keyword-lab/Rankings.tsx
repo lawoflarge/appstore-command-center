@@ -49,6 +49,11 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
     const history = Array.from(series.get(id)?.values() ?? []).sort((a, b) => b.day.localeCompare(a.day));
     const [current, prior] = history;
     const change = current?.rank != null && prior?.rank != null ? prior.rank - current.rank : null;
+    const exitedFrom =
+      current?.rank === null && prior?.rank != null && prior.rank > 0 &&
+      current.returned != null && current.returned >= prior.rank
+        ? prior.rank
+        : null;
     const store = market(q.country);
     const local =
       country === q.country || data.external
@@ -64,6 +69,7 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
       history,
       sample,
       change,
+      exitedFrom,
       watched: watches.has(id),
       popularity,
       locale: local?.locale,
@@ -137,12 +143,14 @@ export default function Rankings({
           : filter === "easy"
             ? r.difficulty != null && r.difficulty < 40
             : filter === "declining"
-              ? (r.change ?? 0) < 0
-              : filter === "unchecked"
-                ? !r.sample
-                : filter === "close"
-                  ? r.rank != null && r.rank > 10 && r.rank <= 25
-                  : filter !== "empty" || r.empty),
+              ? (r.change ?? 0) < 0 || r.exitedFrom != null
+              : filter === "exits"
+                ? r.exitedFrom != null
+                : filter === "unchecked"
+                  ? !r.sample
+                  : filter === "close"
+                    ? r.rank != null && r.rank > 10 && r.rank <= 25
+                    : filter !== "empty" || r.empty),
     )
     .sort((a, b) => {
       const x = a[sort],
@@ -156,7 +164,10 @@ export default function Rankings({
   };
   function download() {
     exportCSV(`rankings-${data.id}-${platform}`, [
-      ["App ID", "Platform", "Metadata locale", ...Object.values(columns), "Coverage", "Score snapshot", "Tracked"],
+      [
+        "App ID", "Platform", "Metadata locale", ...Object.values(columns),
+        "Coverage", "Score snapshot", "Tracked", "Sample exit from position",
+      ],
       ...visible.map((r) => [
         data.id,
         platform,
@@ -176,6 +187,7 @@ export default function Rankings({
         r.confidence ?? null,
         r.sample?.checkedAt ?? null,
         r.watched ? "Yes" : "No",
+        r.exitedFrom,
       ]),
     ]);
   }
@@ -218,7 +230,8 @@ export default function Rankings({
               <option value="unchecked">Needs research</option>
               <option value="empty">No results</option>
               <option value="close">Positions 11–25</option>
-              <option value="declining">Losing ground</option>
+              <option value="declining">Rank drops or exits</option>
+              <option value="exits">Sample exits only</option>
               <option value="easy">Difficulty under 40</option>
             </select>
           </div>
@@ -276,8 +289,17 @@ export default function Rankings({
                       {r.titleRarity == null ? "—" : `${r.titleRarity}% (${r.exact}/${r.sample?.top.length} match)`}
                     </td>
                     <td className={s.num + " " + ((r.change ?? 0) > 0 ? s.up : (r.change ?? 0) < 0 ? s.down : "")}>
-                      {(r.change ?? 0) > 0 ? "+" : ""}
-                      {num(r.change)}
+                      {r.exitedFrom != null ? (
+                        <>
+                          Left sample
+                          <small className="block">Was #{r.exitedFrom}</small>
+                        </>
+                      ) : (
+                        <>
+                          {(r.change ?? 0) > 0 ? "+" : ""}
+                          {num(r.change)}
+                        </>
+                      )}
                     </td>
                     <td className={s.num}>{num(r.chance)}</td>
                     <td className={s.num}>{num(r.relevance)}</td>
@@ -317,7 +339,11 @@ export default function Rankings({
           <li>
             <b>Position</b> shows the latest appearance in up to 200 catalog results. Native App Store placement can
             differ. No results means the catalog returned zero apps. Outside sample means the app was absent from
-            the observed positions. Change compares the last two observed days. A dot marks a tracked term.
+            the observed positions. A dot marks a tracked term.
+          </li>
+          <li>
+            <b>Change</b> compares the last two observed days. Left sample means the latest results reached the
+            previous position without listing the app. Its current position is unknown.
           </li>
           <li>
             <b>Difficulty</b> weighs title matches and median rating count across the top ten. Lower is easier. Coverage
