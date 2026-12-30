@@ -14,6 +14,16 @@ Use the separate **Keyword Lab** dashboard tab. Portfolio discovery uses the sam
 
 8. Check Outcomes before changing another listing. The existing ratings collection checks the newest matching iOS release timestamp across its storefronts and captures all keyword fields from the matching live version. A missing or mismatched release is retried during the next collection. Outcomes uses the latest 20 comparisons per owned app. No additional scheduled job is required.
 
+## Position history
+
+Select a term in Rankings and choose **Export history CSV** to save the observed days for that app, platform, store, and term. Each row includes the position, the number of results Apple returned when available, and the observation source. The date uses Berlin time. The timestamp identifies the original check. An empty result, an app absent from the returned results, and a day without a check have different meanings. The CSV omits days without a check. After a new check, reopen the app in Keyword Lab to load any newly eligible earlier positions before exporting. For MCP, request the workspace with the country and term to see the same daily history.
+
+An owned iOS app can have a private `data/<appId>/keyword-lab/positions-IOS.json` file with `appId`, `platform` set to `IOS`, and a `positions` array. Each entry contains the term, two-letter storefront country, nullable rank, returned result count, and `checkedAt` as a UTC timestamp with milliseconds. The reader derives the Berlin calendar day. A malformed file or an owner mismatch excludes the file.
+
+Imported positions fill earlier days only after a later full sample for the same store and normalized term. Existing daily observations take precedence. When a day has multiple imported observations, the latest timestamp wins. Conflicting results at that timestamp leave the day unfilled. The 90-day window and the app’s reporting cutoff still apply. The label “Imported position only” means the source file contains no competitor details. These imports cannot add watches or change competition scores. A change in position alone does not establish a change in downloads or keyword demand.
+
+## Release comparisons
+
 The private data file at `data/<appId>/keyword-lab/releases.json` holds complete locale snapshots. The release operator can seed a pending comparison from a verified version draft, with the original terms, planned terms, rationale and known concurrent experiments for every locale. Ordinary editor drafts stay separate. A confirmed release supersedes its pending row. Recording actual keywords also covers releases made outside Keyword Lab. Use a separate immutable record of each original proposal for audit and rollback planning.
 
 The 7- and 28-day comparisons exclude the UTC release day, partial days, duplicates and periods with missing reports. They flag other observed releases within either window. All-platform Search totals reflect many factors. They cannot establish keyword-level causation. The first public storefront timestamp observed for a version can differ from availability in a particular region.
