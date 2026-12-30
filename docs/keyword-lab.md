@@ -18,6 +18,14 @@ The private data file at `data/<appId>/keyword-lab/releases.json` holds complete
 
 The 7- and 28-day comparisons exclude the UTC release day, partial days, duplicates and periods with missing reports. They flag other observed releases within either window. All-platform Search totals reflect many factors. They cannot establish keyword-level causation. The first public storefront timestamp observed for a version can differ from availability in a particular region.
 
+## Custom page keywords
+
+For an active portfolio app on iOS, choose **Optimize → Check page keywords**. Keyword Lab reads the approved, visible custom product pages from App Store Connect. Changes to the keyword field update the comparison in the browser. Refresh before submitting. Check the timestamp in Berlin time and inspect every group.
+
+The comparison preserves phrases, accents and case. It trims spaces around comma-separated terms and normalizes Unicode to NFC. A missing term means the draft omits that exact phrase. Check the [Apple assignment rules](https://developer.apple.com/help/app-store-connect/create-custom-product-pages/configure-multiple-product-page-versions/) and the relevance of the page before changing the draft. Only Apple can confirm search eligibility after a release. This check provides no keyword-level download attribution.
+
+Call `product_pages` with `appId` and an optional `drafts` array of unique `{ locale, keywords }` pairs. Each response covers at most five approved pages across all their locales. Request `batch` 2 through `batches` when needed. A null assignment means there is no corresponding page localization. An empty array means the localization exists without assigned keywords. Hidden and unapproved pages have separate counts. Incomplete Apple responses return an error. This tool makes no changes.
+
 ## Interpretation and limits
 
 Title rarity shows how many of the sampled titles omit the exact normalized sequence of words. A score of 80% with two matches in ten titles can signal an opening or a query few people use. This measure shares the title signal already used in difficulty, so it does not add another bonus to effectiveness. Empty samples stay unknown.
@@ -37,6 +45,7 @@ From the repository root with dependencies installed and the existing private da
 | Tool | Purpose |
 | --- | --- |
 | `portfolio` | Discover current IDs, watched counts, the latest Search totals and two complete comparison weeks |
+| `product_pages` | Inspect custom page assignments for an owned app and compare up to 50 draft keyword fields |
 | `markets` | Filter storefronts and locale codes |
 | `discover` | Find public app IDs in a market |
 | `workspace` | Inspect version text, watchlists, drafts, saved samples and history |

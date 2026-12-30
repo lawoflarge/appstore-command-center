@@ -21,6 +21,7 @@ import { actions, type Action, type App, type Input, type Results, type Workspac
 import { metadata, lookup, search } from "./apple";
 import { outcomes, searchTotals } from "./outcomes";
 import { appendProposal, proposals } from "./proposals";
+import { productPages } from "./product-pages";
 import { traffic } from "./traffic";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
@@ -215,7 +216,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   }
   const parsed = actions[action].parse(input),
     id = parsed.appId;
-  const db = action === "workspace" || action === "outcomes" || action === "proposals" ? snapshot() : writer();
+  const db = ["workspace", "outcomes", "proposals", "productPages"].includes(action) ? snapshot() : writer();
   const { config, ids, cutoffs } = await catalog(db);
   const owned = ids.includes(id);
   if (action === "workspace") {
@@ -236,6 +237,11 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     return sample;
   }
   if (!owned) throw Error("Portfolio app required");
+  if (action === "productPages") {
+    const app = config.apps[id];
+    if (app?.hidden || app?.archived || berlinDay() < (cutoffs[id] ?? "")) throw Error("App unavailable");
+    return productPages(id, actions.productPages.parse(input).batch);
+  }
   if (action === "proposals") return proposals(db, id, actions.proposals.parse(input).revision, cutoffs[id]);
   if (action === "outcomes") return outcomes(db, id, cutoffs[id]);
   if (action === "traffic") return traffic(id, cutoffs[id]);

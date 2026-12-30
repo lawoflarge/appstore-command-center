@@ -17,6 +17,7 @@ import {
 } from "@/lib/keyword-lab/engine";
 import { berlinTime } from "@/lib/dates";
 import { exportCSV, language, Limit, market, MarketOptions, num } from "./common";
+import ProductPages from "./ProductPages";
 import s from "./lab.module.css";
 
 type Plan = ReturnType<typeof plan>;
@@ -409,6 +410,7 @@ export function Competitors({
 }
 
 type EditProps = {
+  pagesAppId?: string;
   samples: Sample[];
   draft: Copy;
   edit: (value: Copy) => void;
@@ -420,7 +422,7 @@ type EditProps = {
   canSave: boolean;
   save: () => void;
 };
-export function Editor({ draft, edit, listing, locale, research, busy, saved, canSave, save, samples }: EditProps) {
+export function Editor({ draft, edit, listing, locale, research, busy, saved, canSave, save, samples, pagesAppId }: EditProps) {
   const alerts = issues(draft);
   const original = listing ?? blank;
   const losses = listing ? rankedChanges(listing, draft, samples) : [];
@@ -489,6 +491,7 @@ export function Editor({ draft, edit, listing, locale, research, busy, saved, ca
               onChange={(e) => edit({ ...draft, keywords: e.target.value })}
             />
           </label>
+          {pagesAppId && <ProductPages key={pagesAppId} appId={pagesAppId} locale={locale} keywords={draft.keywords} />}
           {alerts.length > 0 && (
             <ul className={s.alert}>
               {alerts.map((w) => (

@@ -536,6 +536,7 @@ function Workbench({
       {tab === "Optimize" && (
         <Editor
           {...{ draft, edit, listing, locale, research, busy, saved }}
+          pagesAppId={canViewOutcomes && apps.some((app) => app.id === data.id && !app.hidden) ? data.id : undefined}
           samples={data.external ? [] : data.samples}
           canSave={Boolean(version && !data.external)}
           save={() =>

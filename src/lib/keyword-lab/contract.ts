@@ -64,6 +64,7 @@ export const actions = {
   search: z.object({ appId, country, term, platform }),
   outcomes: z.object({ appId }).strict(),
   proposals: z.strictObject({ appId, revision: revision.optional() }),
+  productPages: z.strictObject({ appId, batch: z.number().int().min(1).max(40).default(1) }),
   traffic: z.object({ appId }),
   watch: z.object({ appId, country, term, enabled: z.boolean() }),
   seeds: z.object({ appId, country, seeds: z.array(seed).max(200) }),
@@ -78,6 +79,7 @@ export type Results = {
   search: Sample;
   outcomes: import("./outcomes").Outcome[];
   proposals: Awaited<ReturnType<typeof import("./proposals").proposals>>;
+  productPages: Awaited<ReturnType<typeof import("./product-pages").productPages>>;
   traffic: TrafficRow[];
   watch: Workspace["watches"];
   seeds: Workspace["seeds"];
