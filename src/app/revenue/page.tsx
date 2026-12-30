@@ -2,6 +2,7 @@ import { Nav } from "@/components/glass/Nav";
 import { Stat } from "@/components/glass/Stat";
 import { Card } from "@/components/glass/Card";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
+import { configPath, type Config } from "@/lib/store/paths";
 import { admobPath, kickbacksPath, salesPath, appMetaPath, subscriptionsPath, admobCoveragePath, type AdMobReportCoverage, type SalesDay, type AppMeta, type KickbacksDay, type SubscriptionSnapshot } from "@/lib/store/paths";
 import type { AdMobRow } from "@/lib/sources/admob";
 import { rowsInMonth, addDays, berlinDay, BERLIN_TIME_ZONE } from "@/lib/dates";
@@ -12,7 +13,7 @@ import { RevenueCharts, type SeriesPoint, type Breakdown } from "@/components/re
 import { IapCharts } from "@/components/revenue/IapCharts";
 import { MonthlyRevenueOverview } from "@/components/revenue/MonthlyRevenueOverview";
 import { ActiveSubscriptions } from "@/components/revenue/ActiveSubscriptions";
-import { loadCountFrom, onOrAfter, subscriptionsOnOrAfter } from "@/lib/countFrom";
+import { countFromMap, onOrAfter, subscriptionsOnOrAfter } from "@/lib/countFrom";
 
 export const dynamic = "force-dynamic";
 
@@ -61,17 +62,19 @@ export default async function Revenue({ searchParams }: { searchParams?: Promise
   const now = berlinDay(currentTime);
   const curMonth = now.slice(0, 7);
   const months = lastMonths(curMonth, 18);
-  const [arrays, kbArrays, ids, storedSnapshot, adCoverage, cf] = await Promise.all([
+  const [arrays, kbArrays, ids, storedSnapshot, adCoverage, config] = await Promise.all([
     Promise.all(months.map((m) => store.readJson<AdMobRow[]>(admobPath(`${m}-01`), []))),
     Promise.all(months.map((m) => store.readJson<KickbacksDay[]>(kickbacksPath(`${m}-01`), []))),
     visibleAppIds(store),
     store.readJson<SubscriptionSnapshot | null>(subscriptionsPath(), null),
     store.readJson<AdMobReportCoverage | null>(admobCoveragePath(), null),
-    loadCountFrom(store),
+    store.readJson<Config>(configPath(), { apps: {} }),
   ]);
   // A transferred app counts only from its countFrom (lib/countFrom.ts): its earlier proceeds and
   // subscription stock are never part of any total, month, breakdown or forecast below.
-  const snapshot = subscriptionsOnOrAfter(storedSnapshot, cf);
+  const cf = countFromMap(config, "countNothing");
+  const dated = subscriptionsOnOrAfter(storedSnapshot, cf);
+  const snapshot = dated && { ...dated, products: dated.products.filter((item) => !config.apps[item.appAppleId]?.archived) };
   const all = arrays.flatMap((rows, i) => rowsInMonth(rows, `${months[i]}-01`));
   const kbAll = kbArrays.flatMap((rows, i) => rowsInMonth(rows, `${months[i]}-01`)).sort((a, b) => a.day.localeCompare(b.day));
   const appSales = await Promise.all(ids.map(async (id) => {

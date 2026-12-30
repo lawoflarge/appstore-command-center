@@ -15,27 +15,41 @@ type Tab = (typeof sections)[number];
 export default function Lab({ apps }: { apps: App[] }) {
   const preferred =
     apps.filter((a) => !a.hidden).sort((a, b) => b.tracked - a.tracked || a.name.localeCompare(b.name))[0] ?? apps[0];
-  const [id, setId] = useState(preferred?.id ?? "");
+  const [selection, setSelection] = useState({ id: preferred?.id ?? "", owned: Boolean(preferred) });
+  // Only an explicit public selection may open a workspace outside the portfolio.
+  const removed = selection.owned && !apps.some((a) => a.id === selection.id);
+  const id = removed ? preferred?.id ?? "" : selection.id;
   const [country, setCountry] = useState("US");
   const [platform, setPlatform] = useState<Platform>("IOS");
   const [discover, setDiscover] = useState(!id);
   const [revision, reload] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<Workspace>();
+  const [loaded, setData] = useState<Workspace>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [unsaved, setUnsaved] = useState<Copy | false>(false);
+  const [recovery, setRecovery] = useState<Copy>();
+  const dirty = Boolean(unsaved || recovery);
   const external = !apps.some((a) => a.id === id);
+  const data = loaded?.id === id && (!external || loaded.external) ? loaded : undefined;
+  if (removed) {
+    setSelection({ id, owned: Boolean(id) });
+    if (unsaved) setRecovery(unsaved);
+    setUnsaved(false);
+    setBusy(false);
+    setLoading(false);
+    setError("");
+  }
   const externalStore = external ? country : "US";
   const confirmExit = () => !dirty || window.confirm("Discard your unsaved metadata edits?");
   const change = (fn: () => void) => {
     if (!busy && confirmExit()) {
-      setDirty(false);
+      setUnsaved(false);
       fn();
     }
   };
   useEffect(() => {
-    if (!id) return;
+    if (!id || recovery) return;
     const controller = new AbortController();
     setLoading(true);
     setError("");
@@ -51,7 +65,7 @@ export default function Lab({ apps }: { apps: App[] }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [id, platform, revision, externalStore]);
+  }, [id, platform, revision, externalStore, external, recovery]);
   useEffect(() => {
     if (!dirty) return;
     const guard = (e: BeforeUnloadEvent) => {
@@ -81,11 +95,20 @@ export default function Lab({ apps }: { apps: App[] }) {
       window.removeEventListener("beforeunload", guard);
     };
   }, [dirty]);
+  if (recovery) return (
+    <div className={s.stack}>
+      <h1>Copy your unsaved edits</h1>
+      <p>This app left the portfolio. Copy the text below before closing this tab.</p>
+      <textarea readOnly aria-label="Unsaved listing" rows={6} dir="auto"
+        value={[recovery.name, recovery.subtitle, recovery.keywords].join("\n")} />
+      <button className={s.btn} onClick={() => setRecovery(undefined)}>Discard edits</button>
+    </div>
+  );
   function selectApp(value: string, store = country) {
     if (value !== id)
       change(() => {
         setData(undefined);
-        setId(value);
+        setSelection({ id: value, owned: apps.some((a) => a.id === value) });
         setCountry(store);
       });
     setDiscover(false);
@@ -180,7 +203,7 @@ export default function Lab({ apps }: { apps: App[] }) {
           }
           busy={busy}
           setBusy={setBusy}
-          mark={setDirty}
+          mark={setUnsaved}
           confirmExit={confirmExit}
         />
       )}
@@ -278,7 +301,7 @@ type WorkProps = {
   changeCountry: (country: string) => void;
   busy: boolean;
   setBusy: (value: boolean) => void;
-  mark: (dirty: boolean) => void;
+  mark: (draft: Copy | false) => void;
   confirmExit: () => boolean;
 };
 
@@ -312,7 +335,14 @@ function Workbench({
   const [running, setRunning] = useState(false);
   const [edits, setEdits] = useState<{ target: string; copy: Copy }>();
   const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      controller.current?.abort();
+    };
+  }, []);
   useEffect(() => {
     setEdits(undefined);
     setError("");
@@ -339,7 +369,8 @@ function Workbench({
       : { name: baseline.name, subtitle: baseline.subtitle, keywords: baseline.keywords };
   function edit(copy: Copy) {
     setEdits({ target, copy });
-    mark(copy.name !== baseline.name || copy.subtitle !== baseline.subtitle || copy.keywords !== baseline.keywords);
+    const changed = copy.name !== baseline.name || copy.subtitle !== baseline.subtitle || copy.keywords !== baseline.keywords;
+    mark(changed ? copy : false);
   }
   function switchScope(fn: () => void) {
     if (confirmExit()) {
@@ -391,7 +422,7 @@ function Workbench({
       if (!control.signal.aborted) setError(queries[done].term + " · " + queries[done].country + " — " + message(e));
     } finally {
       setStatus(`${done} of ${queries.length} checks complete${control.signal.aborted ? " · Stopped" : ""}`);
-      setBusy(false);
+      if (mounted.current) setBusy(false);
       setRunning(false);
     }
   }
@@ -406,7 +437,7 @@ function Workbench({
     } catch (e) {
       setError(message(e));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
   function toggleWatch(row: { term: string; country: string }) {
@@ -546,7 +577,7 @@ function Workbench({
                 drafts: [...prev.drafts.filter((d) => d.versionId !== version.id || d.locale !== locale), result],
               }));
               setEdits(undefined);
-              mark(false);
+              if (mounted.current) mark(false);
             }, "Private draft saved. Your App Store listing is unchanged.")
           }
         />

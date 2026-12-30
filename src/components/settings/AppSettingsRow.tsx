@@ -1,11 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { AppConfig } from "@/lib/store/paths";
 
 export function AppSettingsRow({
   appId, name, initial,
 }: { appId: string; name: string; initial: AppConfig }) {
+  const router = useRouter();
+  const saved = useRef(initial);
   const [hidden, setHidden] = useState(initial.hidden);
   const [archived, setArchived] = useState(initial.archived);
   const [keywords, setKeywords] = useState<{ term: string; country: string }[]>(initial.keywords);
@@ -20,23 +23,34 @@ export function AppSettingsRow({
     if (keywords.some((k) => k.term.toLowerCase() === t.toLowerCase() && k.country === country)) return;
     setKeywords([...keywords, { term: t, country }]);
     setTerm("");
+    setStatus("idle");
   }
   function removeKeyword(i: number) {
     setKeywords(keywords.filter((_, idx) => idx !== i));
+    setStatus("idle");
   }
 
   async function save() {
+    const patch = {
+      appId,
+      ...(hidden !== saved.current.hidden && { hidden }),
+      ...(archived !== saved.current.archived && { archived }),
+      ...(keywords !== saved.current.keywords && { keywords, previousKeywords: saved.current.keywords }),
+    };
+    if (Object.keys(patch).length === 1) return;
     setStatus("saving");
     setError("");
     try {
       const res = await fetch("/api/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ appId, hidden, archived, keywords }),
+        body: JSON.stringify(patch),
       });
-      if (!res.ok) throw new Error(`save failed: ${res.status} ${await res.text()}`);
+      if (res.status === 409) throw new Error("Settings changed elsewhere. Reload before editing again.");
+      if (!res.ok) throw new Error("Could not save your settings. Try again.");
+      saved.current = { ...saved.current, hidden, archived, keywords };
       setStatus("saved");
-      setTimeout(() => setStatus("idle"), 2000);
+      if ("archived" in patch) router.refresh();
     } catch (e: unknown) {
       setStatus("error");
       setError(String((e as { message?: string })?.message ?? e));
@@ -44,7 +58,8 @@ export function AppSettingsRow({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <fieldset className="flex min-w-0 flex-col gap-3" disabled={status === "saving"}
+      onChange={() => { if (status === "saved") setStatus("idle"); }}>
       <div className="flex items-baseline justify-between">
         <span className="font-semibold">{name}</span>
         <span className="text-xs text-[var(--muted,#888)]">{appId}</span>
@@ -57,7 +72,7 @@ export function AppSettingsRow({
         </label>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />
-          Archive (stop collecting)
+          Archive (stop per-app collection)
         </label>
       </div>
 
@@ -114,6 +129,6 @@ export function AppSettingsRow({
         {status === "saved" && <span className="text-xs text-green-700">Saved.</span>}
         {status === "error" && <span className="text-xs text-[var(--bad)]">{error}</span>}
       </div>
-    </div>
+    </fieldset>
   );
 }

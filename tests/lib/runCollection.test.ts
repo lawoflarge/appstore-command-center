@@ -54,6 +54,19 @@ it("picks the least recently attempted analytics and honors an explicit manual b
   expect(mocks.store.writeJson).toHaveBeenCalledTimes(1);
 });
 
+it("keeps hidden apps in rotation and skips archived apps on automatic and manual refresh", async () => {
+  const { planCronBatch, runRefreshStart } = await import("@/lib/runCollection");
+  mocks.store.readJson.mockResolvedValue({ apps: {
+    "100": { archived: true, hidden: false, keywords: [] },
+    "200": { archived: false, hidden: true, keywords: [] },
+  } });
+  mocks.store.writeJson.mockImplementationOnce(async (_path, _value, _message, merge) => merge(null));
+  const active = { batch: ["200"], batchOf: 1 };
+  expect(await planCronBatch(4, null)).toEqual(active);
+  expect(await planCronBatch(4, 0)).toEqual(active);
+  expect((await runRefreshStart()).appIds).toEqual(["200"]);
+});
+
 it("a hard timeout before the first collector finishes cannot pin an entire rotation", async () => {
   const { planCronBatch } = await import("@/lib/runCollection");
   let saved: RunStatus = { lastRun: "", lastSuccess: "", perApp: {} };

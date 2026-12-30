@@ -6,16 +6,14 @@ export function applyConfigPatch(cfg: Config, patch: {
 }): Config {
   const cur = cfg.apps[patch.appId] ?? { hidden: false, archived: false, keywords: [] };
   return {
+    ...cfg,
     apps: {
       ...cfg.apps,
       [patch.appId]: {
+        ...cur,
         hidden: patch.hidden ?? cur.hidden,
         archived: patch.archived ?? cur.archived,
         keywords: patch.keywords ?? cur.keywords,
-        goalDownloadsPerMonth: cur.goalDownloadsPerMonth,
-        // Hand-set app transfer cutoff (lib/countFrom.ts). Not patchable from Settings, and it
-        // must survive every Settings save or the next collection rewrites the old history.
-        countFrom: cur.countFrom,
       },
     },
   };

@@ -190,6 +190,32 @@ test("retired app failures stay available for history but cannot block a clean c
   expect(status.cronAttempts).toEqual(cronAttempts);
 });
 
+test("archiving between planning and collection skips stale requests without losing history", async () => {
+  const store = memStore();
+  const old = { analytics: { ok: false, at: "2026-05-01T00:00:00Z" } };
+  store.fs.set("data/run-status.json", { perApp: { "1": old }, activeAppIds: ["1"] });
+  store.fs.set("data/config.json", { apps: { "1": { archived: true, hidden: false, keywords: [] } } });
+  const deps = okDeps({
+    collectSales: vi.fn(async () => ({})),
+    collectAnalytics: vi.fn(async () => ({})),
+    runIntelligence: vi.fn(runIntelligence),
+  });
+  const input = { day: "2026-05-18", store, deps, appIds: ["1"] };
+  const archived = await runDailyCollection(input);
+  expect(archived.activeAppIds).toEqual([]);
+  expect(archived.perApp["1"]).toEqual(old);
+  expect(archived.lastSuccess).toBeTruthy();
+  expect(deps.collectSales).not.toHaveBeenCalled();
+  expect(deps.collectAnalytics).not.toHaveBeenCalled();
+  expect(store.fs.has("data/1/meta.json")).toBe(false);
+  expect(store.fs.get("data/insights.json").apps).toEqual({});
+
+  store.fs.set("data/config.json", { apps: { "1": { archived: false, hidden: true, keywords: [] } } });
+  const restored = await runDailyCollection(input);
+  expect(restored.activeAppIds).toEqual(["1"]);
+  expect(deps.collectAnalytics).toHaveBeenCalledOnce();
+});
+
 test("any collector failure leaves lastSuccess empty (silent-failure watch)", async () => {
   const store = memStore();
   const status = await runDailyCollection({

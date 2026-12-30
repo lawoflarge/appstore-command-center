@@ -74,8 +74,9 @@ export function RefreshButton({ asOf }: { asOf?: string }) {
       setStage("Finishing…");
       const finish = await post({ phase: "finish" });
       const warnings: string[] = [];
-      const coverage = syncCoverage(appIds, finish.status?.perApp ?? {}, Date.now());
-      if (coverage.failed || coverage.recent < appIds.length) {
+      const active = appIds.filter((id) => !finish.status?.activeAppIds || finish.status.activeAppIds.includes(id));
+      const coverage = syncCoverage(active, finish.status?.perApp ?? {}, Date.now());
+      if (coverage.failed || coverage.recent < active.length) {
         warnings.push("Some apps could not be fully refreshed.");
       }
       if (start.subscriptions && !start.subscriptions.ok) {
