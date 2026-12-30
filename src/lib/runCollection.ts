@@ -111,9 +111,10 @@ function setup() {
 
 export async function planCronBatch(size: number, override: number | null) {
   const { key, day, store } = setup();
-  countFromMap(await store.readJson<Config>(configPath(), { apps: {} }));
+  const config = await store.readJson<Config>(configPath(), { apps: {} });
+  countFromMap(config);
   const apps = await discoverApps(ascFetchApps(key), day);
-  const ids = apps.map((a) => a.appId);
+  const ids = apps.map((a) => a.appId).filter((id) => !config.apps[id]?.archived);
   if (override !== null) {
     return { batch: selectRoundRobinBatch(ids, size, override), batchOf: ids.length };
   }
@@ -147,7 +148,8 @@ export async function runRefreshStart(): Promise<{ appIds: string[]; admob: Admo
     collectAdmobInto(e, store, reportDay),
     collectSubscriptionsInto(ascFetchSubscriptionsTsv(key, e.ASC_VENDOR_NUMBER), store, reportDay, { countFrom }),
   ]);
-  return { appIds: apps.map((a) => a.appId), admob, subscriptions };
+  const appIds = apps.map((a) => a.appId).filter((id) => !config.apps[id]?.archived);
+  return { appIds, admob, subscriptions };
 }
 
 // Phase 2: per-app collection for one batch. No intelligence (deferred to finish) so each call

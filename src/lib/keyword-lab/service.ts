@@ -39,7 +39,7 @@ async function catalog(db: Store) {
     !status.activeAppIds.every((id) => typeof id === "string" && /^[1-9]\d{0,11}$/.test(id))
   )
     throw Error("No discovery snapshot");
-  const ids = status.activeAppIds;
+  const ids = status.activeAppIds.filter((id) => !config.apps[id]?.archived);
   return { config, ids, cutoffs: countFromMap(config, "countNothing") };
 }
 
@@ -92,7 +92,7 @@ export async function portfolio(): Promise<App[]> {
         id,
         name: meta?.name ?? id,
         tracked: keywordWatches(c?.keywords).length,
-        hidden: !!(c?.archived || c?.hidden),
+        hidden: !!c?.hidden,
         ...compare(onOrAfter(rows, cutoffs[id]), today),
       };
     }),
@@ -226,6 +226,10 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     const p = actions.search.parse(input);
     const sample = await search(id, p.country, p.term, p.platform === "MAC_OS");
     if (write && owned && sample.day >= (cutoffs[id] ?? "")) {
+      // The public search can finish after the owner has changed the portfolio.
+      const current = await db.readJson<Config | null>(configPath(), null);
+      if (!current?.apps || current.apps[id]?.archived || sample.day < (countFromMap(current, "countNothing")[id] ?? ""))
+        return sample;
       await writer().writeJson(
         samplePath(id, p.platform, sample.day),
         [sample],
@@ -245,7 +249,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     const p = actions.watch.parse(input);
     let result: Workspace["watches"] = [];
     await store.writeJson(configPath(), config, "Update keyword watch", (previous) => {
-      if (!previous || berlinDay() < (countFromMap(previous, "countNothing")[id] ?? ""))
+      if (!previous || previous.apps[id]?.archived || berlinDay() < (countFromMap(previous, "countNothing")[id] ?? ""))
         throw Error("No current config");
       const next = toggle(previous, id, p.country, p.term, p.enabled);
       result = next.apps[id].keywords;

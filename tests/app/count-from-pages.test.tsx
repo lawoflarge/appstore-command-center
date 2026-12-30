@@ -67,6 +67,20 @@ it("revenue page counts a transferred app's proceeds and subscription stock only
   expect(screen.queryByText("Transferred App Weekly", { exact: false })).toBeNull();
 });
 
+it("filters archived subscriptions without losing hidden or newly reported products", async () => {
+  records.set("data/config.json", { apps: {
+    "100": { archived: true }, "300": { hidden: true },
+  } });
+  records.set("data/subscriptions/latest.json", {
+    reportDate: "2026-10-04", collectedAt: "2026-10-05T00:00:00Z", source: "SUBSCRIPTION/SUMMARY 1_3",
+    products: [product("100", "Retired"), product("300", "Private"), product("400", "New")],
+  });
+  render(await RevenuePage({}));
+  expect(screen.queryByText("Retired Weekly", { exact: false })).toBeNull();
+  expect(screen.getByText("Private Weekly", { exact: false })).toBeInTheDocument();
+  expect(screen.getByText("New Weekly", { exact: false })).toBeInTheDocument();
+});
+
 it("uses the current Berlin month while leaving previous Apple report dates intact", async () => {
   vi.setSystemTime(new Date("2026-10-31T23:10:00Z"));
   records.set("data/100/sales/2026-10.json", [sale("2026-10-31", 3)]);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
-import { cleanup, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import Lab from "@/app/keyword-lab/Lab";
 import { Portfolio } from "@/app/keyword-lab/Overview";
 import * as common from "@/app/keyword-lab/common";
@@ -91,6 +91,65 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+test("a portfolio refresh drops the selected archived app without a public lookup", async () => {
+  const opened: string[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    const { action, input } = JSON.parse(String(init.body));
+    if (action === "workspace") opened.push(input.appId);
+    return Response.json({ data: action === "workspace" ? w : [] });
+  });
+  const { rerender } = render(<Lab apps={[app]} />);
+  await screen.findByRole("table", { name: "Keyword rankings" });
+  rerender(<Lab apps={[]} />);
+  expect(screen.queryByRole("table", { name: "Keyword rankings" })).toBeNull();
+  expect(screen.queryByText("Workshop")).toBeNull();
+  expect(opened).toEqual(["42"]);
+});
+
+test("archiving in another tab lets the editor recover unsaved copy without saving or refetching", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)).action);
+    return Response.json({ data: w });
+  });
+  const { rerender } = render(<Lab apps={[app]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Optimize" }));
+  fireEvent.change(screen.getByLabelText(/Keywords ·/), { target: { value: "cut,shop" } });
+  rerender(<Lab apps={[]} />);
+  expect(screen.getByLabelText("Unsaved listing")).toHaveValue("Workshop\nPanel planner\ncut,shop");
+  expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Discard edits" }));
+  expect(screen.queryByLabelText("Unsaved listing")).toBeNull();
+  expect(calls).toEqual(["workspace"]);
+});
+
+test("a late save from an archived app cannot clear the next app's unsaved edits", async () => {
+  let finish!: (value: Response) => void;
+  const delayed = new Promise<Response>((resolve) => { finish = resolve; });
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    const { action, input } = JSON.parse(String(init.body));
+    if (action === "draft") return delayed;
+    return Response.json({ data: { ...w, id: input.appId } });
+  });
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const edit = async (value: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: "Optimize" }));
+    fireEvent.change(screen.getByLabelText(/Keywords ·/), { target: { value } });
+  };
+  const { rerender } = render(<Lab apps={[app]} />);
+  await edit("old");
+  click("Save draft");
+  rerender(<Lab apps={[{ ...app, id: "43", name: "Studio" }]} />);
+  click("Discard edits");
+  await edit("keep,this");
+  await act(async () => {
+    finish(Response.json({ data: { versionId: "v1", locale: "en-US", keywords: "old" } }));
+    await delayed;
+  });
+  rerender(<Lab apps={[]} />);
+  expect(screen.getByLabelText("Unsaved listing")).toHaveValue("Workshop\nPanel planner\nkeep,this");
+});
+
 test("market scope, comparison, new query, private draft, and country drilldown", async () => {
   const calls: { action: string; input: Record<string, string> }[] = [];
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {

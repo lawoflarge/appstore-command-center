@@ -33,6 +33,15 @@ test("cron logs contain counts only and reject invalid overrides before collecti
   expect(await res.json()).toEqual({
     ok: true, batchSize: 1, batchOf: 2, failedApps: 1, admobOk: false, subscriptionsOk: true,
   });
+  // This app was archived after planning. Its retained failure belongs only to its history.
+  vi.mocked(runCronBatch).mockResolvedValueOnce({
+    status: { lastRun: "", lastSuccess: "", activeAppIds: [], perApp: {
+      "1": { analytics: { ok: false, at: "", error: "historical" } },
+    } },
+    admob: { ok: true, rows: 0 },
+    subscriptions: { ok: true, products: 0, reportDate: "2026-12-14" },
+  });
+  expect(await (await GET(req())).json()).toMatchObject({ ok: true, batchSize: 0, failedApps: 0 });
   vi.mocked(runCronBatch).mockRejectedValueOnce(new Error("internal exception"));
   const failed = await GET(req("?batch=0"));
   expect(planCronBatch).toHaveBeenLastCalledWith(4, 0);

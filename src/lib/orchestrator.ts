@@ -111,11 +111,14 @@ export async function runDailyCollection(input: {
 }): Promise<RunStatus> {
   const { day, store, deps } = input;
   const runIntel = input.intelligence ?? true;
-  const allApps = await deps.discoverApps();
+  const discovered = await deps.discoverApps();
+  const config = await store.readJson<Config>(configPath(), { apps: {} });
+  // An owner can archive an app after a batch is planned. Keep its saved records
+  // available for restoration while excluding it from this run and its status.
+  const allApps = discovered.filter((app) => !config.apps[app.appId]?.archived);
   const apps = input.appIds
     ? allApps.filter((a) => input.appIds!.includes(a.appId))
     : allApps;
-  const config = await store.readJson<Config>(configPath(), { apps: {} });
   // Per-app countFrom (app transfer cutoff, see lib/countFrom.ts): every collector below drops
   // rows dated before it BEFORE writing, so neither Apple's rolling windows nor a re-run can
   // persist the previous owner's history.
@@ -256,7 +259,7 @@ export async function runDailyCollection(input: {
 
   // Intelligence must reflect EVERY app, not just the ones collected in this (possibly
   // partial) run — the cron processes a rotating batch and the refresh collects in batches.
-  // Build the inputs from the persisted store for all discovered apps so a full run and a
+  // Build the inputs from the persisted store for all active apps so a full run and a
   // batch run converge on the same insights.
   if (runIntel) {
     try {
