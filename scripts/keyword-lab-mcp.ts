@@ -277,7 +277,7 @@ server.registerTool(
   "traffic",
   {
     description:
-      "Read weekly Search impressions, product views and first downloads by country for an owned app. Each row gives discoverySource and downloadSource independently. weekly means Apple's weekly report, daily sums seven verified dates, null means unknown. Daily Discovery fallback covers only the latest completed week. No term attribution.",
+      "Read weekly Search impressions, product views and first downloads by country for an owned app. Each row gives discoverySource and downloadSource independently. weekly means Apple's weekly report, daily sums seven verified dates, null means unknown. Daily Discovery fallback covers only the latest completed week. listDownloads, productDownloads and otherDownloads split first downloads by page type. Missing page classifications leave all three null. productViews is a separate Discovery metric. No term attribution.",
     inputSchema: actions.traffic.extend({ country: country.optional() }).strict(),
     annotations,
   },

@@ -45,6 +45,7 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
   const [query, filter] = useState("");
   const [selected, select] = useState("");
   const [missing, onlyMissing] = useState(false);
+  const [byPage, showPages] = useState(false);
   const [shown, show] = useState(25);
   const dates = Array.from(new Set(traffic?.map((r) => r.day)))
     .sort()
@@ -68,7 +69,8 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
         (!missing || !m.gaps || m.gaps.length),
     )
     .sort((a, b) => {
-      if (sort === "impressions" || sort === "downloads") {
+      if (sort === "impressions" || sort === "downloads" || sort === "listDownloads" ||
+          sort === "productDownloads" || sort === "otherDownloads") {
         const first = difference(a.current?.[sort], a.previous?.[sort]);
         const second = difference(b.current?.[sort], b.previous?.[sort]);
         if (first !== second) return (first ?? Infinity) - (second ?? Infinity);
@@ -179,9 +181,22 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
         {day && (
           <select aria-label="Market order" value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="current">Most downloads</option>
-            <option value="impressions">Impression change · lowest first</option>
+            {!byPage && <option value="impressions">Impression change · lowest first</option>}
             <option value="downloads">Download change · lowest first</option>
+            {byPage && <>
+              <option value="listDownloads">List change · lowest first</option>
+              <option value="productDownloads">Product page change · lowest first</option>
+              <option value="otherDownloads">Other pages change · lowest first</option>
+            </>}
           </select>
+        )}
+        {day && (
+          <button className={s.chip} aria-pressed={byPage} onClick={() => {
+            showPages(!byPage);
+            setSort(byPage ? period?.metric ?? "current" : "current");
+          }}>
+            Downloads by page
+          </button>
         )}
         <button
           className={s.chip}
@@ -215,6 +230,14 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
                 "Download source",
                 "Previous week Discovery source",
                 "Previous week download source",
+                "Product page first downloads",
+                "Other page first downloads",
+                "Previous week list first downloads",
+                "Previous week product page first downloads",
+                "Previous week other page first downloads",
+                "List first download change",
+                "Product page first download change",
+                "Other page first download change",
               ],
               ...rows.map((m) => [
                 m.name,
@@ -235,6 +258,14 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
                 m.current?.downloadSource ?? null,
                 m.previous?.discoverySource ?? null,
                 m.previous?.downloadSource ?? null,
+                m.current?.productDownloads ?? null,
+                m.current?.otherDownloads ?? null,
+                m.previous?.listDownloads ?? null,
+                m.previous?.productDownloads ?? null,
+                m.previous?.otherDownloads ?? null,
+                difference(m.current?.listDownloads, m.previous?.listDownloads),
+                difference(m.current?.productDownloads, m.previous?.productDownloads),
+                difference(m.current?.otherDownloads, m.previous?.otherDownloads),
               ]),
             ])
           }
@@ -254,8 +285,10 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
         </p>
       )}
       <p className={s.muted}>
-        Discovery covers Search impressions and product page views. No page is a subset of first downloads. Missing reports appear as dashes.
-        Apple does not identify individual organic keywords in these totals.
+        {byPage && day
+          ? "Search first downloads, previous week → selected week. Apple labels list downloads “No page.” Other pages include store sheets. A missing page type leaves the split unknown."
+          : "Discovery covers Search impressions and product page views. No page counts first downloads from a list."}
+        {" "}A dash means unavailable. Apple does not identify individual organic keywords in these totals.
       </p>
       {!rows.length ? (
         <p>No matching markets.</p>
@@ -266,14 +299,21 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
               <thead>
                 <tr>
                   <th>Market</th>
-                  <th>Prior impressions</th>
-                  <th>Impressions</th>
-                  <th>Impression change</th>
-                  <th>Product views</th>
-                  <th>First downloads</th>
-                  <th>Download change</th>
-                  <th>No page</th>
-                  <th>Missing languages</th>
+                  {byPage && day ? <>
+                    <th>First downloads</th>
+                    <th>List</th>
+                    <th>Product page</th>
+                    <th>Other pages</th>
+                  </> : <>
+                    <th>Prior impressions</th>
+                    <th>Impressions</th>
+                    <th>Impression change</th>
+                    <th>Product views</th>
+                    <th>First downloads</th>
+                    <th>Download change</th>
+                    <th>No page</th>
+                    <th>Missing languages</th>
+                  </>}
                 </tr>
               </thead>
               <tbody>
@@ -288,16 +328,22 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
                         {m.name}
                       </button>
                     </td>
-                    <td>{num(m.previous?.impressions)}</td>
-                    <td>{num(m.current?.impressions)}</td>
-                    <td>{delta(m.current?.impressions ?? null, m.previous?.impressions)}</td>
-                    <td>{num(m.current?.productViews)}</td>
-                    <td>{num(m.current?.downloads)}</td>
-                    <td>{delta(m.current?.downloads ?? null, m.previous?.downloads)}</td>
-                    <td>{num(m.current?.listDownloads)}</td>
-                    <td style={{ whiteSpace: "normal", minWidth: 160 }}>
-                      {m.gaps ? m.gaps.map(language).join(", ") || "Covered" : "Unknown"}
-                    </td>
+                    {byPage && day ? (
+                      (["downloads", "listDownloads", "productDownloads", "otherDownloads"] as const).map(field => (
+                        <td key={field}>{num(m.previous?.[field])} → {num(m.current?.[field])}</td>
+                      ))
+                    ) : <>
+                      <td>{num(m.previous?.impressions)}</td>
+                      <td>{num(m.current?.impressions)}</td>
+                      <td>{delta(m.current?.impressions ?? null, m.previous?.impressions)}</td>
+                      <td>{num(m.current?.productViews)}</td>
+                      <td>{num(m.current?.downloads)}</td>
+                      <td>{delta(m.current?.downloads ?? null, m.previous?.downloads)}</td>
+                      <td>{num(m.current?.listDownloads)}</td>
+                      <td style={{ whiteSpace: "normal", minWidth: 160 }}>
+                        {m.gaps ? m.gaps.map(language).join(", ") || "Covered" : "Unknown"}
+                      </td>
+                    </>}
                   </tr>
                 ))}
               </tbody>
