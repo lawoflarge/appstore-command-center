@@ -1,4 +1,14 @@
+import { addDays } from "@/lib/dates";
+
 export interface Point { day: string; value: number; }
+
+// Keep the report's calendar month and the preceding one together, even
+// when Apple is still reporting December in a January snapshot.
+export function reportMonths(day: string, countFrom?: string) {
+  const month = day.slice(0, 7);
+  return [addDays(month + "-01", -1).slice(0, 7), month]
+    .filter(m => !countFrom || m >= countFrom.slice(0, 7));
+}
 
 const utcDow = (day: string) => new Date(day + "T00:00:00Z").getUTCDay();
 

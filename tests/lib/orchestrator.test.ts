@@ -1,6 +1,7 @@
 import { test, expect, vi } from "vitest";
 import { mergeAnalyticsDay, runDailyCollection } from "@/lib/orchestrator";
 import { runIntelligence } from "@/lib/intelligence/engine";
+import { readInsights } from "@/lib/intelligence/current";
 import { parseAnalyticsGroups } from "@/lib/sources/analytics";
 import { makeStore } from "@/lib/store/store";
 
@@ -216,6 +217,88 @@ test("intelligence reads each month once on a 31st after a shorter month", async
   expect(runIntelligence.mock.calls[0][0].apps[0].downloads).toEqual([
     { day: "2026-04-30", value: 2 }, { day: "2026-05-28", value: 0 }, { day: "2026-05-31", value: 3 },
   ]);
+});
+
+function yearEndStore(november: number, countFrom?: string) {
+  const store = memStore();
+  const report = (day: string, downloads: number) => ({
+    day, downloads, downloadsProcessed: day, bySource: { "App Store search": downloads },
+    impressions: 0, pageViews: 0,
+  });
+  store.fs.set("data/config.json", { apps: {
+    "1": { hidden: false, archived: false, keywords: [], countFrom },
+  } });
+  const prior = ["04", "11", "18", "25"].map(d => report("2026-11-" + d, november));
+  const recent = ["02", "09", "16", "23"].map(d => report("2026-12-" + d, 10));
+  // The rolling files overlap. Only each month's own reports are authoritative.
+  store.fs.set("data/1/analytics/2026-11.json", [...prior, ...recent]);
+  store.fs.set("data/1/analytics/2026-12.json", [
+    prior[3], ...recent, report("2026-12-30", 1),
+    { ...report("2026-12-31", 0), downloadsPending: true },
+  ]);
+  store.fs.set("data/1/analytics/2027-01.json", [
+    { ...report("2027-01-01", 0), downloadsProcessed: "2027-01-02" },
+  ]);
+  return store;
+}
+
+test("the Berlin new year alone cannot trigger a download drop for December 30", async () => {
+  const store = yearEndStore(1);
+  for (const day of ["2026-12-31", "2027-01-01"]) {
+    store.readJson.mockClear();
+    await runDailyCollection({ day, store, appIds: [], deps: okDeps({ runIntelligence }) });
+    const saved = store.fs.get("data/insights.json");
+    expect(saved.generatedAt).toBe(day);
+    expect(saved.apps["1"].anomaly).toBeNull();
+    const paths = store.readJson.mock.calls.map(([p]) => p).filter(p => p.includes("/analytics/"));
+    expect(paths.filter(p => p.endsWith("2026-11.json"))).toHaveLength(1);
+    expect(paths).toHaveLength(day === "2026-12-31" ? 2 : 3);
+  }
+  expect(store.fs.get("data/insights.json").apps["1"].forecast).toMatchObject({
+    soFar: 0, reportedThrough: null, reportedDays: 0,
+  });
+});
+
+test.each([
+  [undefined, 8], ["2026-11-18", 6], ["2026-12-01", 4],
+] as const)("a real December drop keeps its weekday sources in January after cutoff %s", async (countFrom, n) => {
+  const store = yearEndStore(10, countFrom);
+  await runDailyCollection({ day: "2027-01-01", store, appIds: [], deps: okDeps({ runIntelligence }) });
+  const app = (await readInsights(store)).apps["1"];
+  expect(app.anomaly).toMatchObject({ day: "2026-12-30", direction: "drop", weekdayCount: n, baseline: 10 });
+  expect(app.dailySources).toContain("Search 10 → 1");
+  if (countFrom === "2026-12-01")
+    expect(store.readJson.mock.calls.some(([p]) => p.endsWith("/analytics/2026-11.json"))).toBe(false);
+});
+
+test("an unreadable extra month suppresses only that app's anomaly until the next successful read", async () => {
+  const store = yearEndStore(10);
+  const [app] = await okDeps().discoverApps();
+  const deps = okDeps({ runIntelligence, discoverApps: async () => [app, { ...app, appId: "2" }] });
+  const request = { day: "2027-01-01", store, appIds: [], deps };
+  let outage = true;
+  store.readJson.mockImplementation(async (path, fallback) => {
+    if (outage && path === "data/1/analytics/2026-11.json") throw Error("offline");
+    return store.fs.get(path) ?? fallback;
+  });
+  const failed = await runDailyCollection(request);
+  expect(failed.perApp["1"].intelligence.ok).toBe(false);
+  expect(failed.perApp["2"].intelligence.ok).toBe(true);
+  const saved = store.fs.get("data/insights.json");
+  expect(saved.apps["1"].anomaly).toBeNull();
+  expect(saved.apps["1"].forecast.reportedThrough).toBeNull();
+  outage = false;
+  const recovered = await runDailyCollection(request);
+  expect(recovered.perApp["1"].intelligence.ok).toBe(true);
+  expect(store.fs.get("data/insights.json").apps["1"].anomaly.weekdayCount).toBe(8);
+});
+
+test("a dated January zero advances the anomaly window without reading November", async () => {
+  const store = yearEndStore(1);
+  await runDailyCollection({ day: "2027-01-02", store, appIds: [], deps: okDeps({ runIntelligence }) });
+  const app = store.fs.get("data/insights.json").apps["1"];
+  expect(app.forecast).toMatchObject({ reportedThrough: "2027-01-01", reportedDays: 1 });
+  expect(store.readJson.mock.calls.some(([p]) => p.endsWith("/analytics/2026-11.json"))).toBe(false);
 });
 
 test("runDailyCollection writes per-app data + insights + run-status, isolating failures", async () => {
