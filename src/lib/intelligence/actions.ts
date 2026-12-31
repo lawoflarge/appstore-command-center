@@ -1,3 +1,4 @@
+import type { MarketPeriod } from "@/lib/keyword-lab/market-period";
 import { weeklyCoverage, type NextCheck } from "./funnel";
 import { anomalyDetail } from "./anomaly";
 import type { Insights, AppInsight } from "./engine";
@@ -22,6 +23,7 @@ export interface ActionItem {
   recommendation: string;
   destination?: NextCheck["destination"] | "rankings";
   storefront?: string;
+  period?: MarketPeriod;
   score: number;
 }
 
@@ -60,12 +62,16 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
   if (comparison && weeklyCoverage(a.funnel) === "complete" && leak !== "none") {
     const byView = leak === "pageView_to_install";
     const visibility = leak === "search_visibility";
+    const destination = a.funnel.nextCheck?.destination ?? (visibility ? "markets" : undefined);
     items.push({
       appId, appName: a.name, kind: visibility ? "search_visibility" : byView ? "funnel_pvd" : "funnel_ipv", severity: "opportunity",
       title: visibility ? "Fewer Search impressions and first downloads" :
         byView ? "Fewer downloads per 100 page views" : "Fewer page views per 100 impressions",
       detail: a.funnel.message,
-      destination: a.funnel.nextCheck?.destination ?? (visibility ? "markets" : undefined),
+      destination,
+      period: destination === "markets"
+        ? { through: comparison.through, metric: a.funnel.nextCheck?.metric ?? (visibility ? "impressions" : "downloads") }
+        : undefined,
       recommendation: a.funnel.nextCheck?.recommendation ?? (visibility
         ? "Check Search impressions by storefront in Keyword Lab." : byView
         ? "Check downloads by source. Direct installs can bypass the product page."

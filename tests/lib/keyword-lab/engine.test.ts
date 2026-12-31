@@ -323,3 +323,9 @@ test("scheduled rank collection reuses top ten without an extra fetch", async ()
   expect(rows.rows[0]).toMatchObject({ rank: 1, returned: 1, top: [{ id: "123", ratings: 1 }] });
   expect(api).toHaveBeenCalledTimes(1);
 });
+
+test("only finite numbers can bypass CSV text escaping on negative changes", () => {
+  expect(csv([[-17, "-17", "-2+3", -Infinity, 0, null]])).toBe(
+    '"-17","\'-17","\'-2+3","\'-Infinity","0",""',
+  );
+});

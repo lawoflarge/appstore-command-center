@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { marketsHref } from "@/lib/keyword-lab/market-period";
 import { addDays } from "@/lib/dates";
 import type { AppInsight } from "@/lib/intelligence/engine";
 import { weeklyCoverage } from "@/lib/intelligence/funnel";
@@ -40,7 +41,7 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
                   <div className="min-w-0 break-words">
                     <div className="font-semibold">{app.name}</div>
                     {/^[0-9]{1,12}$/.test(id) && (
-                      <Link href={search ? `/keyword-lab?appId=${id}&view=markets` : `/app/${id}`}
+                      <Link href={search ? marketsHref(id, { through: c.through, metric: "impressions" }) : `/app/${id}`}
                         prefetch={false} className="inline-block py-1 underline"
                         aria-label={`${search ? "Search markets" : "App details"} for ${app.name}`}>
                         {search ? "Search markets" : "App details"}

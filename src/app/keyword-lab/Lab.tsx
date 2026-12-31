@@ -7,29 +7,32 @@ import { language, market, MarketOptions, Modal, message, num, request, type Pla
 import Rankings from "./Rankings";
 import Outcomes from "./Outcomes";
 import { Ideas, Editor, Competitors, Research } from "./Research";
+import { marketPeriod, type MarketPeriod } from "@/lib/keyword-lab/market-period";
 import { Markets, Portfolio } from "./Overview";
 import s from "./lab.module.css";
 
 const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Outcomes", "Markets", "Portfolio"] as const;
 type Tab = (typeof sections)[number];
 
-type LabProps = { apps: App[]; requested?: string; marketsView?: boolean; storefront?: string };
+type LabProps = { apps: App[]; requested?: string; marketsView?: boolean; storefront?: string; period?: MarketPeriod };
 
-function entryKey(id?: string, markets?: boolean, country = "US") {
-  return id ? `${id}/${country}/${markets ? "markets" : "rankings"}` : "";
+function entryKey(id?: string, markets?: boolean, country = "US", period?: MarketPeriod) {
+  const context = markets && period ? `${period.through}/${period.metric}/` : "";
+  return id ? `${id}/${country}/${context}${markets ? "markets" : "rankings"}` : "";
 }
 
 function choice(app?: App, publicId = "") {
   return { id: app?.id ?? publicId, scope: app ? (app.hidden ? "portfolio" : "visible") : undefined } as const;
 }
 
-export default function Lab({ apps, requested, marketsView, storefront }: LabProps) {
+export default function Lab({ apps, requested, marketsView, storefront, period }: LabProps) {
   const visible = apps.filter((a) => !a.hidden).sort((a, b) => b.tracked - a.tracked || a.name.localeCompare(b.name));
   const linked = visible.find((a) => a.id === requested);
   const preferred = linked ?? visible[0];
   const initialCountry = linked && storefront ? storefront : "US";
-  const entry = entryKey(linked?.id, marketsView, initialCountry);
-  const [opened, setOpened] = useState(entry);
+  const target = linked && marketsView ? period : undefined;
+  const entry = entryKey(linked?.id, marketsView, initialCountry, target);
+  const [opened, setOpened] = useState({ key: entry, target });
   const [selection, setSelection] = useState(choice(preferred));
   // Only an explicit public selection may open a workspace outside the portfolio.
   const removed = selection.scope && !apps.some((a) =>
@@ -52,9 +55,9 @@ export default function Lab({ apps, requested, marketsView, storefront }: LabPro
   const scope = selection.scope ?? (external ? undefined : "visible");
   const data = loaded?.id === id && (!external || loaded.external) ? loaded : undefined;
   // A changed query can reuse this component. Keep unsaved drafts across refreshes.
-  if (removed || (entry !== opened && (!dirty || accepted) && !busy)) {
+  if (removed || (entry !== opened.key && (!dirty || accepted) && !busy)) {
     setDiscard(undefined);
-    setOpened(entry);
+    setOpened({ key: entry, target });
     setCountry(initialCountry);
     setSelection(choice(preferred));
     if (removed && unsaved) setRecovery(unsaved);
@@ -118,8 +121,10 @@ export default function Lab({ apps, requested, marketsView, storefront }: LabPro
         const match = ids.length === 1 && apps.some(app => app.id === ids[0] && !app.hidden);
         const countries = params.getAll("country");
         const selected = countries.length === 1 ? shopCountry.safeParse(countries[0]).data : undefined;
+        const dates = params.getAll("through"), metrics = params.getAll("metric");
+        const period = dates.length === 1 && metrics.length <= 1 ? marketPeriod(dates[0], metrics[0]) : undefined;
         setDiscard({
-          entry: entryKey(match ? ids[0] : undefined, views.length === 1 && views[0] === "markets", selected),
+          entry: entryKey(match ? ids[0] : undefined, views.length === 1 && views[0] === "markets", selected, period),
           draft: unsaved,
         });
       }
@@ -227,7 +232,8 @@ export default function Lab({ apps, requested, marketsView, storefront }: LabPro
         <Workbench
           key={id + platform}
           initial={data}
-          entry={opened}
+          entry={opened.key}
+          period={opened.target}
           apps={apps}
           country={country}
           platform={platform}
@@ -332,6 +338,7 @@ function FindApp({
 type WorkProps = {
   initial: Workspace;
   entry: string;
+  period?: MarketPeriod;
   apps: App[];
   country: string;
   platform: Platform;
@@ -346,6 +353,7 @@ type WorkProps = {
 function Workbench({
   initial,
   entry,
+  period,
   apps,
   country,
   platform,
@@ -632,6 +640,8 @@ function Workbench({
       {tab === "Outcomes" && canViewOutcomes && <Outcomes key={data.id} appId={data.id} locale={locale} />}
       {tab === "Markets" && (
         <Markets
+          key={entry}
+          period={entryTab === "Markets" ? period : undefined}
           {...{ traffic, busy, country, changeCountry }}
           version={data.metadataError ? undefined : version}
           data={data}

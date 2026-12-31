@@ -17,6 +17,7 @@ export type FunnelStage = {
 
 export interface NextCheck {
   destination: "referrals" | "markets" | "app";
+  metric?: "impressions" | "downloads";
   recommendation: string;
 }
 export interface FunnelDiagnosis {

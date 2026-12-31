@@ -21,7 +21,9 @@ test("incomplete weeks keep coverage distinct from zero and surface full traffic
   ]} />);
   getByText(/3 apps have complete traffic/).click();
   expect(getAllByRole("listitem").map(i => i.querySelector("a")?.getAttribute("href"))).toEqual([
-    "/keyword-lab?appId=3&view=markets", "/keyword-lab?appId=1&view=markets", "/app/2",
+    "/keyword-lab?appId=3&view=markets&through=2027-01-03&metric=impressions",
+    "/keyword-lab?appId=1&view=markets&through=2027-01-03&metric=impressions",
+    "/app/2",
   ]);
   expect(getByRole("link", { name: "App details for Missing" })).toBeTruthy();
   expect(getByText("Search impressions unavailable")).toBeTruthy();

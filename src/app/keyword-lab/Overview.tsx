@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { App, TrafficRow, Version, Workspace } from "@/lib/keyword-lab/contract";
 import { fold, markets } from "@/lib/keyword-lab/engine";
+import { marketMonday, type MarketPeriod } from "@/lib/keyword-lab/market-period";
 import { localePlan } from "@/lib/keyword-lab/locales";
 import { addDays } from "@/lib/dates";
 import { exportCSV, language, Limit, market, num } from "./common";
@@ -12,6 +13,7 @@ type MarketsProps = {
   version?: Version;
   data: Workspace;
   traffic?: TrafficRow[];
+  period?: MarketPeriod;
   load: () => void;
   changeCountry: (country: string) => void;
 };
@@ -27,7 +29,11 @@ function delta(current: number | null, previous?: number | null) {
   );
 }
 
-export function Markets({ traffic, busy, country, version, data, changeCountry, load }: MarketsProps) {
+function difference(current?: number | null, previous?: number | null) {
+  return current == null || previous == null ? null : current - previous;
+}
+
+export function Markets({ traffic, busy, country, version, data, changeCountry, load, period }: MarketsProps) {
   const listings = version?.listings;
   const coverage = version && localePlan(version, data);
   const [query, filter] = useState("");
@@ -37,7 +43,10 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
   const dates = Array.from(new Set(traffic?.map((r) => r.day)))
     .sort()
     .reverse();
-  const day = dates.includes(selected) ? selected : dates[0];
+  const target = period && marketMonday(period.through);
+  const [sort, setSort] = useState<string>(period?.metric ?? "current");
+  const defaultWeek = target && traffic ? (dates.includes(target) ? target : "") : dates[0];
+  const day = dates.includes(selected) ? selected : defaultWeek;
   const previous = day ? addDays(day, -7) : "";
   const configured = new Set(listings?.map((r) => r.locale));
   const rows = markets
@@ -52,11 +61,15 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
         fold(m.name + " " + m.code + " " + m.locales.map(language).join(" ")).includes(fold(query)) &&
         (!missing || !m.gaps || m.gaps.length),
     )
-    .sort(
-      (a, b) =>
-        (b.current?.downloads ?? -1) - (a.current?.downloads ?? -1) ||
-        (b.current?.impressions ?? -1) - (a.current?.impressions ?? -1),
-    );
+    .sort((a, b) => {
+      if (sort === "impressions" || sort === "downloads") {
+        const first = difference(a.current?.[sort], a.previous?.[sort]);
+        const second = difference(b.current?.[sort], b.previous?.[sort]);
+        if (first !== second) return (first ?? Infinity) - (second ?? Infinity);
+      }
+      return (b.current?.downloads ?? -1) - (a.current?.downloads ?? -1) ||
+        (b.current?.impressions ?? -1) - (a.current?.impressions ?? -1);
+    });
   return (
     <section className={`glass ${s.panel} ${s.stack}`}>
       <div className={s.spread}>
@@ -70,6 +83,18 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
           {busy ? "Working…" : traffic ? "Refresh weeks" : "Load four weeks"}
         </button>
       </div>
+      {period && target && (
+        <div className={s.muted}>
+          <p>Insights period · {addDays(period.through, -6)} – {period.through}.</p>
+          {period.through !== addDays(target, 6) && (
+            <p>The latest full storefront week ending by that date runs {target} – {addDays(target, 6)}. Its dates differ from Insights.</p>
+          )}
+          {traffic && dates.length > 0 && !dates.includes(target) && (
+            <p className={s.alert}>The report for {target} – {addDays(target, 6)} is unavailable.
+              {!day && " Choose another week to see traffic."}</p>
+          )}
+        </div>
+      )}
       {traffic && !dates.length && <p className={s.alert}>No weekly Search reports available for this period.</p>}
       {coverage && version && (
         <div className={s.row}>
@@ -133,9 +158,10 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
           value={query}
           onChange={(e) => filter(e.target.value)}
         />
-        {!!day && (
+        {dates.length > 0 && (
           <div>
             <select aria-label="Week" value={day} onChange={(e) => select(e.target.value)}>
+              {!day && <option value="" disabled>Choose a week</option>}
               {dates.map((d) => (
                 <option key={d} value={d}>
                   {d} – {addDays(d, 6)}
@@ -143,6 +169,13 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
               ))}
             </select>
           </div>
+        )}
+        {day && (
+          <select aria-label="Market order" value={sort} onChange={(e) => setSort(e.target.value)}>
+            <option value="current">Most downloads</option>
+            <option value="impressions">Impression change · lowest first</option>
+            <option value="downloads">Download change · lowest first</option>
+          </select>
         )}
         <button
           className={s.chip}
@@ -167,6 +200,11 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
                 "First downloads",
                 "No page",
                 "Previous week first downloads",
+                "Previous week starting",
+                "Previous week Search impressions",
+                "Search impression change",
+                "First download change",
+                "Insights week ending",
               ],
               ...rows.map((m) => [
                 m.name,
@@ -178,6 +216,11 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
                 m.current?.downloads ?? null,
                 m.current?.listDownloads ?? null,
                 m.previous?.downloads ?? null,
+                previous || null,
+                m.previous?.impressions ?? null,
+                difference(m.current?.impressions, m.previous?.impressions),
+                difference(m.current?.downloads, m.previous?.downloads),
+                period?.through ?? null,
               ]),
             ])
           }
@@ -185,9 +228,15 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
           Export CSV
         </button>
       </div>
+      {day && (
+        <p className={s.muted} role="status">
+          Showing {day} – {addDays(day, 6)} against {previous} – {addDays(previous, 6)}.
+          {!dates.includes(previous) && " No report for the preceding week. Changes are unavailable."}
+        </p>
+      )}
       <p className={s.muted}>
-        Change compares first downloads with the preceding week. No page is a subset of first downloads. Missing reports
-        appear as dashes. Apple does not identify individual organic keywords in these totals.
+        Changes are relative to the preceding week. No page is a subset of first downloads. Missing reports appear as dashes.
+        Apple does not identify individual organic keywords in these totals.
       </p>
       {!rows.length ? (
         <p>No matching markets.</p>
@@ -198,10 +247,12 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
               <thead>
                 <tr>
                   <th>Market</th>
+                  <th>Prior impressions</th>
                   <th>Impressions</th>
+                  <th>Impression change</th>
                   <th>Product views</th>
                   <th>First downloads</th>
-                  <th>Change</th>
+                  <th>Download change</th>
                   <th>No page</th>
                   <th>Missing languages</th>
                 </tr>
@@ -218,7 +269,9 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
                         {m.name}
                       </button>
                     </td>
+                    <td>{num(m.previous?.impressions)}</td>
                     <td>{num(m.current?.impressions)}</td>
+                    <td>{delta(m.current?.impressions ?? null, m.previous?.impressions)}</td>
                     <td>{num(m.current?.productViews)}</td>
                     <td>{num(m.current?.downloads)}</td>
                     <td>{delta(m.current?.downloads ?? null, m.previous?.downloads)}</td>

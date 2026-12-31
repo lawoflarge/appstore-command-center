@@ -110,7 +110,9 @@ export default async function Glance() {
           </div>
         ) : (
           <p className="text-sm text-[var(--ink-2)]">
-            {Object.keys(insights.apps).length ? "No alerts from complete reports." : "Awaiting current insights."}
+            {!Object.keys(insights.apps).length ? "Awaiting current insights." :
+              incomplete === Object.keys(insights.apps).length ? "Waiting for complete weekly reports." :
+              "No alerts from complete reports."}
           </p>
         )}
         {incomplete > 0 && (
