@@ -161,6 +161,59 @@ test("complete Search acquisition separates list, product page and daily firsts"
   expect(items[1].detail).not.toContain("28 → 14");
 });
 
+test("does not break a tie in first downloads or views by the channel order", async () => {
+  for (const [source, label] of [["Web referrer", "Web referrals"], ["App Store browse", "Browse"]]) {
+    const rows = searchRows().map((row, i) => {
+      const each = i < 7 ? 4 : 2;
+      return {
+        ...row, downloads: each * 2, bySource: { "App Store search": each, [source]: each },
+        pageViews: i < 7 ? 20 : 16, impressions: 120,
+        trafficBySource: {
+          "App Store search": { impressions: 115, pageViews: i < 7 ? 12 : 10 },
+          [source]: { impressions: 5, pageViews: i < 7 ? 8 : 6 },
+        },
+      };
+    });
+    const [item] = await snapshotFor(rows);
+    expect(item.detail).toContain("Search page views 84 → 70");
+    expect(item.detail).toContain(label + " page views 56 → 42");
+    expect(item.recommendation).toContain("Search and " + label);
+    expect(item.recommendation).toContain("14 fewer first downloads each");
+    expect(item.recommendation).not.toMatch(/screenshot|keyword/i);
+    expect(item.destination).toBe("app");
+    expect(item.period).toBeUndefined();
+  }
+});
+
+test("Search firsts per thousand use reconciled Search events and include direct downloads", async () => {
+  const rows: AnalyticsDay[] = searchRows().map(r => ({ ...r, discoveryReported: true }));
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("Search first downloads per 1,000 Search impressions 42.1 → 10.5");
+  expect(item.detail).toContain("across all pages");
+  expect(item.detail).not.toMatch(/conversion|caused|people/i);
+  delete rows[0].searchDownloadPages;
+  expect((await snapshotFor(rows))[0].detail).toContain("Search page breakdown unavailable");
+  delete rows[0].downloadsProcessed;
+  expect((await snapshotFor(rows))[0].detail).not.toContain("per 1,000 Search impressions");
+  rows[0].downloadsProcessed = rows[0].day;
+  delete rows[0].discoveryReported;
+  expect((await snapshotFor(rows))[0].detail).not.toContain("per 1,000 Search impressions");
+  rows[0].discoveryProcessed = rows[0].day;
+  expect((await snapshotFor(rows))[0].detail).toContain("42.1 → 10.5");
+  rows[0].bySource = {};
+  expect((await snapshotFor(rows))[0].detail).not.toContain("per 1,000 Search impressions");
+});
+
+test("a zero denominator never creates a Search ratio", async () => {
+  const rows: AnalyticsDay[] = searchRows().map((r, i) => ({
+    ...r, discoveryReported: true, trafficBySource: {
+      "App Store search": { impressions: i < 7 ? 0 : r.impressions, pageViews: r.pageViews },
+      "App Store browse": { impressions: i < 7 ? r.impressions : 0, pageViews: 0 },
+    },
+  }));
+  expect((await snapshotFor(rows))[0].detail).not.toContain("per 1,000 Search impressions");
+});
+
 test("incomplete or stale day and page data never imply a zero or a list outcome", async () => {
   const rows: AnalyticsDay[] = searchRows();
   delete rows[0].searchDownloadPages;

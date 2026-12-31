@@ -51,7 +51,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
         prior.search?.downloads !== expected.prior.downloads) return;
   }
   const text = [
-    `Views ${format(prior.pageViews)} → ${format(now.pageViews)}. Impressions ${format(prior.impressions)} → ${format(now.impressions)}.`,
+    `Views ${format(prior.pageViews)} → ${format(now.pageViews)} across all pages. Impressions ${format(prior.impressions)} → ${format(now.impressions)}.`,
   ];
   const initial = days.slice(0, 7), current = days.slice(7);
   const first = sourceTotals(initial), last = sourceTotals(current);
@@ -71,28 +71,48 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     if (a !== b && saved.leak !== "search_visibility")
       text.push(`Search impressions ${format(a)} → ${format(b)}.`);
     lostReach = 4 * (b + 1) <= 3 * a;
+    // Search first downloads include installs from results without a page view.
+    // Use this event ratio only with complete Search splits for both weeks.
+    if (prior.search && now.search && a > 0 && b > 0 &&
+        (a !== b || prior.search.downloads !== now.search.downloads) &&
+        days.every(r => r.discoveryReported || r.discoveryProcessed)) {
+      text.push("Search first downloads per 1,000 Search impressions " +
+        `${(1_000 * prior.search.downloads / a).toFixed(1)} → ${(1_000 * now.search.downloads / b).toFixed(1)}.`);
+    }
     if (prior.pageViews > now.pageViews) {
       const dropped = channels.map(([name, label]) => {
         const [from, to] = pair(traffic.map(t => t[name]?.pageViews ?? 0));
         return { label, from, to };
-      }).sort((a, b) => (b.from - b.to) - (a.from - a.to))[0];
-      if (dropped.from > dropped.to) text.push(`${dropped.label} page views ${format(dropped.from)} → ${format(dropped.to)}.`);
+      });
+      const biggest = Math.max(...dropped.map(row => row.from - row.to));
+      for (const { label, from, to } of dropped) {
+        if (biggest > 0 && from - to === biggest) text.push(`${label} page views ${format(from)} → ${format(to)}.`);
+      }
     }
   }
   const pages = days.map(reconciledSearchPages);
-  const lead = shifts[0]?.loss > 0 ? shifts[0].label : "";
+  const leaders = shifts.filter(s => s.loss > 0 && s.loss === shifts[0].loss);
+  const lead = leaders.length === 1 ? leaders[0].label : undefined;
+  const searchChanged = shifts.some(s => s.label === "Search");
   let listLoss = false;
-  if (shifts.some(s => s.label === "Search") && pages.every(p => p !== undefined)) {
+  if (searchChanged && pages.every(p => p !== undefined)) {
     const [a, b] = pair(pages.map(p => p.list));
     const [c, d] = pair(pages.map(p => p.product));
     const [e, f] = pair(pages.map(p => p.other));
     listLoss = a - b > Math.max(0, c - d, e - f);
     text.push(`Search first downloads · Results list ${a} → ${b} · Product page ${c} → ${d}` +
       (e || f ? ` · Other ${e} → ${f}.` : "."));
+  } else if (searchChanged) {
+    text.push("Search page breakdown unavailable.");
   }
 
   let nextCheck: NextCheck | undefined;
-  if (lostReach && (lead === "Search" || saved.leak === "search_visibility"))
+  if (leaders.length > 1) {
+    const sources = new Intl.ListFormat("en-US").format(leaders.map(s => s.label));
+    const loss = leaders[0].loss;
+    nextCheck = { destination: "app",
+      recommendation: `Compare ${sources} separately. They had ${format(loss)} fewer first ${loss === 1 ? "download" : "downloads"} each.` };
+  } else if (lostReach && (lead === "Search" || saved.leak === "search_visibility"))
     nextCheck = { destination: "markets", metric: "impressions", recommendation: "Compare Search impressions by storefront. Check local keyword ranks where visibility fell most." };
   else if (lead === "Search")
     nextCheck = { destination: "markets", recommendation: listLoss

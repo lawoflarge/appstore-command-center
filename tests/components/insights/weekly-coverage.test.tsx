@@ -34,6 +34,25 @@ test("incomplete weeks keep coverage distinct from zero and surface full traffic
   expect(getByText(/reports for Awaiting/)).toBeTruthy();
 });
 
+test("only shows a matched total on shared weekdays and preserves old snapshots", () => {
+  const shared = example("Overlap");
+  const apart = example("Separate dates");
+  Object.assign(shared.funnel.comparison!, {
+    coverage: { prior: 5, current: 3 }, downloads: 3,
+    matched: { days: 2, prior: 4, current: 0 },
+  });
+  apart.funnel.comparison!.matched = { days: 0, prior: 0, current: 0 };
+  const { getByText, getAllByRole } = render(<WeeklyCoverage entries={[
+    ["1", shared], ["2", apart], ["3", example("Legacy")],
+  ]} />);
+  getByText(/3 apps have complete traffic/).click();
+  const values = getAllByRole("listitem").map(i => i.textContent);
+  expect(values.find(v => v?.includes("Overlap"))).toContain("2 shared weekdays · 4 → 0 first downloads");
+  expect(values.find(v => v?.includes("Separate dates"))).toContain("No weekdays reported in both weeks");
+  expect(values.find(v => v?.includes("Separate dates"))).not.toContain("0 → 0 first downloads");
+  expect(values.find(v => v?.includes("Legacy"))).not.toContain("weekdays");
+});
+
 test("an independent daily spike on a partial week leads to daily details", () => {
   const app = { ...example("Example", 20), anomaly: {
     appId: "5", day: "2027-01-04", value: 9, baseline: 1, metric: "downloads",

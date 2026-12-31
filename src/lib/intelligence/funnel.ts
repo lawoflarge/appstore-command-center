@@ -8,9 +8,12 @@ export interface SearchWeek {
   downloads: number;
 }
 
+type MatchedDownloads = { days: number; prior: number; current: number };
+
 export type FunnelStage = {
   impressions: number; pageViews: number; downloads: number;
   downloadDays?: number;
+  matched?: MatchedDownloads;
   searchImpressions?: number;
   search?: SearchWeek;
 }
@@ -29,6 +32,7 @@ export interface FunnelDiagnosis {
     through: string; downloads: number; baselineDownloads: number;
     /** Absent on snapshots from before the two reports were checked separately. */
     coverage?: { prior: number; current: number };
+    matched?: MatchedDownloads;
     search?: { prior: SearchWeek; current: SearchWeek };
     traffic?: {
       views: number; impressions: number; priorViews: number; priorImpressions: number;
@@ -101,7 +105,21 @@ export function funnelWeeks(rows: FunnelDay[], day: string) {
     };
     return totals;
   }
-  return { funnelToday: sum(window.slice(7)), funnelBaseline: sum(window.slice(0, 7)) };
+  const prior = window.slice(0, 7), current = window.slice(7);
+  const funnelToday = sum(current), funnelBaseline = sum(prior);
+  // Only a validated 14-day window can pair the same weekdays. Keep dated
+  // zeros, but never let a missing report create a zero in a matched pair.
+  if (funnelToday.downloadDays !== 7 || funnelBaseline.downloadDays !== 7) {
+    const matched = { days: 0, prior: 0, current: 0 };
+    for (const [i, row] of current.entries()) {
+      if (!reportedDownloads(row, day) || !reportedDownloads(prior[i], day)) continue;
+      matched.days++;
+      matched.prior += prior[i].downloads;
+      matched.current += row.downloads;
+    }
+    funnelToday.matched = matched;
+  }
+  return { funnelToday, funnelBaseline };
 }
 
 export function pendingFunnel(): FunnelDiagnosis {
@@ -140,7 +158,8 @@ export function diagnoseFunnel(
   };
   if (coverage.prior < 7 || coverage.current < 7) {
     return {
-      comparison, leak: "none", rates: { ...rates, pvd: null, baselinePvd: null },
+      comparison: { ...comparison, matched: today.matched }, leak: "none",
+      rates: { ...rates, pvd: null, baselinePvd: null },
       message: `Week through ${through}. Apple reported downloads on ${coverage.prior} of 7 days in the prior week and ${coverage.current} of 7 days in the latest week. Compare traffic while downloads are incomplete.`,
     };
   }

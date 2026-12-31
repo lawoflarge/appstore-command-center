@@ -35,6 +35,7 @@ test("disjoint download weeks keep traffic, never an install rate or a ranked lo
   const funnel = inspect(days().reverse());
   expect(weeklyCoverage(funnel)).toBe("partial");
   expect(funnel.comparison?.coverage).toEqual({ prior: 5, current: 1 });
+  expect(funnel.comparison?.matched).toEqual({ days: 0, prior: 0, current: 0 });
   expect(funnel.comparison?.traffic?.search).toEqual({ prior: 245, current: 84 });
   expect(funnel.rates).toMatchObject({ pvd: null, baselinePvd: null });
   expect(funnel.leak).toBe("none");
@@ -42,6 +43,34 @@ test("disjoint download weeks keep traffic, never an install rate or a ranked lo
   expect(funnel.message).not.toContain("went from");
   const apps = { "12": example(funnel), "14": example(inspect(full()), "Two") };
   expect(buildActionItems({ generatedAt: day, apps }).map(a => a.appId)).toEqual(["14"]);
+});
+
+test("compares only matching weekdays even across the year boundary", () => {
+  const rows = days();
+  // First date of week two has a confirmed zero. Day two of week two is
+  // a positive on a legacy row. Neither week includes both missing dates.
+  rows[7].downloadsProcessed = rows[7].day;
+  rows[8].downloads = 2;
+  rows[8].bySource["App Store search"] = 2;
+  const partial = inspect(rows.reverse());
+  expect(partial.comparison?.matched).toEqual({ days: 2, prior: 3, current: 2 });
+  expect(partial.comparison?.coverage).toEqual({ prior: 5, current: 3 });
+  expect(partial.rates.pvd).toBeNull();
+  expect(partial.leak).toBe("none");
+  expect(inspect(full()).comparison?.matched).toBeUndefined();
+  expect(inspect(rows.slice(1)).comparison).toBeUndefined();
+});
+
+test("one complete week uses only the days present in the other", () => {
+  const rows = days();
+  for (const r of rows.slice(7)) r.downloadsProcessed = r.day;
+  expect(inspect(rows).comparison?.matched).toEqual({ days: 5, prior: 6, current: 0 });
+  for (const r of rows.slice(0, 7)) {
+    r.downloads = 0;
+    r.bySource["App Store search"] = 0;
+    r.downloadsProcessed = undefined;
+  }
+  expect(inspect(rows).comparison?.matched).toEqual({ days: 0, prior: 0, current: 0 });
 });
 
 test("dated zero counts, an undated positive counts, and a bad date cannot prove a zero", () => {
