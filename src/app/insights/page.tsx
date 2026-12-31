@@ -1,4 +1,5 @@
 import { Nav } from "@/components/glass/Nav";
+import { isCalendarDay } from "@/lib/countFrom";
 import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
 import { Card } from "@/components/glass/Card";
 import { WeeklyCoverage } from "@/components/insights/WeeklyCoverage";
@@ -16,6 +17,36 @@ function hasReport({ forecast }: AppInsight) {
   return forecast?.reportedThrough === undefined
     ? (forecast?.projected ?? 0) > 0
     : forecast.reportedThrough !== null;
+}
+
+const number = (v: number) => v.toLocaleString("en-US");
+
+// Only add reported counts to a forecast when every contributing app has
+// dated evidence. A legacy positive projection alone cannot recover it.
+function datedForecast({ forecast: f, countFrom }: AppInsight, day: string) {
+  const end = f.reportedThrough;
+  if (!isCalendarDay(end) || end > day || end.slice(0, 7) !== day.slice(0, 7)) return;
+  const first = day.slice(0, 7) + "-01";
+  const start = countFrom && countFrom > first ? countFrom : first;
+  if (!isCalendarDay(start) || start > end) return;
+  const eligible = Number(end.slice(8)) - Number(start.slice(8)) + 1;
+  if (f.eligibleDays !== eligible || !f.reportedDays || !Number.isSafeInteger(f.reportedDays) ||
+      f.reportedDays < 1 || f.reportedDays > eligible || !Number.isSafeInteger(f.soFar) ||
+      f.soFar < 0 || !Number.isFinite(f.projected) || f.projected < f.soFar) return;
+  return { end, days: f.reportedDays, eligible, count: f.soFar };
+}
+
+function monthSummary(apps: AppInsight[], day: string) {
+  const forecasts = apps.map(a => datedForecast(a, day));
+  if (!forecasts.length || !forecasts.every(f => f !== undefined)) return;
+  const dates = forecasts.map(f => f.end).sort();
+  const first = dates[0], last = dates[dates.length - 1];
+  return {
+    dates: first === last ? `Latest report date ${last}` : `Latest report dates range from ${first} to ${last}`,
+    days: forecasts.reduce((s, f) => s + f.days, 0),
+    eligible: forecasts.reduce((s, f) => s + f.eligible, 0),
+    actual: forecasts.reduce((s, f) => s + f.count, 0),
+  };
 }
 
 function snapshotMonth(day: string): string {
@@ -46,7 +77,8 @@ export default async function InsightsPage() {
   const partial = reporting.filter(([, { forecast }]) =>
     forecast.reportedDays !== undefined && forecast.eligibleDays !== undefined &&
     forecast.reportedDays < forecast.eligibleDays).length;
-  const projected = reporting.reduce((sum, [, app]) => sum + app.forecast.projected, 0);
+  const projected = Math.round(reporting.reduce((sum, [, app]) => sum + app.forecast.projected, 0));
+  const summary = monthSummary(reporting.map(([, app]) => app), day);
 
   const appsWithItems = new Set(items.map((i) => i.appId));
   const withoutAlerts = entries.filter(([id]) => !appsWithItems.has(id));
@@ -64,14 +96,17 @@ export default async function InsightsPage() {
         We check for new data about every four hours.
       </p>
 
-      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
-        <Card><div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Needs attention</div><div className="num mt-1 text-2xl font-bold">{critical}</div></Card>
-        <Card><div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Opportunities</div><div className="num mt-1 text-2xl font-bold">{opportunity}</div></Card>
-        <Card>
-          <div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Projected downloads · {month || "This month"}</div>
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+        <Card className="flex flex-col justify-center max-sm:px-3"><div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Needs attention</div><div className="num mt-1 text-2xl font-bold">{critical}</div></Card>
+        <Card className="flex flex-col justify-center max-sm:px-3"><div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Opportunities</div><div className="num mt-1 text-2xl font-bold">{opportunity}</div></Card>
+        <Card className="col-span-2">
+          <div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Projected first downloads · {month || "This month"}</div>
           {reporting.length > 0 ? (
             <>
-              <div className="num mt-1 text-2xl font-bold">{Math.round(projected).toLocaleString("en-US")}</div>
+              <div className="num mt-1 text-2xl font-bold">{number(projected)}</div>
+              {summary && <div className="num text-sm">
+                {number(summary.actual)} reported + {number(projected - summary.actual)} estimated
+              </div>}
               <div className="text-xs text-[var(--ink-2)]">
                 {reporting.length} of {entries.length} {entries.length === 1 ? "app" : "apps"} reporting
                 {partial > 0 && <span className="block">
@@ -111,21 +146,28 @@ export default async function InsightsPage() {
       {reporting.length > 0 && (
         <section className="mb-6">
           <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--ink-2)]">{month || "Monthly"} forecast</h2>
+          {summary && <p className="mb-3 text-sm text-[var(--ink-2)]">
+            {summary.dates}. The forecast includes counts for{" "}
+            {number(summary.days)} of {number(summary.eligible)} eligible {summary.eligible === 1 ? "app-day" : "app-days"}{" "}
+            through each app’s latest report.
+          </p>}
           <div className="grid gap-2">
             {entries.map(([id, a]) => (
               <div key={id} className="flex items-center flex-wrap justify-between gap-2 rounded-lg bg-[var(--chart-grid)] px-3 py-1.5 text-sm">
                 <span className="min-w-0 break-words">{a.name}</span>
-                <span className="num ml-auto text-right">
+                <span className="num ml-auto min-w-0 text-right">
                   {hasReport(a) ? (
                     <>
-                      {Math.round(a.forecast.projected).toLocaleString("en-US")}
+                      {datedForecast(a, day) && <>{number(a.forecast.soFar)} reported · </>}
+                      {number(Math.round(a.forecast.projected))} projected
                       {a.forecast.band && a.forecast.reportedDays === a.forecast.eligibleDays && (a.forecast.reportedDays ?? 0) > 1 && (
                         <span className="ml-1 text-xs text-[var(--ink-2)]">({Math.round(a.forecast.band.low)}–{Math.round(a.forecast.band.high)})</span>
                       )}
                       {a.forecast.reportedThrough && (
                         <span className="block text-xs text-[var(--ink-2)]">
                           Through {a.forecast.reportedThrough}
-                          {a.forecast.reportedDays !== a.forecast.eligibleDays &&
+                          {a.forecast.reportedDays !== undefined && a.forecast.eligibleDays !== undefined &&
+                            a.forecast.reportedDays !== a.forecast.eligibleDays &&
                             ` · ${a.forecast.reportedDays} of ${a.forecast.eligibleDays} days reported`}
                         </span>
                       )}
