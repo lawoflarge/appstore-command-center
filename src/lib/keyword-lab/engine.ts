@@ -32,7 +32,7 @@ export const split = (s: string) =>
 export const key = (s: Pick<KeywordRank, "country" | "term">) => s.country.toUpperCase() + "|" + fold(s.term);
 
 const segmenters = new Map<string, Intl.Segmenter>();
-function segments(text: string, locale: string) {
+export function segments(text: string, locale: string) {
   const seg = segmenters.get(locale) ?? new Intl.Segmenter(locale, { granularity: "word" });
   segmenters.set(locale, seg);
   return Array.from(seg.segment(fold(text)));

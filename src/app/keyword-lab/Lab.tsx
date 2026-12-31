@@ -5,6 +5,7 @@ import type { App, Workspace, TrafficRow } from "@/lib/keyword-lab/contract";
 import { blank, languages, markets, plan, latest, key, type Sample, type Copy } from "@/lib/keyword-lab/engine";
 import { language, market, MarketOptions, Modal, message, num, request, type Platform } from "./common";
 import Rankings from "./Rankings";
+import ReleaseCheck from "./ReleaseCheck";
 import Outcomes from "./Outcomes";
 import { Ideas, Editor, Competitors, Research } from "./Research";
 import { marketPeriod, type MarketPeriod } from "@/lib/keyword-lab/market-period";
@@ -564,6 +565,7 @@ function Workbench({
           Comparing a language outside the default and additional languages Apple lists for {store.name}.
         </p>
       ) : null}
+      <ReleaseCheck data={data} platform={platform} />
       <nav className={s.tabs} aria-label="Keyword Lab sections">
         {sections
           .filter((t) => t !== "Outcomes" || canViewOutcomes)

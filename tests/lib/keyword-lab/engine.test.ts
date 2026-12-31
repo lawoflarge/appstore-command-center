@@ -120,7 +120,7 @@ test("locale alternatives keep empty, missing and unranked evidence separate in 
     { term: "cut list", evidence: [] },
   ]);
   expect(us.proposal?.reducedCoverage).toEqual([
-    { country: "JP", term: "Wood saw", rank: 14, before: 100, after: 50, checkedAt: s.checkedAt },
+    { country: "JP", term: "Wood saw", rank: 14, before: 100, after: 50, checkedAt: s.checkedAt, missing: ["saw"], lostCompound: false },
   ]);
 });
 
@@ -134,7 +134,7 @@ test("coverage warnings include other ranked queries but ignore stale and unrela
   ];
   const rows = localePlan(version, { samples, seeds: [] }, [{ ...listing, term: "panel", keywords: "sheet" }]);
   expect(rows.find((r) => r.locale === "en-US")?.proposal?.reducedCoverage).toEqual([
-    { country: "JP", term: "wood", rank: 1, before: 100, after: 0, checkedAt: s.checkedAt },
+    { country: "JP", term: "wood", rank: 1, before: 100, after: 0, checkedAt: s.checkedAt, missing: ["wood"], lostCompound: false },
   ]);
 });
 

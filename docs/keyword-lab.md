@@ -55,6 +55,7 @@ From the repository root with dependencies installed and the existing private da
 | `traffic` | Inspect verified weekly country aggregates for an owned app |
 | `search` | Measure a specific term, inspect top results and calculate scores |
 | `audit` | Check one owned version across configured locales and mapped markets |
+| `compare_release` | Compare an owned live listing with the next Apple version using saved ranks in each storefront |
 | `optimize` | Generate a reviewable proposal with up to five additional live queries |
 | `optimize_locales` | Evaluate up to 50 proposed locales against one owned version, including languages that have no listing yet |
 
@@ -69,6 +70,8 @@ Use **Latest downloads** for the most recent download week. Apple can deliver Di
 The MCP `portfolio` response keeps the original fields and adds `completeWeeks`. Use the nested `through` date for both `search` (first downloads) and `impressions`. Compare them with `previous` and `previousImpressions` for the preceding seven days. A null `completeWeeks` means no pair qualified. Check end dates before comparing apps. The portfolio figures combine storefronts and cannot establish the effect of an individual keyword.
 
 Use Markets → Export all locale pairs to identify missing metadata for the selected version. The export includes every mapped market regardless of the visible filters. A saved country sample can come from any language. It does not show which language Apple displayed or confirm distribution in that country.
+
+Call `compare_release` with `appId` and `platform` to check Apple's current and next names, subtitles and hidden keywords. The same comparison appears above the Keyword Lab tabs. It excludes private drafts, terminal versions, fallback app information and any unverified locale pair. If Apple returns multiple live versions or multiple upcoming versions on one platform, no comparison is shown there. The summary identifies missing language checks. New languages have no prior wording. Review missing terms even if another word took their place. A joined spelling can disappear while both parts remain. Each ranked country and query counts once, with separate affected languages in the CSV. “Still visible” means the wording appears in another next-version name or subtitle mapped to the same country. These are literal checks on stored samples. Apple may recognize inflections and does not identify which wording caused a rank.
 
 For a batch, call `optimize_locales` with an appId, platform, optional versionId and a proposals array. Supply one object per locale with locale, term, name, subtitle and keywords. Add an optional `alternatives` array with up to four distinct queries to compare local phrasing. The tool reads the workspace once. It reports input term coverage, field warnings and a separate cleanup suggestion. Compare the original with the proposed text before accepting changes.
 

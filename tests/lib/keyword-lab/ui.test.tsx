@@ -91,6 +91,48 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+test("release wording stays independent of saved drafts, version selection and the selected country", async () => {
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  const live = { ...w.versions[0], verifiedLocales: ["en-US"], createdDate: "2025-11-20T08:00:00Z" };
+  const staged = {
+    ...live, id: "v2", version: "1.1", state: "WAITING_FOR_REVIEW", createdDate: "2026-01-02T09:00:00Z",
+    listings: [{ ...listing, keywords: "steel,saw" }],
+  };
+  const fixture = {
+    ...w, versions: [live, staged],
+    samples: [{ ...sample, country: "JP", checkedAt: "2026-01-02T23:15:00Z" }],
+    drafts: [{ ...listing, versionId: "v2", updated: "2026-01-03T08:00:00Z" }],
+  };
+  const api = vi.fn(async () => Response.json({ data: fixture }));
+  vi.stubGlobal("fetch", api);
+  render(<Lab apps={[app]} />);
+  const region = within(await screen.findByLabelText("Release wording"));
+  fireEvent.click(region.getByText("1.0 → 1.1 · 1 ranked query to review"));
+  expect(region.getByText(/Japan · #10 of 30/)).toBeTruthy();
+  expect(region.getByText(/Missing/).textContent).toContain("Missing wood");
+  fireEvent.change(screen.getByLabelText("Version"), { target: { value: "v2" } });
+  fireEvent.click(region.getByText("Export release comparison"));
+  expect(output).toHaveBeenCalledWith("release-searches-42-IOS", [
+    expect.any(Array),
+    ["42", "IOS", "1.0", "1.1", "WAITING_FOR_REVIEW", "JP", "wood", 10, 30, "2026-01-03",
+      "2026-01-02T23:15:00Z", "en-US", "wood", "", "No", 9, ""],
+  ]);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+test("incomplete coverage is visible before expanding the release comparison", async () => {
+  const live = { ...w.versions[0], verifiedLocales: ["en-US"], createdDate: "2025-11-20T08:00:00Z" };
+  const staged = {
+    ...live, id: "v2", version: "1.1", state: "WAITING_FOR_REVIEW", createdDate: "2026-01-02T09:00:00Z",
+    verifiedLocales: [],
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, versions: [live, staged] } }));
+  render(<Lab apps={[app]} />);
+  const region = await screen.findByLabelText("Release wording");
+  expect(region.querySelector("summary")?.textContent).toContain("1 language unverified");
+});
+
 test("a portfolio refresh drops the selected archived app without a public lookup", async () => {
   const opened: string[] = [];
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
@@ -255,8 +297,8 @@ test("a split phrase is flagged even if the draft keeps every word", async () =>
   onTestFinished(() => exportRows.mockRestore());
   fireEvent.click(warning.getByRole("button", { name: /Export affected searches/ }));
   expect(exportRows).toHaveBeenCalledWith("ranked-searches-en-US", [
-    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC", "Phrase removed from"],
-    ["en-US", "JP", "panel planner", 4, 100, 100, sample.checkedAt, "subtitle"],
+    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC", "Phrase removed from", "Missing words", "Compound lost"],
+    ["en-US", "JP", "panel planner", 4, 100, 100, sample.checkedAt, "subtitle", "", "No"],
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Restore listing" }));
   expect(screen.queryByRole("region", { name: "Ranked searches to review" })).toBeNull();
