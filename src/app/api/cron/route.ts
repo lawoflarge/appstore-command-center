@@ -25,8 +25,8 @@ export async function GET(req: Request): Promise<Response> {
   try {
     const configured = Number(process.env.CRON_APP_BATCH);
     const size = Number.isSafeInteger(configured) && configured > 0 ? configured : DEFAULT_BATCH;
-    const { batch, batchOf } = await planCronBatch(size, override);
-    const { status, admob, subscriptions } = await runCronBatch(batch);
+    const { batch, batchOf, discovery } = await planCronBatch(size, override);
+    const { status, admob, subscriptions } = await runCronBatch(batch, discovery);
     // The workflow logs this response. Keep app IDs and service errors in the private store.
     const active = batch.filter((id) => !status.activeAppIds || status.activeAppIds.includes(id));
     const { failed } = syncCoverage(active, status.perApp, Date.now());

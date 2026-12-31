@@ -15,7 +15,7 @@ import { collectRatings } from "@/lib/sources/ratings";
 import { collectKeywordRanks } from "@/lib/sources/keywords";
 import { runIntelligence } from "@/lib/intelligence/engine";
 import { keywordWatches } from "@/lib/intelligence/keywords";
-import { configPath, admobPath, admobCoveragePath, runStatusPath, type Config, type RunStatus, type AdMobReportCoverage } from "@/lib/store/paths";
+import { configPath, admobPath, admobCoveragePath, runStatusPath, type AppMeta, type Config, type RunStatus, type AdMobReportCoverage } from "@/lib/store/paths";
 import { selectOldestBatch, selectRoundRobinBatch } from "@/lib/batch";
 import { admobConfigured, collectAdmobReport, type AdMobRow } from "@/lib/sources/admob";
 import { fetchEurRates, type EurRates } from "@/lib/fx";
@@ -59,7 +59,7 @@ function makeDeps(e: Env, key: AscKey, config: Config, day: string, reportDay: s
         (id) => listOngoingRequests(key, id),
         (id) => createOngoingRequest(key, id));
       const groups = await fetchLatestAnalyticsCsv(key, reqId);
-      return parseAnalyticsGroups(groups);
+      return parseAnalyticsGroups(groups, appId);
     },
     collectReviews: async (appId) => mapReviews(await ascFetchReviews(key, appId)()),
     recordRelease: (store, id, point, from) => captureRelease(store, id, point, from, () => metadata(id)),
@@ -115,13 +115,14 @@ export async function planCronBatch(size: number, override: number | null) {
   countFromMap(config);
   const apps = await discoverApps(ascFetchApps(key), day);
   const ids = apps.map((a) => a.appId).filter((id) => !config.apps[id]?.archived);
+  const plan = { batchOf: ids.length, discovery: { day, apps } };
   if (override !== null) {
-    return { batch: selectRoundRobinBatch(ids, size, override), batchOf: ids.length };
+    return { ...plan, batch: selectRoundRobinBatch(ids, size, override) };
   }
   // Reserve before starting work. A hard timeout never reaches the status
   // merge, and a concurrent run can change the oldest apps on a 409 retry.
   let batch: string[] = [];
-  if (!ids.length) return { batch, batchOf: 0 };
+  if (!ids.length) return { ...plan, batch };
   const empty: RunStatus = { lastRun: "", lastSuccess: "", perApp: {} };
   await store.writeJson(runStatusPath(), empty, `data: schedule batch ${day}`, (previous) => {
     const status = previous ?? empty;
@@ -131,7 +132,7 @@ export async function planCronBatch(size: number, override: number | null) {
     for (const id of batch) cronAttempts[id] = now;
     return { ...status, cronAttempts };
   });
-  return { batch, batchOf: ids.length };
+  return { ...plan, batch };
 }
 
 // ── Refresh: client-orchestrated phases, each bounded well under the 60s cap ──────────────
@@ -169,14 +170,19 @@ export async function runFinish(): Promise<RunStatus> {
 }
 
 // ── Cron: one bounded invocation = account-wide AdMob + a rotating app batch + intelligence ──
-export async function runCronBatch(appIds: string[]): Promise<CollectionResult> {
+export async function runCronBatch(
+  appIds: string[], discovery?: { day: string; apps: AppMeta[] },
+): Promise<CollectionResult> {
   const { e, key, store, day, reportDay } = setup();
   const config = await store.readJson<Config>(configPath(), { apps: {} });
   const countFrom = countFromMap(config); // throws on an invalid value before any collector starts
+  const deps = makeDeps(e, key, config, day, reportDay);
+  // Only reuse this request's Apple listing. Its firstSeen defaults to the Berlin day.
+  if (discovery?.day === day) deps.discoverApps = async () => discovery.apps;
   const [admob, subscriptions, status] = await Promise.all([
     collectAdmobInto(e, store, reportDay),
     collectSubscriptionsInto(ascFetchSubscriptionsTsv(key, e.ASC_VENDOR_NUMBER), store, reportDay, { countFrom }),
-    runDailyCollection({ day, store, deps: makeDeps(e, key, config, day, reportDay), appIds, intelligence: true }),
+    runDailyCollection({ day, store, deps, appIds, intelligence: true }),
   ]);
   return { status, admob, subscriptions };
 }

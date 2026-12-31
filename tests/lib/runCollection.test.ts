@@ -10,6 +10,14 @@ vi.mock("@/lib/asc/jwt", () => ({ ascKeyFromEnv: () => ({}), signAscToken: () =>
 vi.mock("@/lib/store/store", () => ({ makeStore: () => mocks.store, ghBackendFromEnv: () => ({}) }));
 vi.mock("@/lib/orchestrator", () => ({ runDailyCollection: mocks.daily }));
 vi.mock("@/lib/sources/apps", () => ({ discoverApps: mocks.discover, ascFetchApps: () => vi.fn() }));
+vi.mock("@/lib/sources/asc-live", () => ({
+  listOngoingRequests: async () => [{ id: "request" }],
+  createOngoingRequest: vi.fn(),
+  fetchLatestAnalyticsCsv: async () => [{
+    report: "App Downloads Standard", processingDate: "2026-06-03",
+    segments: ["Date,App Apple Identifier,Download Type,Counts\n2026-06-02,100,First-time download,3"],
+  }],
+}));
 vi.mock("@/lib/sources/admob", () => ({ admobConfigured: () => true, collectAdmobReport: mocks.admob }));
 vi.mock("@/lib/sources/subscriptions", () => ({ ascFetchSubscriptionsTsv: () => vi.fn(), collectSubscriptionsInto: mocks.subscriptions }));
 
@@ -42,6 +50,56 @@ it("pins the Berlin snapshot at invocation without shifting upstream report wind
   }
 });
 
+it("only accepts a daily report for the requested app", async () => {
+  const { runCronBatch } = await import("@/lib/runCollection");
+  await runCronBatch(["100", "200"]);
+  const [{ deps }] = mocks.daily.mock.calls[0];
+  expect(await deps.collectAnalytics("100")).toMatchObject({ "2026-06-02": { downloads: 3 } });
+  await expect(deps.collectAnalytics("200")).rejects.toThrow("No valid daily analytics deliveries");
+});
+
+it.each([null, 0])("reuses the full discovery for one cron request and rechecks config after planning (override %s)", async override => {
+  const { planCronBatch, runCronBatch } = await import("@/lib/runCollection");
+  mocks.store.readJson.mockResolvedValueOnce({ apps: { "200": { archived: true } } })
+    .mockResolvedValueOnce(cfgWith("2026-11-01"));
+  if (override === null) mocks.store.writeJson.mockImplementationOnce(async (_path, _value, _message, merge) => merge(null));
+  const { batch, discovery } = await planCronBatch(4, override);
+  expect(batch).toEqual(["100"]);
+  await runCronBatch(batch, discovery);
+  const [{ deps }] = mocks.daily.mock.calls[0];
+  expect(await deps.discoverApps()).toEqual([{ appId: "100" }, { appId: "200" }]);
+  expect(mocks.discover).toHaveBeenCalledTimes(1);
+  expect(mocks.subscriptions.mock.calls[0][3]).toEqual({ countFrom: { "200": "2026-11-01" } });
+  await planCronBatch(4, 0);
+  expect(mocks.discover).toHaveBeenCalledTimes(2);
+});
+
+it("rediscovers the apps if a reservation crosses Berlin midnight", async () => {
+  const { planCronBatch, runCronBatch } = await import("@/lib/runCollection");
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-30T22:59:59Z"));
+    const { batch, discovery } = await planCronBatch(4, 0);
+    vi.setSystemTime(new Date("2026-12-30T23:00:00Z"));
+    await runCronBatch(batch, discovery);
+    await mocks.daily.mock.calls[0][0].deps.discoverApps();
+    expect(mocks.discover.mock.calls.map(([, day]) => day)).toEqual(["2026-12-30", "2026-12-31"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("rejects an invalid transfer cutoff entered after the cron reservation", async () => {
+  const { planCronBatch, runCronBatch } = await import("@/lib/runCollection");
+  mocks.store.writeJson.mockImplementationOnce(async (_path, _value, _message, merge) => merge(null));
+  const { batch, discovery } = await planCronBatch(1, null);
+  mocks.store.readJson.mockResolvedValueOnce(cfgWith("2026-11-1"));
+  await expect(runCronBatch(batch, discovery)).rejects.toThrow(/apps\.200\.countFrom/);
+  expect(mocks.daily).not.toHaveBeenCalled();
+  expect(mocks.admob).not.toHaveBeenCalled();
+  expect(mocks.subscriptions).not.toHaveBeenCalled();
+});
+
 it("picks the least recently attempted analytics and honors an explicit manual batch", async () => {
   const { planCronBatch } = await import("@/lib/runCollection");
   const saved = {
@@ -49,8 +107,8 @@ it("picks the least recently attempted analytics and honors an explicit manual b
     perApp: { "100": { analytics: { ok: true, at: "2026-12-15T08:00:00Z" } } },
   };
   mocks.store.writeJson.mockImplementationOnce(async (_path, _value, _message, merge) => merge(saved));
-  expect(await planCronBatch(1, null)).toEqual({ batch: ["200"], batchOf: 2 });
-  expect(await planCronBatch(1, 0)).toEqual({ batch: ["100"], batchOf: 2 });
+  expect(await planCronBatch(1, null)).toMatchObject({ batch: ["200"], batchOf: 2 });
+  expect(await planCronBatch(1, 0)).toMatchObject({ batch: ["100"], batchOf: 2 });
   expect(mocks.store.writeJson).toHaveBeenCalledTimes(1);
 });
 
@@ -62,8 +120,8 @@ it("keeps hidden apps in rotation and skips archived apps on automatic and manua
   } });
   mocks.store.writeJson.mockImplementationOnce(async (_path, _value, _message, merge) => merge(null));
   const active = { batch: ["200"], batchOf: 1 };
-  expect(await planCronBatch(4, null)).toEqual(active);
-  expect(await planCronBatch(4, 0)).toEqual(active);
+  expect(await planCronBatch(4, null)).toMatchObject(active);
+  expect(await planCronBatch(4, 0)).toMatchObject(active);
   expect((await runRefreshStart()).appIds).toEqual(["200"]);
 });
 

@@ -1,182 +1,145 @@
 import { test, expect, vi, afterEach } from "vitest";
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
+import { gzipSync } from "node:zlib";
+
+const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("node:https", () => ({ get }));
+vi.mock("@/lib/asc/jwt", () => ({ signAscToken: () => "fixture" }));
 
 afterEach(() => {
+  get.mockReset();
   vi.unstubAllGlobals();
   vi.resetModules();
   vi.restoreAllMocks();
 });
 
-test("fetchLatestAnalyticsCsv filters reports by name and fetches recent DAILY instances", async () => {
-  vi.resetModules();
-  const key = { keyId: "k", issuerId: "i", privateKey: "p" };
+const key = { keyId: "k", issuerId: "i", privateKey: "p" };
+const dl = "App Downloads Standard", eng = "App Store Discovery and Engagement Standard";
+const instances = (report: string) => "/v1/analyticsReports/" + report + "/instances";
+const segments = (id: string) => "/v1/analyticsReportInstances/" + id + "/segments";
+const daily = (id: string, day: string) => ({ id, attributes: { granularity: "DAILY", processingDate: day } });
+const csv = (day: string, n: number) => "Date,Counts,Download Type\n" + day + "," + n + ",First-time download\n";
 
-  const pageCalls: Record<string, any> = {
-    "/v1/analyticsReports/rep_dl/instances?limit=200": {
-      data: [
-        { id: "dl_new",  attributes: { processingDate: "2026-05-18", granularity: "DAILY" } },
-        { id: "dl_old",  attributes: { processingDate: "2026-05-17", granularity: "DAILY" } },
-        { id: "dl_week", attributes: { processingDate: "2026-05-18", granularity: "WEEKLY" } },
-      ],
-    },
-    "/v1/analyticsReports/rep_eng/instances?limit=200": {
-      data: [{ id: "eng_new", attributes: { processingDate: "2026-05-18", granularity: "DAILY" } }],
-    },
-  };
-  const allPagesCalls: Record<string, any> = {
-    "/v1/analyticsReportRequests/req1/reports?limit=200": [
-      { id: "rep_dl",    attributes: { name: "App Downloads Standard", category: "COMMERCE" } },
-      { id: "rep_eng",   attributes: { name: "App Store Discovery and Engagement Standard", category: "APP_STORE_ENGAGEMENT" } },
-      { id: "rep_noise", attributes: { name: "Bluetooth LE Scans", category: "FRAMEWORK_USAGE" } },
-    ],
-    "/v1/analyticsReportInstances/dl_new/segments?limit=200":  [{ attributes: { url: "https://seg/dl_new" } }],
-    "/v1/analyticsReportInstances/dl_old/segments?limit=200":  [{ attributes: { url: "https://seg/dl_old" } }],
-    "/v1/analyticsReportInstances/eng_new/segments?limit=200": [{ attributes: { url: "https://seg/eng_new" } }],
-  };
-  vi.doMock("@/lib/asc/client", () => ({
-    ascGetAllPages: vi.fn(async (_k: unknown, u: string) => allPagesCalls[u] ?? []),
-    ascGetJson: vi.fn(async (_k: unknown, u: string) => pageCalls[u] ?? { data: [] }),
-  }));
-  const segmentBodies: Record<string, string> = {
-    "https://seg/dl_new":  "Date,Counts,Download Type\n2026-05-18,5,First-time download\n",
-    "https://seg/dl_old":  "Date,Counts,Download Type\n2026-05-17,3,First-time download\n",
-    "https://seg/eng_new": "Date,Counts,Event\n2026-05-18,10,Impression\n",
-  };
-  const fetchMock = vi.fn(async (url: string) => new Response(segmentBodies[url] ?? "", { status: 200 }));
-  vi.stubGlobal("fetch", fetchMock);
-
+async function setup() {
+  const routes = new Map<string, unknown[]>([
+    ["/v1/analyticsReportRequests/req1/reports", [
+      { id: "dl", attributes: { name: dl } }, { id: "eng", attributes: { name: eng } },
+      { id: "noise", attributes: { name: "Bluetooth LE Scans" } },
+    ]],
+    [instances("dl"), [daily("new", "2026-07-01"), daily("old", "2026-06-29")]],
+    [instances("eng"), []],
+  ]);
+  const bodies = new Map<string, { bytes: Buffer; status: number }>();
+  function part(id: string, text: string | Buffer, status = 200) {
+    const bytes = typeof text === "string" ? gzipSync(text) : text;
+    const url = "https://example.s3.us-west-2.amazonaws.com/" + id;
+    bodies.set(url, { bytes, status });
+    return { id, attributes: { url, sizeInBytes: bytes.length, checksum: createHash("md5").update(bytes).digest("hex") } };
+  }
+  routes.set(segments("new"), [part("a", csv("2026-07-01", 7))]);
+  routes.set(segments("old"), [part("b", csv("2026-06-29", 4))]);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const api = vi.fn(async (url: string) => {
+    const raw = bodies.get(url);
+    if (raw) return new Response(new Uint8Array(raw.bytes), { status: raw.status });
+    const target = new URL(url);
+    const data = routes.get(target.pathname);
+    if (!data) return new Response("private response", { status: 500 });
+    // Deliberately return one delivery per page.
+    const paged = target.pathname.endsWith("/instances");
+    const i = Number(target.searchParams.get("cursor") || 0);
+    if (paged && i + 1 < data.length) target.searchParams.set("cursor", String(i + 1));
+    return Response.json({
+      data: paged ? data.slice(i, i + 1) : data,
+      links: { next: paged && i + 1 < data.length ? target.href : null },
+      meta: { paging: { total: data.length } },
+    });
+  });
+  vi.stubGlobal("fetch", api);
+  get.mockImplementation((url, _options, callback) => {
+    const body = bodies.get(url.href)!;
+    callback(Object.assign(Readable.from([body.bytes]), {
+      statusCode: body.status, headers: { "content-length": String(body.bytes.length) },
+    }));
+    return new EventEmitter();
+  });
   const { fetchLatestAnalyticsCsv } = await import("@/lib/sources/asc-live");
-  const groups = await fetchLatestAnalyticsCsv(key as any, "req1");
+  return { routes, part, read: () => fetchLatestAnalyticsCsv(key, "req1"), api, warn };
+}
 
-  expect(groups).toHaveLength(3);
-  const joined = groups.flatMap((g) => g.segments).join("\n");
-  expect(joined).toContain("2026-05-18,5,First-time download");
-  expect(joined).toContain("2026-05-17,3,First-time download");
-  expect(joined).toContain("2026-05-18,10,Impression");
-  // each group carries its report name + instance recency so the parser can dedupe by date
-  expect(groups.map((g) => g.processingDate).sort()).toEqual(["2026-05-17", "2026-05-18", "2026-05-18"]);
-  expect(new Set(groups.map((g) => g.report)))
-    .toEqual(new Set(["App Downloads Standard", "App Store Discovery and Engagement Standard"]));
-  expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("dl_week"));
-
-  // A partial instance must not supersede an older complete one.
-  allPagesCalls["/v1/analyticsReportInstances/dl_new/segments?limit=200"].push({ attributes: { url: "https://seg/unavailable" } });
-  fetchMock.mockImplementation(async url => new Response(segmentBodies[url], { status: segmentBodies[url] ? 200 : 503 }));
-  vi.spyOn(console, "warn").mockImplementation(() => {});
-  const partial = await fetchLatestAnalyticsCsv(key as any, "req1");
-  expect(partial.map(g => g.processingDate).sort()).toEqual(["2026-05-17", "2026-05-18"]);
+test("reads every page, retains distinct daily instances and all their partitions", async () => {
+  const { routes, part, read, api } = await setup();
+  routes.set(instances("dl"), [
+    daily("old", "2026-06-29"), { id: "week", attributes: { processingDate: "2026-07-01", granularity: "WEEKLY" } },
+    ...Array.from({ length: 14 }, () => daily("new", "2026-07-01")),
+  ]);
+  routes.set(segments("new"), [part("s1", csv("2026-07-01", 5)), part("s2", csv("2026-07-01", 2))]);
+  routes.set(instances("eng"), [daily("views", "2026-07-01")]);
+  const impressions = "Date,Counts,Event\n2026-07-01,10,Impression\n";
+  routes.set(segments("views"), [part("s3", impressions)]);
+  expect(await read()).toEqual([
+    { report: dl, processingDate: "2026-07-01", segments: [csv("2026-07-01", 5), csv("2026-07-01", 2)] },
+    { report: dl, processingDate: "2026-06-29", segments: [csv("2026-06-29", 4)] },
+    { report: eng, processingDate: "2026-07-01", segments: [impressions] },
+  ]);
+  expect(api.mock.calls.every(([url]) => url.startsWith("https://api.appstoreconnect.apple.com/v1/") &&
+    !url.includes("/week/") && !url.includes("/noise/"))).toBe(true);
 });
 
-test("fetchLatestAnalyticsCsv skips instances whose segments 500 and keeps the working ones", async () => {
-  // Apple's /segments endpoint returns a sticky HTTP 500 for individual daily instances while
-  // adjacent dates succeed (verified live 2026-07-02). One bad instance must NOT abort the whole
-  // app's analytics collection — otherwise the rolling window keeps re-including it and downloads
-  // freeze indefinitely (the 06-23→07-02 freeze). Skip the broken instance, return the rest.
-  vi.resetModules();
-  const key = { keyId: "k", issuerId: "i", privateKey: "p" };
-  const pageCalls: Record<string, any> = {
-    "/v1/analyticsReports/rep_dl/instances?limit=200": {
-      data: [
-        { id: "dl_ok",  attributes: { processingDate: "2026-07-01", granularity: "DAILY" } },
-        { id: "dl_bad", attributes: { processingDate: "2026-06-30", granularity: "DAILY" } },
-        { id: "dl_ok2", attributes: { processingDate: "2026-06-29", granularity: "DAILY" } },
-      ],
-    },
-  };
-  const allPagesCalls: Record<string, any> = {
-    "/v1/analyticsReportRequests/req1/reports?limit=200": [
-      { id: "rep_dl", attributes: { name: "App Downloads Standard", category: "COMMERCE" } },
-    ],
-    "/v1/analyticsReportInstances/dl_ok/segments?limit=200":  [{ attributes: { url: "https://seg/dl_ok" } }],
-    "/v1/analyticsReportInstances/dl_ok2/segments?limit=200": [{ attributes: { url: "https://seg/dl_ok2" } }],
-  };
-  vi.doMock("@/lib/asc/client", () => ({
-    ascGetAllPages: vi.fn(async (_k: unknown, u: string) => {
-      if (u.includes("dl_bad")) {
-        throw new Error(`ASC 500 ${u}: {"errors":[{"status":"500","code":"UNEXPECTED_ERROR"}]}`);
-      }
-      return allPagesCalls[u] ?? [];
-    }),
-    ascGetJson: vi.fn(async (_k: unknown, u: string) => pageCalls[u] ?? { data: [] }),
-  }));
-  const segmentBodies: Record<string, string> = {
-    "https://seg/dl_ok":  "Date,Counts,Download Type\n2026-07-01,7,First-time download\n",
-    "https://seg/dl_ok2": "Date,Counts,Download Type\n2026-06-29,4,First-time download\n",
-  };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(segmentBodies[url] ?? "", { status: 200 })));
-
-  const { fetchLatestAnalyticsCsv } = await import("@/lib/sources/asc-live");
-  const groups = await fetchLatestAnalyticsCsv(key as any, "req1");
-
-  // the broken instance is dropped; the two working ones survive
-  expect(groups.map((g) => g.processingDate).sort()).toEqual(["2026-06-29", "2026-07-01"]);
-  const joined = groups.flatMap((g) => g.segments).join("\n");
-  expect(joined).toContain("2026-07-01,7,First-time download");
-  expect(joined).toContain("2026-06-29,4,First-time download");
+test("limits the complete sorted instance list to the newest fourteen", async () => {
+  const { routes, part, read } = await setup();
+  const days = Array.from({ length: 15 }, (_, i) => "2026-06-" + String(i + 1).padStart(2, "0"));
+  routes.set(instances("dl"), days.map(day => daily(day, day)));
+  for (const day of days) routes.set(segments(day), [part(day, csv(day, 1))]);
+  expect((await read()).map(row => row.processingDate)).toEqual(days.slice(1).reverse());
 });
 
-test("fetchLatestAnalyticsCsv throws when EVERY instance's segments fail (real outage, keep observability)", async () => {
-  // Partial failure = skip-and-continue. But a total wipeout (Apple fully down) must still surface
-  // as analytics:failed in run-status, not silently write zero rows.
-  vi.resetModules();
-  const key = { keyId: "k", issuerId: "i", privateKey: "p" };
-  const pageCalls: Record<string, any> = {
-    "/v1/analyticsReports/rep_dl/instances?limit=200": {
-      data: [{ id: "dl_bad", attributes: { processingDate: "2026-06-30", granularity: "DAILY" } }],
-    },
-  };
-  vi.doMock("@/lib/asc/client", () => ({
-    ascGetAllPages: vi.fn(async (_k: unknown, u: string) => {
-      if (u.includes("/segments")) throw new Error(`ASC 500 ${u}`);
-      if (u.endsWith("/reports?limit=200")) {
-        return [{ id: "rep_dl", attributes: { name: "App Downloads Standard", category: "COMMERCE" } }];
-      }
-      return [];
-    }),
-    ascGetJson: vi.fn(async (_k: unknown, u: string) => pageCalls[u] ?? { data: [] }),
-  }));
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 200 })));
-
-  const { fetchLatestAnalyticsCsv } = await import("@/lib/sources/asc-live");
-  await expect(fetchLatestAnalyticsCsv(key as any, "req1")).rejects.toThrow(/analytics instances failed/);
+test("a split cutoff date never selects just one of two competing deliveries", async () => {
+  const { routes, part, read } = await setup();
+  const newer = Array.from({ length: 13 }, (_, i) => "2026-06-" + String(i + 10));
+  for (const day of newer) routes.set(segments(day), [part(day, csv(day, 1))]);
+  const tied = [daily("low", "2026-06-09"), daily("high", "2026-06-09")];
+  routes.set(segments("low"), [part("low", csv("2026-06-08", 5))]);
+  routes.set(segments("high"), [part("high", csv("2026-06-08", 9))]);
+  for (const order of [tied, [...tied].reverse()]) {
+    routes.set(instances("dl"), [...order, ...newer.map(day => daily(day, day))]);
+    expect((await read()).map(row => row.processingDate)).toEqual([...newer].reverse());
+  }
 });
 
-test("fetchLatestAnalyticsCsv keeps one report's data when the OTHER report's instances-listing throws", async () => {
-  // The /instances listing is exposed to Apple's 5xx just like /segments. A transient failure listing the
-  // Engagement report must not discard the already-collected Downloads groups (same bug class, sibling call).
-  vi.resetModules();
-  const key = { keyId: "k", issuerId: "i", privateKey: "p" };
-  const pageCalls: Record<string, (u: string) => any> = {};
-  vi.doMock("@/lib/asc/client", () => ({
-    ascGetAllPages: vi.fn(async (_k: unknown, u: string) => {
-      if (u.endsWith("/reports?limit=200")) {
-        return [
-          { id: "rep_dl",  attributes: { name: "App Downloads Standard", category: "COMMERCE" } },
-          { id: "rep_eng", attributes: { name: "App Store Discovery and Engagement Standard", category: "APP_STORE_ENGAGEMENT" } },
-        ];
-      }
-      if (u.includes("/analyticsReportInstances/dl_ok/segments")) return [{ attributes: { url: "https://seg/dl_ok" } }];
-      return [];
-    }),
-    ascGetJson: vi.fn(async (_k: unknown, u: string) => {
-      if (u === "/v1/analyticsReports/rep_dl/instances?limit=200") {
-        return { data: [{ id: "dl_ok", attributes: { processingDate: "2026-07-01", granularity: "DAILY" } }] };
-      }
-      if (u === "/v1/analyticsReports/rep_eng/instances?limit=200") {
-        throw new Error(`ASC 503 ${u}`); // Engagement listing transiently down
-      }
-      return { data: [] };
-    }),
-  }));
-  void pageCalls;
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("Date,Counts,Download Type\n2026-07-01,9,First-time download\n", { status: 200 })));
+test.each(["incomplete", "duplicate ID", "duplicate file", "empty", "bad checksum", "partial HTTP", "bad gzip", "missing list"])(
+  "a delivery with %s cannot replace its complete neighbor", async issue => {
+    const { routes, part, read } = await setup();
+    const a = part("a", csv("2026-07-01", 2)), b = part("b2", csv("2026-07-01", 5));
+    const set = (...items: typeof a[]) => routes.set(segments("new"), items);
+    if (issue === "empty") set();
+    if (issue === "duplicate ID") set(a, { ...b, id: a.id });
+    if (issue === "duplicate file") set(a, part("other", csv("2026-07-01", 2)));
+    if (issue === "incomplete") set(a, part("fail", csv("2026-07-01", 5), 503));
+    if (issue === "bad checksum") set({ ...a, attributes: { ...a.attributes, checksum: "0".repeat(32) } });
+    if (issue === "partial HTTP") set(part("short", csv("2026-07-01", 2), 206));
+    if (issue === "bad gzip") set(part("broken", Buffer.from("not gzip")));
+    if (issue === "missing list") routes.delete(segments("new"));
+    expect(await read()).toEqual([{ report: dl, processingDate: "2026-06-29", segments: [csv("2026-06-29", 4)] }]);
+  });
 
-  const { fetchLatestAnalyticsCsv } = await import("@/lib/sources/asc-live");
-  const groups = await fetchLatestAnalyticsCsv(key as any, "req1");
+test("a failed Discovery listing preserves downloads without logging Apple response bodies", async () => {
+  const { routes, read, warn } = await setup();
+  routes.delete(instances("eng"));
+  expect((await read()).map(g => g.report)).toEqual([dl, dl]);
+  expect(warn).toHaveBeenCalled();
+  expect(JSON.stringify(warn.mock.calls)).not.toContain("private response");
+});
 
-  // Downloads survived; Engagement's listing failure did not abort the function
-  expect(groups.map((g) => g.report)).toEqual(["App Downloads Standard"]);
-  expect(groups[0].processingDate).toBe("2026-07-01");
-  expect(groups.flatMap((g) => g.segments).join("")).toContain("2026-07-01,9,First-time download");
+test("a total segment outage fails the sync, while publication lag has no data", async () => {
+  const { routes, read } = await setup();
+  routes.delete(segments("new"));
+  routes.delete(segments("old"));
+  await expect(read()).rejects.toThrow(/analytics instances failed/);
+  routes.set(instances("dl"), []);
+  expect(await read()).toEqual([]);
 });
 
 test("createOngoingRequest POSTs an ONGOING request and returns the new id", async () => {
