@@ -1,6 +1,7 @@
 // Run from the repository root with Node's --env-file=.env.local --import tsx.
 // Only the SDK transport writes to stdout. Never forward Apple or GitHub errors.
 import { audit } from "@/lib/keyword-lab/audit";
+import { positionPage } from "@/lib/keyword-lab/release-positions";
 import { releaseCheck } from "@/lib/keyword-lab/release-check";
 import { localePlan } from "@/lib/keyword-lab/locales";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -20,7 +21,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -333,11 +334,30 @@ server.registerTool(
   "outcomes",
   {
     description:
-      "Read iOS keyword changes and global App Store Search totals across platforms for paired 7- and 28-day windows. Optional pages partitions first downloads by Apple Page Type into list (No page), product (Product page) and other. Null totals and missing pages mean incomplete data. Check overlapping releases. These counts cannot attribute downloads to keywords.",
+      "Read iOS keyword changes and global App Store Search totals across platforms for paired 7- and 28-day windows. Optional pages partitions first downloads by Apple Page Type into list (No page), product (Product page) and other. Null totals and missing pages mean incomplete data. Check overlapping releases. Use release_positions only when canComparePositions is true. These counts cannot attribute downloads to keywords.",
     inputSchema: actions.outcomes,
     annotations,
   },
   (input) => reply(async () => ({ records: await run("outcomes", input) })),
+);
+
+server.registerTool(
+  "release_positions",
+  {
+    description:
+      "Compare stored iPhone catalog samples for an owned version with canComparePositions in outcomes. Use the same query and country within 7 or 28 days on either side of the UTC release day, which is excluded. No new searches. Positive change means a better position. entered and left require comparable depth. A missing observation or an empty result is not a rank. Check open windows and overlap. Positions cannot attribute downloads.",
+    inputSchema: actions.releasePositions.extend({
+      country: country.optional(),
+      offset: z.number().int().min(0).max(100000).default(0),
+      limit: z.number().int().min(1).max(200).default(50),
+    }).strict(),
+    annotations,
+  },
+  ({ country, offset, limit, ...input }) =>
+    reply(async () => {
+      const report = await run("releasePositions", input);
+      return { appId: input.appId, ...positionPage(report, country, offset, limit) };
+    }),
 );
 
 server.registerTool(

@@ -1,0 +1,104 @@
+import { z } from "zod";
+import { berlinDay, ymd } from "@/lib/dates";
+import { country, term, type Workspace } from "./contract";
+import { key } from "./engine";
+
+export type ReleaseWindow = {
+  baseline: string;
+  version: string;
+  release: string;
+  from: string;
+  through: string;
+  days: 7 | 28;
+  overlap: boolean;
+};
+
+const point = z.object({
+  country,
+  term,
+  rank: z.number().int().positive().nullable(),
+  returned: z.number().int().min(0).max(200),
+  checkedAt: z.iso.datetime({ precision: 3 }),
+  source: z.enum(["catalog-position", "sample"]).default("sample"),
+}).refine((p) => p.rank === null || p.rank <= p.returned);
+
+type Point = z.output<typeof point>;
+type Side = Omit<Point, "term" | "country"> & { observedDays: number };
+
+function latestSide(days: Point[]): Side | null {
+  const p = days.at(-1);
+  return p ? {
+    rank: p.rank, returned: p.returned, checkedAt: p.checkedAt, source: p.source, observedDays: days.length,
+  } : null;
+}
+
+const order = ["left", "down", "entered", "up", "same", "shorter", "empty", "outside", "missingAfter", "missingBefore"] as const;
+
+function status(before: Side | null, after: Side | null): (typeof order)[number] {
+  if (!before) return "missingBefore";
+  if (!after) return "missingAfter";
+  if (!before.returned || !after.returned) return "empty";
+  if (before.rank === null) {
+    if (after.rank === null) return "outside";
+    return after.rank <= before.returned ? "entered" : "shorter";
+  }
+  if (after.rank === null) return before.rank <= after.returned ? "left" : "shorter";
+  return after.rank < before.rank ? "up" : after.rank > before.rank ? "down" : "same";
+}
+
+// The stored day is Berlin time. Split by the actual UTC instant to match
+// Apple's release window, including just before midnight at month boundaries.
+export function comparePositions(history: Workspace["history"], window: ReleaseWindow, now: Date) {
+  const series = new Map<string, Map<string, Point>>();
+  const conflicts = new Set<Point>();
+  for (const raw of history) {
+    const parsed = point.safeParse(raw);
+    if (!parsed.success) continue;
+    const p = parsed.data;
+    const at = new Date(p.checkedAt);
+    const date = p.checkedAt.slice(0, 10);
+    if (date === window.release || date < window.from || date > window.through ||
+        !Number.isFinite(+at) || at > now || raw.day !== berlinDay(at)) continue;
+    const id = key(p);
+    const dates = series.get(id) ?? new Map<string, Point>();
+    const previous = dates.get(date);
+    // A regular check wins over imported history on the same UTC day.
+    if (previous?.source === "sample" && p.source === "catalog-position") continue;
+    if (!previous || previous.source !== p.source || previous.checkedAt < p.checkedAt) {
+      if (previous) conflicts.delete(previous);
+      dates.set(date, p);
+    } else if (p.checkedAt === previous.checkedAt && (p.rank !== previous.rank || p.returned !== previous.returned)) {
+      conflicts.add(previous);
+    }
+    series.set(id, dates);
+  }
+
+  const rows = [...series.values()].flatMap((dates) => {
+    const points = [...dates.values()].filter((p) => !conflicts.has(p)).sort((a, b) => a.checkedAt.localeCompare(b.checkedAt));
+    const last = points.at(-1);
+    if (!last) return [];
+    const before = latestSide(points.filter((s) => s.checkedAt.slice(0, 10) < window.release));
+    const after = latestSide(points.filter((s) => s.checkedAt.slice(0, 10) > window.release));
+    const change = before?.rank != null && after?.rank != null ? before.rank - after.rank : null;
+    return [{ term: last.term, country: last.country, before, after, change, status: status(before, after) }];
+  }).sort((a, b) =>
+    order.indexOf(a.status) - order.indexOf(b.status) ||
+    Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0) ||
+    (a.before?.rank ?? a.after?.rank ?? 201) - (b.before?.rank ?? b.after?.rank ?? 201) ||
+    key(a).localeCompare(key(b)),
+  );
+  return { ...window, open: ymd(now) <= window.through, asOf: now.toISOString(), conflicts: conflicts.size, rows };
+}
+
+export type PositionReport = ReturnType<typeof comparePositions>;
+
+export function positionPage(report: PositionReport, country: string | undefined, offset: number, limit: number) {
+  const { rows, conflicts, ...window } = report;
+  const matching = country ? rows.filter((r) => r.country === country) : rows;
+  const counts: Record<string, number> = {};
+  for (const row of matching) counts[row.status] = (counts[row.status] ?? 0) + 1;
+  return {
+    ...window, allStorefrontConflicts: conflicts, country: country ?? null, counts, total: matching.length, offset,
+    rows: matching.slice(offset, offset + limit),
+  };
+}

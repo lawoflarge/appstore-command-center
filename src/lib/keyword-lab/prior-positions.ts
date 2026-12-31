@@ -19,6 +19,11 @@ const partition = z.strictObject({
   positions: z.array(record),
 });
 
+export function importedPositions(data: unknown, appId: string) {
+  const parsed = partition.safeParse(data);
+  return parsed.success && parsed.data.appId === appId ? parsed.data.positions : [];
+}
+
 // Position-only records have no competitor list. Use them to fill earlier days
 // of a measured series, never to score a search, start a watch or replace a day.
 export function priorPositions(
@@ -29,13 +34,11 @@ export function priorPositions(
   from: string,
 ): Point[] {
   if (!data || !current.length) return [];
-  const parsed = partition.safeParse(data);
-  if (!parsed.success || parsed.data.appId !== appId) return [];
 
   const latestDay = new Map(current.map((s) => [key(s), s.day]));
   const days = new Map<string, Point>();
   const conflicts = new Set<string>();
-  for (const row of parsed.data.positions) {
+  for (const row of importedPositions(data, appId)) {
     const day = berlinDay(new Date(row.checkedAt));
     const query = key(row);
     const id = day + query;

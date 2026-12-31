@@ -20,13 +20,23 @@ Select a term in Rankings and choose **Export history CSV** to save the observed
 
 An owned iOS app can have a private `data/<appId>/keyword-lab/positions-IOS.json` file with `appId`, `platform` set to `IOS`, and a `positions` array. Each entry contains the term, two-letter storefront country, nullable rank, returned result count, and `checkedAt` as a UTC timestamp with milliseconds. The reader derives the Berlin calendar day. A malformed file or an owner mismatch excludes the file.
 
-Imported positions fill earlier days only after a later full sample for the same store and normalized term. Existing daily observations take precedence. When a day has multiple imported observations, the latest timestamp wins. Conflicting results at that timestamp leave the day unfilled. The 90-day window and the app’s reporting cutoff still apply. The label “Imported position only” means the source file contains no competitor details. These imports cannot add watches or change competition scores. A change in position alone does not establish a change in downloads or keyword demand.
+In Rankings, imported positions fill earlier days only after a later full sample for the same store and normalized term. Existing daily observations take precedence. When a day has multiple imported observations, the latest timestamp wins. Conflicting results at that timestamp leave the day unfilled. The 90-day window and the app’s reporting cutoff still apply. The label “Imported position only” means the source file contains no competitor details. These imports cannot add watches or change competition scores. A change in position alone does not establish a change in downloads or keyword demand.
 
 ## Release comparisons
 
 The private data file at `data/<appId>/keyword-lab/releases.json` holds complete locale snapshots. The release operator can seed a pending comparison from a verified version draft, with the original terms, planned terms, rationale and known concurrent experiments for every locale. Ordinary editor drafts stay separate. A confirmed release supersedes its pending row. Recording actual keywords also covers releases made outside Keyword Lab. Use a separate immutable record of each original proposal for audit and rollback planning.
 
 The 7- and 28-day comparisons exclude the UTC release day, partial days, duplicates and periods with missing reports. They flag other observed releases within either window. All-platform Search totals reflect many factors. They cannot establish keyword-level causation. The first public storefront timestamp observed for a version can differ from availability in a particular region.
+
+### Keyword positions before and after a release
+
+In **Outcomes**, select **Compare keyword positions** on a published iOS version. Choose 7 or 28 days on each side. The report reads the saved searches for an active portfolio app. Filtering by storefront, phrase or change is local. The CSV includes all matches for those filters, including rows beyond the current display limit. It records both source types, UTC timestamps, depths, observed day counts, the release window and any overlapping version.
+
+Each query uses the same normalized term and storefront. The report compares the last check before release to the latest one after release. Checks are grouped by their actual UTC date before displaying Berlin times. The release day is excluded. The app’s reporting cutoff can shorten the baseline. The window stays open through the last UTC day, and the available checks can change during that time.
+
+A position-only record in the validated app partition is independent evidence for a release comparison, even if a later full sample is outside the window. A full sample takes precedence on the same UTC day. Within each source, the latest timestamp wins. Conflicting observations at that timestamp exclude that query for the day. Untimed checks cannot establish whether a query ran before or after release.
+
+A positive change means the app moved closer to first place. Entry and exit require the opposite sample to reach the observed position. An empty result, an absent check, an inconclusive short list and an app outside both samples stay separate. Regional availability, catalog changes and other releases can affect the result. Rankings cannot establish search volume, incremental downloads or proceeds.
 
 ## Interpretation and limits
 
@@ -51,6 +61,7 @@ From the repository root with dependencies installed and the existing private da
 | `discover` | Find public app IDs in a market |
 | `workspace` | Inspect version text, watchlists, drafts, saved samples and history |
 | `outcomes` | Compare saved and released iOS keywords with worldwide app-wide Search results |
+| `release_positions` | Use `appId`, a `version` with `canComparePositions` in outcomes and `days` of 7 or 28. Optional `country` filters before counting and paging. The default `offset` is 0 and `limit` is 50, up to 200. `allStorefrontConflicts` covers the entire report. Reads stored data without performing new Apple searches. |
 | `proposals` | Read a private iOS proposal, its original indexed fields and dated storefront samples |
 | `traffic` | Inspect verified weekly country aggregates for an owned app |
 | `search` | Measure a specific term, inspect top results and calculate scores |

@@ -3,7 +3,7 @@ import { addDays, dayRange, rowsInMonth, ymd } from "@/lib/dates";
 import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
 import { analyticsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
-import type { Version } from "./contract";
+import { actions, type Version } from "./contract";
 
 type Metrics = { impressions: number | null; downloads: number | null; pages?: AnalyticsDay["searchDownloadPages"] };
 type Change = { locale: string; before: string; after: string; reason: string };
@@ -17,6 +17,7 @@ export type Entry = {
   caveats: string[];
 };
 export type Outcome = Omit<Entry, "recorded"> & {
+  canComparePositions: boolean;
   windows: {
     days: number;
     before: Metrics;
@@ -85,8 +86,7 @@ function eligible(e: Entry, cutoff: string, today: string) {
   );
 }
 
-// Use the public iOS release instant. Submission and review dates are never proxies for exposure.
-export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(new Date())): Promise<Outcome[]> {
+async function releaseEntries(db: Store, id: string, cutoff: string, today: string) {
   const history = await db.readJson<Entry[]>(path(id), []);
   const entries = history.filter((e) => eligible(e, cutoff, today));
   const excluded = new Set(history.filter((e) => !eligible(e, cutoff, today)).map((e) => e.version));
@@ -94,6 +94,40 @@ export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(n
     .filter((e) => e.baseline && !excluded.has(e.baseline))
     .slice(-20)
     .reverse();
+  return { entries, selected };
+}
+
+function overlaps(entries: Entry[], e: Entry, days: number) {
+  if (!e.release) return false;
+  const from = addDays(e.release, -days), through = addDays(e.release, days);
+  return entries.some((other) =>
+    other.version !== e.version && other.release !== null && other.release >= from && other.release <= through,
+  );
+}
+
+function canComparePositions(entries: Entry[], row: Entry) {
+  return row.status === "LIVE" && !!row.release && row.baseline !== row.version &&
+    actions.releasePositions.shape.version.safeParse(row.version).success &&
+    entries.filter((entry) => entry.version === row.version).length === 1;
+}
+
+// Only an owned, published version can supply the anchor. A request cannot set a release date.
+export async function positionWindow(
+  db: Store, id: string, version: string, days: 7 | 28, cutoff: string, today: string,
+) {
+  const { entries, selected } = await releaseEntries(db, id, cutoff, today);
+  const row = selected.find((e) => e.version === version);
+  if (!row?.release || !canComparePositions(entries, row)) throw Error("Published release unavailable");
+  const start = addDays(row.release, -days);
+  return {
+    version, days, release: row.release, baseline: row.baseline, overlap: overlaps(entries, row, days),
+    from: start < cutoff ? cutoff : start, through: addDays(row.release, days),
+  };
+}
+
+// Use the public iOS release instant. Submission and review dates are never proxies for exposure.
+export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(new Date())): Promise<Outcome[]> {
+  const { entries, selected } = await releaseEntries(db, id, cutoff, today);
   const months = new Set(
     selected
       .flatMap((e) => windows(e.release).flatMap((w) => w.before.concat(w.after)))
@@ -112,6 +146,7 @@ export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(n
   }
   for (const day of repeated) rows.delete(day);
   return selected.map((e) => ({
+    canComparePositions: canComparePositions(entries, e),
     version: e.version,
     baseline: e.baseline,
     status: e.status,
@@ -123,12 +158,7 @@ export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(n
       through: w.after.at(-1) ?? null,
       before: releaseTotals(rows, w.before),
       after: releaseTotals(rows, w.after),
-      overlap: entries.some(
-        (other) =>
-          other.version !== e.version &&
-          other.release !== null &&
-          (other.release === e.release || w.before.includes(other.release) || w.after.includes(other.release)),
-      ),
+      overlap: overlaps(entries, e, w.days),
     })),
   }));
 }
