@@ -90,3 +90,24 @@ test("Mac releases remain available to alerts without triggering iOS keyword cap
   expect(rating.release).toEqual({ version: "3.0", date: "2026-03-08" });
   expect(rating.releaseUTC).toBeUndefined();
 });
+
+test.each([429, 503])("a failed storefront response (%i) fails the snapshot and stops lookups", async (status) => {
+  const mock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ results: [{ trackId: 123, averageUserRating: 4, userRatingCount: 2 }] }))
+    .mockResolvedValueOnce(new Response("private response", { status }))
+    .mockResolvedValue(Response.json({ results: [] }));
+  vi.stubGlobal("fetch", mock);
+  await expect(collectRatings("123", ["us", "gb", "de"], "2026-05-19"))
+    .rejects.toThrow(new RegExp(`^Storefront ratings unavailable \\(HTTP ${status}\\)$`));
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+test("a successful response without a result list is not an empty storefront", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "private response" })));
+  await expect(collectRatings("123", ["us"], "2026-05-19")).rejects.toThrow(/^Invalid storefront ratings response$/);
+});
+
+test("malformed HTTP 200 bodies do not reach the stored sync error", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("private response")));
+  await expect(collectRatings("123", ["us"], "2026-05-19")).rejects.toThrow(/^Invalid storefront ratings response$/);
+});
