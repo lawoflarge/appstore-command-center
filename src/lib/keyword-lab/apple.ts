@@ -8,6 +8,23 @@ import { ambiguousReleases } from "./release-check";
 
 type Resource = { id: string; attributes: Record<string, string | null> };
 
+const created = (row: Resource) => Date.parse(row.attributes.createdDate ?? "");
+
+// Older builds still available to existing users may all be READY_FOR_SALE.
+// Only disambiguate if both the creation instant and numeric version agree.
+function olderRelease(row: Resource, newest: Resource) {
+  if (!(created(row) < created(newest))) return false;
+  const from = row.attributes.versionString ?? "", to = newest.attributes.versionString ?? "";
+  const version = /^\d{1,9}(\.\d{1,9}){0,2}$/;
+  if (!version.test(from) || !version.test(to)) return false;
+  const a = from.split(".").map(Number), b = to.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const difference = (b[i] ?? 0) - (a[i] ?? 0);
+    if (difference) return difference > 0;
+  }
+  return false;
+}
+
 export async function metadata(id: string) {
   const key = ascKeyFromEnv(env());
   const get = (path: string): Promise<Resource[]> => ascGetAllPages(key, "/v1/" + path);
@@ -19,9 +36,12 @@ export async function metadata(id: string) {
   const current = platforms.flatMap((platform) => {
     const rows = versions
       .filter((v) => v.attributes.platform === platform)
-      .sort((a, b) => (b.attributes.createdDate ?? "").localeCompare(a.attributes.createdDate ?? ""));
+      .sort((a, b) => (created(b) || 0) - (created(a) || 0));
     const live = rows.find((v) => v.attributes.appStoreState === "READY_FOR_SALE");
-    const releaseConflict = ambiguousReleases(rows.map((v) => v.attributes.appStoreState));
+    const candidates = rows.filter((v) =>
+      v.attributes.appStoreState !== "READY_FOR_SALE" || !live || !olderRelease(v, live),
+    );
+    const releaseConflict = ambiguousReleases(candidates.map((v) => v.attributes.appStoreState));
     return [...new Set([rows[0], ...(live ? [live] : [])])].map((v) => ({ v, releaseConflict }));
   });
   const infoCache = new Map<string, Promise<Resource[]>>();

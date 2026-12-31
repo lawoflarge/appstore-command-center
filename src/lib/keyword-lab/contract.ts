@@ -28,7 +28,7 @@ export type Version = {
   version: string;
   listings: Listing[];
   createdDate?: string;
-  /** Apple returned more than one live or upcoming version for this platform. */
+  /** Apple returned conflicting release candidates for this platform. */
   releaseConflict?: boolean;
   /** Only locale pairs tied to a single App Info record in this exact state. */
   verifiedLocales?: string[];
