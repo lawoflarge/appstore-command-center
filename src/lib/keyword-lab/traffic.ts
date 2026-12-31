@@ -14,27 +14,30 @@ export type TrafficRow = {
   productViews: number | null;
   downloads: number | null;
   listDownloads: number | null;
+  productDownloads: number | null;
+  otherDownloads: number | null;
   discoverySource: Week["source"] | null;
   downloadSource: Week["source"] | null;
 };
 
 type Metric = "discovery" | "downloads";
 type Granularity = "WEEKLY" | "DAILY";
-// Pair totals by territory. Discovery holds impressions and product views.
-// Downloads holds first-time downloads and the subset obtained without a page.
-// The page split can be unknown even when the main counter is known.
-type Totals = Map<string, [number, number | null]>;
+// Discovery counts impressions and product views. Downloads counts firsts,
+// the product-page subset and the list subset. Never infer a product-page
+// download by subtracting list downloads. Store sheets are a separate route.
+type Totals = Map<string, [total: number, product: number | null, list: number | null]>;
 // A null snapshot was observed, but contains no eligible counters.
 type Periods = Map<string, Totals | null>;
 type Week = { totals: Totals; source: "weekly" | "daily" };
 const countries = new Set(markets.map((m) => m.code));
 
-function add(target: Totals, country: string, a: number, b: number | null) {
-  const [x, y] = target.get(country) ?? [0, 0];
-  const pages = b === null || y === null ? null : b + y;
-  if (!Number.isSafeInteger(a + x) || (pages !== null && !Number.isSafeInteger(pages)))
-    throw Error("Invalid search count");
-  target.set(country, [a + x, pages]);
+function add(target: Totals, country: string, total: number, product: number | null, list: number | null = 0) {
+  const [a, b, c] = target.get(country) ?? [0, 0, 0];
+  const pages = product === null || b === null ? null : product + b;
+  const lists = list === null || c === null ? null : list + c;
+  if (!Number.isSafeInteger(total + a) || (pages !== null && !Number.isSafeInteger(pages)) ||
+      (lists !== null && !Number.isSafeInteger(lists))) throw Error("Invalid search count");
+  target.set(country, [total + a, pages, lists]);
 }
 
 function readSegment(
@@ -95,7 +98,8 @@ function readSegment(
     if (source.trim() !== "App Store search" || !countries.has(country) || n === 0) continue;
     const pageType = page?.trim();
     if (metric === "downloads" && type === "First-time download") {
-      add(totals, country, n, !pageType ? null : pageType === "No page" ? n : 0);
+      if (!pageType) add(totals, country, n, null, null);
+      else add(totals, country, n, pageType === "Product page" ? n : 0, pageType === "No page" ? n : 0);
     } else if (metric === "discovery") {
       if (type === "Impression") add(totals, country, n, 0);
       else add(totals, country, 0, !pageType ? null : pageType === "Product page" ? n : 0);
@@ -199,7 +203,7 @@ async function readWeeks(reader: Reader, id: string, appId: string, metric: Metr
     const totals: Totals = new Map();
     try {
       for (const day of days) {
-        for (const [country, [a, b]] of daily.get(day)!) add(totals, country, a, b);
+        for (const [country, counts] of daily.get(day)!) add(totals, country, ...counts);
       }
       result.set(monday, { totals, source: "daily" });
     } catch {
@@ -260,9 +264,11 @@ export async function traffic(appId: string, cutoff: string | undefined): Promis
       if (!v && !d) return [];
       return [...countries].map((country) => {
         const [impressions, productViews] = v ? (v.totals.get(country) ?? [0, 0]) : [null, null];
-        const [downloads, listDownloads] = d ? (d.totals.get(country) ?? [0, 0]) : [null, null];
+        const [downloads, productDownloads, listDownloads] = d ? (d.totals.get(country) ?? [0, 0, 0]) : [null, null, null];
+        const otherDownloads = downloads === null || productDownloads === null || listDownloads === null
+          ? null : downloads - productDownloads - listDownloads;
         return {
-          day, country, impressions, productViews, downloads, listDownloads,
+          day, country, impressions, productViews, downloads, listDownloads, productDownloads, otherDownloads,
           discoverySource: v?.source ?? null,
           downloadSource: d?.source ?? null,
         };

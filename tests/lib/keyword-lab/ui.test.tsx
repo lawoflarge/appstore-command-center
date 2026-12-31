@@ -366,7 +366,7 @@ test("public competitor lookup uses the selected result country", async () => {
 // Search traffic is weekly and can include one metric without the other.
 function trafficRow(day: string, country: string, impressions: number | null, downloads: number | null): TrafficRow {
   return {
-    day, country, impressions, downloads, productViews: null, listDownloads: null,
+    day, country, impressions, downloads, productViews: null, listDownloads: null, productDownloads: null, otherDownloads: null,
     discoverySource: impressions === null ? null : "weekly", downloadSource: downloads === null ? null : "weekly",
   };
 }
@@ -411,10 +411,10 @@ test("the market comparison and export identify both metrics' sources for each w
   expect(status).toHaveTextContent("Previous week · Discovery weekly report · Downloads 7-day sum");
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   const rows = output.mock.calls[0][1];
-  expect(rows[0].slice(-4)).toEqual([
+  expect(rows[0].slice(14, 18)).toEqual([
     "Discovery source", "Download source", "Previous week Discovery source", "Previous week download source",
   ]);
-  expect(rows.find((row) => row[1] === "US")?.slice(-4)).toEqual(["daily", null, "weekly", "daily"]);
+  expect(rows.find((row) => row[1] === "US")?.slice(14, 18)).toEqual(["daily", null, "weekly", "daily"]);
 });
 
 test("no newer or skipped week substitutes for the requested or prior week", () => {
@@ -429,4 +429,39 @@ test("no newer or skipped week substitutes for the requested or prior week", () 
   const cells = within(screen.getAllByRole("row")[1]).getAllByRole("cell").map(r => r.textContent);
   expect(cells.slice(1, 7)).toEqual(["—", "5", "—", "—", "1", "—"]);
   expect(screen.queryByText("-94")).toBeNull();
+});
+
+test("compare first downloads from lists and product pages by country, preserving unknowns in the export", () => {
+  const prior = "2026-12-14", now = "2026-12-21";
+  const report: TrafficRow[] = [
+    { ...trafficRow(now, "GB", null, 9), listDownloads: 3, productDownloads: 5, otherDownloads: 1 },
+    { ...trafficRow(prior, "GB", null, 9), listDownloads: 7, productDownloads: 2, otherDownloads: 0 },
+    { ...trafficRow(now, "US", 220, 14), listDownloads: 8, productDownloads: 6, otherDownloads: 0 },
+    { ...trafficRow(prior, "US", 195, 16), listDownloads: 8, productDownloads: 8, otherDownloads: 0 },
+    trafficRow(now, "DE", 180, 90), trafficRow(prior, "DE", 220, 55),
+  ];
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  render(<Markets data={w} busy={false} country="US" traffic={report} changeCountry={vi.fn()} load={vi.fn()} />);
+  const button = screen.getByRole("button", { name: "Downloads by page" });
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("aria-pressed", "true");
+  const sort = screen.getByLabelText("Market order");
+  const first = () => within(screen.getAllByRole("row")[1]);
+  fireEvent.change(sort, { target: { value: "listDownloads" } });
+  expect(first().getByRole("button")).toHaveTextContent("United Kingdom");
+  expect(first().getByText("7 → 3")).toBeTruthy();
+  expect(first().getByText("2 → 5")).toBeTruthy();
+  expect(first().getByText("0 → 1")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  const rows = output.mock.calls[0][1];
+  expect(rows[1].slice(18)).toEqual([5, 1, 7, 2, 0, -4, 3, 1]);
+  expect(rows.find(r => r[1] === "DE")?.slice(18)).toEqual(Array(8).fill(null));
+  expect(rows.every(row => row.length === rows[0].length)).toBe(true);
+  fireEvent.change(sort, { target: { value: "productDownloads" } });
+  expect(first().getByRole("button")).toHaveTextContent("United States");
+  expect(first().getByText("8 → 6")).toBeTruthy();
+  fireEvent.click(button);
+  expect(screen.getByText("Impression change")).toBeTruthy();
+  expect(sort).toHaveValue("current");
 });

@@ -102,6 +102,8 @@ describe("country Search evidence", () => {
       productViews: 4,
       downloads: 4,
       listDownloads: 3,
+      productDownloads: 1,
+      otherDownloads: 0,
       discoverySource: "weekly",
       downloadSource: "weekly",
     });
@@ -177,7 +179,7 @@ describe("country Search evidence", () => {
     ));
     const rows = await traffic("123", monday);
     expect(rows.find(r => r.country === "GB")).toMatchObject({
-      downloads: 11, listDownloads: null, productViews: null, impressions: 35,
+      downloads: 11, listDownloads: null, productDownloads: null, otherDownloads: null, productViews: null, impressions: 35,
     });
     expect(rows.find(r => r.country === "US")).toMatchObject({ downloads: 2, listDownloads: 2, productViews: 1 });
     expect(rows.find(r => r.country === "DE")).toMatchObject({ downloads: 0, listDownloads: 0, productViews: 0 });
@@ -196,7 +198,31 @@ describe("country Search evidence", () => {
     }
     const rows = await traffic("123", monday);
     expect(rows.find(r => r.country === "GB")).toMatchObject({
-      downloads: 14, listDownloads: null, productViews: null, impressions: 56,
+      downloads: 14, listDownloads: null, productDownloads: null, otherDownloads: null, productViews: null, impressions: 56,
+    });
+  });
+
+  it.each(["DAILY", "WEEKLY"])("partitions first downloads by actual page on %s reports", async (mode) => {
+    const { add } = setup();
+    const count = mode === "DAILY" ? 7 : 1;
+    for (let i = 0; i < count; i++) {
+      const day = addDays(monday, i);
+      add("d" + i, "firsts", friday, file("Download Type",
+        [day, "GB", "First-time download", "4"],
+        [day, "GB", "First-time download", "2", "Product page"],
+        [day, "GB", "First-time download", "1", "Store sheet"],
+        [day, "GB", "First-time download", "2", "In-app event"],
+        [day, "GB", "Redownload", "5", "Product page"],
+        [day, "GB", "First-time download", "3", "Product page", "Web referrer"],
+      ), mode);
+    }
+    const rows = await traffic("123", monday);
+    expect(rows.find(r => r.country === "GB")).toMatchObject({
+      downloads: count * 9, listDownloads: count * 4, productDownloads: count * 2, otherDownloads: count * 3,
+      productViews: 4, impressions: 35,
+    });
+    expect(rows.find(r => r.country === "DE")).toMatchObject({
+      downloads: 0, listDownloads: 0, productDownloads: 0, otherDownloads: 0,
     });
   });
 
