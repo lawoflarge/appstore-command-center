@@ -26,16 +26,20 @@ export function latestRank<T extends KeywordRank>(previous: T, incoming: T): T {
   return Number.isFinite(a) && (!Number.isFinite(b) || a > b) ? previous : incoming;
 }
 
-function ranked(row: KeywordRank): row is KeywordRank & { rank: number } {
-  if (!isCalendarDay(row.day)) return false;
+export function isRankObservation(row: KeywordRank): boolean {
+  if (!row || typeof row.term !== "string" || typeof row.country !== "string" || !isCalendarDay(row.day)) return false;
   if (row.checkedAt !== undefined) {
     if (typeof row.checkedAt !== "string") return false;
     const at = new Date(row.checkedAt);
     if (!Number.isFinite(at.getTime()) || berlinDay(at) !== row.day) return false;
   }
   const depth = row.returned === undefined ? 200 : row.returned;
-  return Number.isInteger(depth) && depth <= 200 &&
-    row.rank != null && Number.isInteger(row.rank) && row.rank >= 1 && row.rank <= depth;
+  return Number.isInteger(depth) && depth >= 0 && depth <= 200 &&
+    (row.rank === null || (Number.isInteger(row.rank) && row.rank >= 1 && row.rank <= depth));
+}
+
+function ranked(row: KeywordRank): row is KeywordRank & { rank: number } {
+  return isRankObservation(row) && row.rank != null;
 }
 
 export function keywordOpportunities(hist: KeywordRank[], day: string): Opportunity[] {
