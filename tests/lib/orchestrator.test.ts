@@ -1,6 +1,7 @@
 import { test, expect, vi } from "vitest";
 import { mergeAnalyticsDay, runDailyCollection } from "@/lib/orchestrator";
 import { runIntelligence } from "@/lib/intelligence/engine";
+import { parseAnalyticsGroups } from "@/lib/sources/analytics";
 import { makeStore } from "@/lib/store/store";
 
 test("daily merges only keep traffic splits from a single matching Discovery revision", () => {
@@ -17,15 +18,105 @@ test("daily merges only keep traffic splits from a single matching Discovery rev
   const next = row(100, 19, "App Store search");
   expect(mergeAnalyticsDay(prior, next).trafficBySource).toEqual(next.trafficBySource);
   const partial = mergeAnalyticsDay(prior, row(100, 0, "App Store search"));
-  expect(partial).toMatchObject({ impressions: 100, pageViews: 25 });
-  expect(partial.trafficBySource).toBeUndefined();
+  // An undated legacy row without Discovery coverage cannot prove a zero.
+  expect(partial).toMatchObject(prior);
   // An inconsistent incoming split must not become valid by coincidence after fallback.
   expect(mergeAnalyticsDay(prior, { ...next, pageViews: 0,
     trafficBySource: row(100, 25, "App Store search").trafficBySource,
-  }).trafficBySource).toBeUndefined();
-  expect(mergeAnalyticsDay(prior, row(0, 30, "App referrer")).trafficBySource).toBeUndefined();
+  })).toMatchObject(prior);
+  expect(mergeAnalyticsDay(prior, row(0, 30, "App referrer"))).toMatchObject(prior);
   expect(mergeAnalyticsDay(prior, { ...next, trafficBySource: undefined }).trafficBySource).toBeUndefined();
   expect(mergeAnalyticsDay({ ...prior, pageViews: 20 }, downloadOnly).trafficBySource).toBeUndefined();
+});
+
+test("Discovery revisions keep a dated traffic pair across refreshes in either order", () => {
+  const day = "2026-06-02";
+  const delivery = (processingDate: string, impressions: number, views: number) => parseAnalyticsGroups([{
+    report: "App Store Discovery and Engagement Standard", processingDate, segments: [
+      `Date,Event,Counts,Source Type\n${day},Impression,${impressions},App Store search\n${day},Page view,${views},App referrer`,
+    ],
+  }])[day];
+  const original = delivery("2026-06-03", 100, 12);
+  const latest = delivery("2026-06-04", 80, 0);
+  for (const merged of [mergeAnalyticsDay(original, latest), mergeAnalyticsDay(latest, original)]) {
+    expect(merged).toMatchObject({ impressions: 80, pageViews: 0, discoveryProcessed: "2026-06-04" });
+    expect(merged.trafficBySource).toEqual({ "App Store search": { impressions: 80, pageViews: 0 } });
+  }
+  const viewsOnly = delivery("2026-06-05", 0, 9);
+  expect(mergeAnalyticsDay(latest, viewsOnly)).toMatchObject(viewsOnly);
+  for (const inc of [
+    delivery("2026-06-06", 0, 0),
+    { ...latest, discoveryProcessed: "9999-12-31" },
+    { ...latest, discoveryProcessed: "2026-06-06", pageViews: -1 },
+    { ...latest, discoveryProcessed: "2026-06-06", impressions: 81 },
+  ]) expect(mergeAnalyticsDay(viewsOnly, inc)).toMatchObject(viewsOnly);
+});
+
+test("Discovery ties cannot restore disputed attribution through a later refresh", () => {
+  const day = "2026-06-02";
+  const delivery = (source: string, count = 80, processingDate = "2026-06-04") => ({
+    report: "App Store Discovery and Engagement Standard", processingDate,
+    segments: [`Date,Event,Counts,Source Type\n${day},Impression,${count},${source}`],
+  });
+  const search = delivery("App Store search"), web = delivery("Web referrer");
+  const first = parseAnalyticsGroups([search])[day];
+  const second = parseAnalyticsGroups([web])[day];
+  const together = parseAnalyticsGroups([search, web])[day];
+  const later = parseAnalyticsGroups([delivery("App Store browse", 63, "2026-06-05")])[day];
+  const zero = parseAnalyticsGroups([delivery("Web referrer", 0, "2026-06-06")])[day];
+  for (const [a, b] of [[first, second], [second, first], [first, together], [together, first]]) {
+    const disputed = mergeAnalyticsDay(a, b);
+    expect(disputed).toMatchObject({ impressions: 80, pageViews: 0, discoveryProcessed: "2026-06-04" });
+    expect(disputed.trafficBySource).toBeUndefined();
+    expect(mergeAnalyticsDay(disputed, a).trafficBySource).toBeUndefined();
+    expect(mergeAnalyticsDay(disputed, zero).trafficBySource).toBeUndefined();
+    expect(mergeAnalyticsDay(disputed, later)).toMatchObject(later);
+  }
+  const revised = parseAnalyticsGroups([delivery("Web referrer", 61)])[day];
+  const earlier = parseAnalyticsGroups([delivery("App Store browse", 54, "2026-06-03")])[day];
+  const joint = parseAnalyticsGroups([search, delivery("Web referrer", 61)])[day];
+  const withDownloads = { ...earlier, downloads: 4, downloadsPending: undefined, bySource: { "App referrer": 4 } };
+  expect(mergeAnalyticsDay(withDownloads, joint)).toMatchObject({
+    impressions: 0, pageViews: 0, downloads: 4, bySource: withDownloads.bySource,
+  });
+  for (const [a, b] of [[first, revised], [revised, first], [joint, first], [earlier, joint]]) {
+    const disputed = mergeAnalyticsDay(a, b);
+    for (const replay of [zero, earlier, first, revised]) {
+      for (const row of [mergeAnalyticsDay(disputed, replay), mergeAnalyticsDay(replay, disputed)]) {
+        expect(row).toMatchObject({ impressions: 0, pageViews: 0, discoveryProcessed: "2026-06-04" });
+        expect(row.trafficBySource).toBeUndefined();
+        expect(row.discoveryReported).toBeUndefined();
+        expect(mergeAnalyticsDay(row, later)).toMatchObject(later);
+      }
+    }
+  }
+});
+
+test("a disputed Discovery day has no confirmed firsts until Downloads covers that exact date", () => {
+  const day = "2026-06-01", processingDate = "2026-06-03";
+  const discovery = (n: number) => ({
+    report: "App Store Discovery and Engagement Standard", processingDate,
+    segments: [`Date,Event,Counts,Source Type\n${day},Impression,${n},App Store search`],
+  });
+  const firsts = (date: string, n: number) => ({
+    report: "App Downloads Standard", processingDate,
+    segments: [`Date,Download Type,Counts,Source Type\n${date},First-time download,${n},App Store search`],
+  });
+  const partial = (n: number) => parseAnalyticsGroups([discovery(n), firsts("2026-06-02", 2)])[day];
+  const a = partial(5), b = partial(7);
+  const together = parseAnalyticsGroups([discovery(5), discovery(7), firsts("2026-06-02", 2)])[day];
+  for (const merged of [together, mergeAnalyticsDay(a, b), mergeAnalyticsDay(b, a)]) {
+    expect(merged.downloadsPending).toBe(true);
+    expect(mergeAnalyticsDay(merged, a).downloadsPending).toBe(true);
+    for (const n of [0, 3]) {
+      const confirmed = parseAnalyticsGroups([firsts(day, n)])[day];
+      for (const resolved of [mergeAnalyticsDay(merged, confirmed), mergeAnalyticsDay(confirmed, merged)]) {
+        expect(resolved.downloadsPending).toBeFalsy();
+        expect(resolved.downloads).toEqual(n);
+        expect(resolved.downloadsProcessed).toBe(processingDate);
+      }
+    }
+  }
 });
 
 function memStore() {
@@ -114,13 +205,16 @@ test("intelligence reads each month once on a 31st after a shorter month", async
   const store = memStore();
   store.fs.set("data/1/analytics/2026-04.json", [{ day: "2026-04-30", downloads: 2 }]);
   store.fs.set("data/1/analytics/2026-05.json", [
+    { day: "2026-05-26", downloads: 0, discoveryReported: true },
+    { day: "2026-05-27", downloads: 0, downloadsProcessed: "2026-06-01" },
+    { day: "2026-05-28", downloads: 0, downloadsProcessed: "2026-05-29" },
     { day: "2026-05-30", downloads: 0, downloadsPending: true },
     { day: "2026-05-31", downloads: 3 },
   ]);
   const runIntelligence = vi.fn(async (input: { day: string; apps: { downloads: unknown[] }[] }) => ({ generatedAt: input.day, apps: {} }));
   await runDailyCollection({ day: "2026-05-31", store, deps: okDeps({ runIntelligence }) });
   expect(runIntelligence.mock.calls[0][0].apps[0].downloads).toEqual([
-    { day: "2026-04-30", value: 2 }, { day: "2026-05-31", value: 3 },
+    { day: "2026-04-30", value: 2 }, { day: "2026-05-28", value: 0 }, { day: "2026-05-31", value: 3 },
   ]);
 });
 
@@ -188,6 +282,32 @@ test("retired app failures stay available for history but cannot block a clean c
   expect(status.perApp.retired.analytics.ok).toBe(false);
   expect(status.activeAppIds).toEqual(["1"]);
   expect(status.cronAttempts).toEqual(cronAttempts);
+});
+
+test("archiving between planning and collection skips stale requests without losing history", async () => {
+  const store = memStore();
+  const old = { analytics: { ok: false, at: "2026-05-01T00:00:00Z" } };
+  store.fs.set("data/run-status.json", { perApp: { "1": old }, activeAppIds: ["1"] });
+  store.fs.set("data/config.json", { apps: { "1": { archived: true, hidden: false, keywords: [] } } });
+  const deps = okDeps({
+    collectSales: vi.fn(async () => ({})),
+    collectAnalytics: vi.fn(async () => ({})),
+    runIntelligence: vi.fn(runIntelligence),
+  });
+  const input = { day: "2026-05-18", store, deps, appIds: ["1"] };
+  const archived = await runDailyCollection(input);
+  expect(archived.activeAppIds).toEqual([]);
+  expect(archived.perApp["1"]).toEqual(old);
+  expect(archived.lastSuccess).toBeTruthy();
+  expect(deps.collectSales).not.toHaveBeenCalled();
+  expect(deps.collectAnalytics).not.toHaveBeenCalled();
+  expect(store.fs.has("data/1/meta.json")).toBe(false);
+  expect(store.fs.get("data/insights.json").apps).toEqual({});
+
+  store.fs.set("data/config.json", { apps: { "1": { archived: false, hidden: true, keywords: [] } } });
+  const restored = await runDailyCollection(input);
+  expect(restored.activeAppIds).toEqual(["1"]);
+  expect(deps.collectAnalytics).toHaveBeenCalledOnce();
 });
 
 test("any collector failure leaves lastSuccess empty (silent-failure watch)", async () => {

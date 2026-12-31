@@ -1,13 +1,39 @@
+import { isCalendarDay } from "@/lib/countFrom";
+import { reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
+import type { AnalyticsDay } from "@/lib/store/paths";
 import { addDays, dayRange } from "@/lib/dates";
 
-export interface FunnelStage { impressions: number; pageViews: number; downloads: number }
+export interface SearchWeek {
+  impressions: number;
+  downloads: number;
+}
+
+export type FunnelStage = {
+  impressions: number; pageViews: number; downloads: number;
+  downloadDays?: number;
+  searchImpressions?: number;
+  search?: SearchWeek;
+}
+
+export interface NextCheck {
+  destination: "referrals" | "markets" | "app";
+  metric?: "impressions" | "downloads";
+  recommendation: string;
+}
 export interface FunnelDiagnosis {
-  leak: "impression_to_pageView" | "pageView_to_install" | "none";
+  leak: "impression_to_pageView" | "pageView_to_install" | "search_visibility" | "none";
+  nextCheck?: NextCheck;
   message: string;
   rates: { ipv: number | null; pvd: number | null; baselineIpv: number | null; baselinePvd: number | null };
   comparison?: {
     through: string; downloads: number; baselineDownloads: number;
-    traffic?: { views: number; impressions: number; priorViews: number; priorImpressions: number };
+    /** Absent on snapshots from before the two reports were checked separately. */
+    coverage?: { prior: number; current: number };
+    search?: { prior: SearchWeek; current: SearchWeek };
+    traffic?: {
+      views: number; impressions: number; priorViews: number; priorImpressions: number;
+      search?: { prior: number; current: number };
+    };
   };
 }
 
@@ -15,7 +41,14 @@ export interface FunnelDiagnosis {
 // are day keys, even when the operator's Berlin week crosses a clock change.
 export const funnelThrough = (day: string) => addDays(day, -3);
 
-type FunnelDay = FunnelStage & { day: string; downloadsPending?: boolean; discoveryReported?: boolean };
+type FunnelDay = FunnelStage & { day: string; downloadsPending?: boolean; discoveryReported?: boolean } &
+  Partial<Pick<AnalyticsDay, "downloadsProcessed" | "discoveryProcessed" | "trafficBySource" | "bySource">>;
+
+// Older rows did not record processing dates. Explicit markers must agree
+// with both the event date and the dashboard date before we add detail.
+export function deliveredBy(day: string, marker: string | undefined, snapshot: string) {
+  return marker === undefined || (isCalendarDay(marker) && marker >= day && marker <= snapshot);
+}
 
 // Older rows have no marker. Only positive traffic distinguishes them from
 // the default zeros initialized by a download report alone.
@@ -27,20 +60,46 @@ export function hasFunnelCoverage(row: FunnelDay) {
   return !row.downloadsPending && hasDiscoveryCoverage(row);
 }
 
+// A Discovery row starts at zero downloads. An actual zero needs a dated
+// Downloads report. A positive count is evidence even on an older row.
+export function reportedDownloads(row: Pick<FunnelDay, "day" | "downloads" | "downloadsPending" | "downloadsProcessed">, day: string) {
+  return !row.downloadsPending && Number.isSafeInteger(row.downloads) && row.downloads >= 0 &&
+    deliveredBy(row.day, row.downloadsProcessed, day) && (row.downloads > 0 || !!row.downloadsProcessed);
+}
+
+export function weeklyCoverage(funnel: FunnelDiagnosis) {
+  const counts = funnel.comparison?.coverage;
+  if (!counts) return "waiting";
+  return counts.prior === 7 && counts.current === 7 ? "complete" : "partial";
+}
+
 export function funnelWeeks(rows: FunnelDay[], day: string) {
   const end = funnelThrough(day);
   const days = dayRange(addDays(end, -13), end);
   const window = rows.filter(r => r.day >= days[0] && r.day <= end)
     .sort((a, b) => a.day.localeCompare(b.day));
-  if (window.length !== days.length || window.some((r, i) => r.day !== days[i] || !hasFunnelCoverage(r))) {
+  if (window.length !== days.length || window.some((r, i) => r.day !== days[i] || !hasFunnelCoverage(r) ||
+      !deliveredBy(r.day, r.discoveryProcessed, day) || !deliveredBy(r.day, r.downloadsProcessed, day))) {
     return { funnelToday: null, funnelBaseline: null };
   }
   function sum(week: FunnelDay[]): FunnelStage {
-    return week.reduce((t, r) => ({
+    const totals: FunnelStage = week.reduce((t, r) => ({
       impressions: t.impressions + r.impressions,
       pageViews: t.pageViews + r.pageViews,
       downloads: t.downloads + r.downloads,
     }), { impressions: 0, pageViews: 0, downloads: 0 });
+    totals.downloadDays = week.filter(row => reportedDownloads(row, day)).length;
+    const traffic = week.map(reconciledTraffic);
+    if (!traffic.every(t => t !== undefined)) return totals;
+    totals.searchImpressions = traffic.reduce((n, t) => n + (t["App Store search"]?.impressions ?? 0), 0);
+    // Search alerts additionally require a fully dated and reconciled split.
+    if (!week.every((row): row is FunnelDay & Pick<AnalyticsDay, "bySource"> =>
+        !!row.downloadsProcessed && !!row.bySource)) return totals;
+    const sources = sourceTotals(week.map(({ downloads, bySource }) => ({ downloads, bySource })));
+    if (sources) totals.search = {
+      impressions: totals.searchImpressions, downloads: sources.get("App Store search") ?? 0,
+    };
+    return totals;
   }
   return { funnelToday: sum(window.slice(7)), funnelBaseline: sum(window.slice(0, 7)) };
 }
@@ -71,11 +130,20 @@ export function diagnoseFunnel(
   const baselineIpv = ratio(baseline.pageViews, baseline.impressions);
   const baselinePvd = ratio(baseline.downloads, baseline.pageViews);
   const rates = { ipv, pvd, baselineIpv, baselinePvd };
+  const coverage = { prior: baseline.downloadDays ?? 7, current: today.downloadDays ?? 7 };
   const comparison = {
-    through, downloads: today.downloads, baselineDownloads: baseline.downloads,
+    coverage, through, downloads: today.downloads, baselineDownloads: baseline.downloads,
     traffic: { views: today.pageViews, impressions: today.impressions,
-      priorViews: baseline.pageViews, priorImpressions: baseline.impressions },
+      priorViews: baseline.pageViews, priorImpressions: baseline.impressions,
+      search: baseline.searchImpressions !== undefined && today.searchImpressions !== undefined
+        ? { prior: baseline.searchImpressions, current: today.searchImpressions } : undefined },
   };
+  if (coverage.prior < 7 || coverage.current < 7) {
+    return {
+      comparison, leak: "none", rates: { ...rates, pvd: null, baselinePvd: null },
+      message: `Week through ${through}. Apple reported downloads on ${coverage.prior} of 7 days in the prior week and ${coverage.current} of 7 days in the latest week. Compare traffic while downloads are incomplete.`,
+    };
+  }
   const summary = `Week through ${through}. First downloads went from ${baseline.downloads} to ${today.downloads}.`;
   if (today.downloads + 1 < baseline.downloads) {
     const viewsDrop = drop(today.pageViews, today.impressions, baseline.pageViews, baseline.impressions);
@@ -87,6 +155,14 @@ export function diagnoseFunnel(
     if (viewsDrop > 0 && ipv != null && baselineIpv != null) {
       return { leak: "impression_to_pageView", rates, comparison,
         message: `${summary} ${(ipv * 100).toFixed(1)} page views per 100 impressions, down from ${(baselineIpv * 100).toFixed(1)}.` };
+    }
+    // A large loss of visibility can leave both ratios unchanged. Use the same
+    // 25% threshold and one-event margin, with fewer first downloads from Search.
+    const current = today.search, prior = baseline.search;
+    if (current && prior && current.downloads + 1 < prior.downloads &&
+        4 * (current.impressions + 1) <= 3 * prior.impressions) {
+      return { leak: "search_visibility", rates, comparison: { ...comparison, search: { prior, current } },
+        message: summary + " Search impressions " + prior.impressions + " → " + current.impressions + "." };
     }
   }
   return { leak: "none", rates, comparison, message: summary };

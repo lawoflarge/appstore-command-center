@@ -275,7 +275,54 @@ test("a rolling zero cannot hide a prior positive Discovery delivery", () => {
     { report: ENG, processingDate: "2026-06-02", segments: [header + "7,Impression,App Store search"] },
   ]);
   expect(days["2026-06-01"].impressions).toBe(7);
+  expect(days["2026-06-01"].discoveryProcessed).toBe("2026-06-02");
   expect(days["2026-06-01"].trafficBySource).toEqual({ "App Store search": { impressions: 7, pageViews: 0 } });
+});
+
+test("conflicting Discovery pairs stay unresolved despite older positives or later rolling zeros", () => {
+  const day = "2026-06-01";
+  const report = (processingDate: string, count: number) => ({
+    report: ENG, processingDate, segments: [`Date,Event,Counts,Source Type\n${day},Impression,${count},App Store browse`],
+  });
+  const earlier = report("2026-06-02", 9);
+  const tied = [report("2026-06-03", 5), report("2026-06-03", 7)];
+  for (const pair of [tied, [...tied].reverse()]) {
+    const groups = [report("2026-05-31", 1), ...pair, earlier, report("9999-12-31", 2)];
+    for (const reports of [pair, groups, [...groups, report("2026-06-04", 0)]]) {
+      const unresolved = parseAnalyticsGroups(reports)[day];
+      expect(unresolved).toMatchObject({ impressions: 0, pageViews: 0, discoveryProcessed: "2026-06-03", downloadsPending: true });
+      expect(unresolved.discoveryReported).toBeUndefined();
+      expect(unresolved.trafficBySource).toBeUndefined();
+    }
+    const downloads = (date: string) => ({
+      report: DL, processingDate: "2026-06-05",
+      segments: [`Date,Download Type,Counts\n${date},First-time download,3`],
+    });
+    expect(parseAnalyticsGroups([...pair, downloads("2026-06-02")])[day].downloadsPending).toBe(true);
+    for (const reports of [[downloads(day), ...pair], [...pair, downloads(day)]]) {
+      const observed = parseAnalyticsGroups(reports)[day];
+      expect(observed.downloads).toBe(3);
+      expect(observed.downloadsPending).toBeFalsy();
+      expect(observed.discoveryReported).toBeUndefined();
+    }
+    const recovered = parseAnalyticsGroups([...groups, report("2026-06-04", 11)])[day];
+    expect(recovered).toMatchObject({ impressions: 11, discoveryReported: true, discoveryProcessed: "2026-06-04" });
+  }
+  expect(parseAnalyticsGroups([report("2026-05-31", 1), report("2026-06-31", 2)])).toEqual({});
+  expect(parseAnalyticsGroups([earlier, earlier])[day].impressions).toBe(9);
+});
+
+test("tied Discovery sources keep the agreed pair without inventing a split", () => {
+  const groups = ["App referrer", "Web referrer"].map(source => ({
+    report: ENG, processingDate: "2026-06-03", segments: [
+      `Date,Event,Counts,Source Type\n2026-06-02,Page view,5,${source}`,
+    ],
+  }));
+  for (const pair of [groups, [...groups].reverse()]) {
+    const row = parseAnalyticsGroups(pair)["2026-06-02"];
+    expect(row).toMatchObject({ impressions: 0, pageViews: 5, discoveryProcessed: "2026-06-03" });
+    expect(row.trafficBySource).toBeUndefined();
+  }
 });
 
 test("Discovery keeps all segments of the newest day and separates referral views from search", () => {

@@ -539,6 +539,8 @@ export function Editor({ draft, edit, listing, locale, research, busy, saved, ca
               {losses.slice(0, 5).map((r) => (
                 <p key={r.country + "|" + r.term}>
                   <bdi>{r.term}</bdi> · {r.country} · #{r.rank}
+                  {r.missing.length > 0 && <span> · Missing <bdi>{r.missing.join(", ")}</bdi></span>}
+                  {r.lostCompound && <span> · Joined spelling lost</span>}
                   {r.lostFrom && <span> · Phrase removed from {r.lostFrom}</span>}
                   {r.after < r.before && <span> · Word coverage {r.before}% → {r.after}%</span>}
                 </p>
@@ -547,8 +549,10 @@ export function Editor({ draft, edit, listing, locale, research, busy, saved, ca
                 className={s.btn}
                 onClick={() =>
                   exportCSV("ranked-searches-" + locale, [
-                    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC", "Phrase removed from"],
-                    ...losses.map((r) => [locale, r.country, r.term, r.rank, r.before, r.after, r.checkedAt, r.lostFrom ?? ""]),
+                    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC", "Phrase removed from",
+                      "Missing words", "Compound lost"],
+                    ...losses.map((r) => [locale, r.country, r.term, r.rank, r.before, r.after, r.checkedAt,
+                      r.lostFrom ?? "", r.missing.join(", "), r.lostCompound ? "Yes" : "No"]),
                   ])
                 }
               >

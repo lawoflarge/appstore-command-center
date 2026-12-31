@@ -3,8 +3,13 @@ import { run } from "@/lib/keyword-lab/service";
 import { pageTerms } from "@/lib/keyword-lab/page-terms";
 import { configPath, runStatusPath } from "@/lib/store/paths";
 
-const mocks = vi.hoisted(() => ({ apple: vi.fn(), store: vi.fn() }));
-vi.mock("@/lib/store/store", () => ({ ghBackendFromEnv: () => ({}), makeStore: () => ({ readJson: mocks.store }) }));
+const mocks = vi.hoisted(() => ({ apple: vi.fn(), store: vi.fn(), cached: vi.fn() }));
+vi.mock("@/lib/store/store", () => ({
+  ghBackendFromEnv: () => ({}),
+  makeStore: (_: unknown, opts?: { cacheReads?: boolean }) => ({
+    readJson: opts?.cacheReads && mocks.cached.getMockImplementation() ? mocks.cached : mocks.store,
+  }),
+}));
 vi.mock("@/env", () => ({ env: () => ({}) }));
 vi.mock("@/lib/asc/jwt", () => ({ ascKeyFromEnv: () => ({}) }));
 vi.mock("@/lib/asc/client", () => ({ ascGetJson: mocks.apple }));
@@ -49,7 +54,17 @@ function catalog(config: object) {
 
 beforeEach(() => {
   mocks.apple.mockReset();
+  mocks.cached.mockReset();
   catalog({});
+});
+
+test("a stale visible snapshot never authorizes a live lookup after the app is hidden", async () => {
+  mocks.cached.mockImplementation(mocks.store.getMockImplementation()!);
+  catalog({ hidden: true });
+  mocks.apple.mockResolvedValueOnce(index([], false));
+  await expect(run("productPages", { appId })).rejects.toThrow("App unavailable");
+  expect(mocks.cached).not.toHaveBeenCalled();
+  expect(mocks.apple).not.toHaveBeenCalled();
 });
 
 test("inspects the approved version, keeps multiword terms intact and separates three locale states", async () => {

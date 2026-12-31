@@ -32,7 +32,7 @@ function file(kind: "Event" | "Download Type", ...lines: string[][]) {
   );
 }
 
-function setup() {
+function setup(withDiscovery = true) {
   const weekly = file(
     "Event",
     [monday, "GB", "Impression", "35"],
@@ -61,12 +61,23 @@ function setup() {
     resources[`analyticsReportInstances/${id}/segments`] = [{ id, attributes: { checksum: id } }];
     contents[id] = text;
   }
-  add("traffic", "views", friday, weekly);
+  if (withDiscovery) add("traffic", "views", friday, weekly);
   list.mockImplementation(
     async (_key, path: string) => resources[path.replace("/v1/", "").replace(/[?&]limit=200$/, "")] ?? [],
   );
   get.mockImplementation(async ({ checksum }) => contents[checksum]);
-  return { add, firsts, contents };
+  return { add, firsts, contents, weekly, resources };
+}
+
+function discoveryDays(add: ReturnType<typeof setup>["add"], days = 7) {
+  for (let i = 0; i < days; i++) {
+    const day = addDays(monday, i);
+    add("d" + i, "views", addDays(day, 1), file("Event",
+      [day, "GB", "Impression", "8"],
+      [day, "GB", "Page view", "1", "Product page"],
+      [day, "GB", "Page view", "2", "Store sheet"],
+    ), "DAILY");
+  }
 }
 
 describe("country Search evidence", () => {
@@ -91,8 +102,123 @@ describe("country Search evidence", () => {
       productViews: 4,
       downloads: 4,
       listDownloads: 3,
+      discoverySource: "weekly",
+      downloadSource: "weekly",
     });
     expect(rows.find((r) => r.country === "US")?.downloads).toBe(0);
+    expect(list.mock.calls.some(([, path]) => path.includes("views/instances?filter[granularity]=DAILY"))).toBe(false);
+  });
+
+  it("recovers the latest Discovery week without requiring or inventing downloads", async () => {
+    const { add } = setup(false);
+    add("old", "views", monday, "unrelated old daily file", "DAILY");
+    discoveryDays(add);
+    const rows = await traffic("123", undefined);
+    expect(rows.find((r) => r.country === "GB")).toMatchObject({
+      day: monday, impressions: 56, productViews: 7, discoverySource: "daily",
+      downloads: null, listDownloads: null, downloadSource: null,
+    });
+    expect(rows.find((r) => r.country === "US")).toMatchObject({ impressions: 0, productViews: 0 });
+    expect(get).toHaveBeenCalledTimes(7);
+  });
+
+  it("requires seven relevant Discovery dates across all sources and keeps the independent week", async () => {
+    const { add, firsts, contents } = setup(false);
+    add("week", "firsts", friday, firsts);
+    discoveryDays(add, 6);
+    const day = addDays(monday, 6);
+    add("last", "views", friday, file("Event", [day, "GB", "Get", "5"]), "DAILY");
+    const gb = async () => (await traffic("123", monday)).find((r) => r.country === "GB");
+    expect(await gb()).toMatchObject({
+      impressions: null, productViews: null, discoverySource: null, downloads: 4, downloadSource: "weekly",
+    });
+    contents.last = file("Event", [day, "US", "Page view", "2", "Developer page", "App Store browse"]);
+    expect(await gb()).toMatchObject({ impressions: 48, productViews: 6, discoverySource: "daily", downloads: 4 });
+    contents.last = "malformed";
+    expect(await gb()).toMatchObject({ impressions: null, productViews: null, downloads: 4 });
+  });
+
+  it("keeps a revised Discovery pair together, ignores aged zeros, and withholds conflicting daily dates", async () => {
+    const { add } = setup(false);
+    discoveryDays(add);
+    add("revision", "views", "2024-04-03", file("Event", [monday, "GB", "Impression", "2"]), "DAILY");
+    add("expired", "views", friday, file("Event", [monday, "GB", "Impression", "0"]), "DAILY");
+    expect((await traffic("123", monday)).find((r) => r.country === "GB")).toMatchObject({
+      impressions: 50, productViews: 6,
+    });
+    add("tie", "views", "2024-04-03", file("Event", [monday, "GB", "Impression", "3"]), "DAILY");
+    await expect(traffic("123", monday)).resolves.toEqual([]);
+  });
+
+  it("cannot age out a zero published on the same day as a conflicting positive revision", async () => {
+    const { add } = setup(false);
+    discoveryDays(add);
+    add("tie", "views", addDays(monday, 1), file("Event", [monday, "GB", "Impression", "0"]), "DAILY");
+    await expect(traffic("123", monday)).resolves.toEqual([]);
+  });
+
+  it.each(["weekly", "weekly tie", "daily tie"])("retains a Get-only %s as observed without counting it", async (kind) => {
+    const { add, firsts } = setup(kind === "weekly tie");
+    add("confirmed", "firsts", friday, firsts);
+    discoveryDays(add);
+    const daily = kind === "daily tie";
+    add("taps", "views", daily ? addDays(monday, 1) : friday,
+      file("Event", [monday, "GB", "Get", "5"]), daily ? "DAILY" : "WEEKLY");
+    const rows = await traffic("123", monday);
+    expect(rows.find((r) => r.country === "GB")).toMatchObject({
+      impressions: null, productViews: null, discoverySource: null, downloads: 4, downloadSource: "weekly",
+    });
+    expect(list.mock.calls.some(([, path]) => path.includes("views/instances?filter[granularity]=DAILY"))).toBe(daily);
+  });
+
+  it("keeps counters sharing the same file with Get taps, in either order", async () => {
+    const { add } = setup(false);
+    add("mixed", "views", friday, file("Event",
+      [monday, "GB", "Get", "5"],
+      [monday, "GB", "Impression", "35"],
+      [monday, "GB", "Get", "8"],
+    ));
+    const rows = await traffic("123", monday);
+    expect(rows.find((r) => r.country === "GB")).toMatchObject({
+      impressions: 35, productViews: 0, discoverySource: "weekly",
+    });
+  });
+
+  it("never substitutes daily traffic for an ambiguous weekly delivery", async () => {
+    const { add, weekly } = setup();
+    add("disputed", "views", friday, weekly.replace("\t35\t", "\t10\t"));
+    discoveryDays(add);
+    await expect(traffic("123", monday)).resolves.toEqual([]);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("bounds daily Discovery reads even when Apple lists excess revisions", async () => {
+    const { add, weekly } = setup(false);
+    for (let i = 0; i < 15; i++) add("d" + i, "views", friday, weekly, "DAILY");
+    await expect(traffic("123", monday)).resolves.toEqual([]);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("stops starting new segment reads after the deadline, even within a daily report", async () => {
+    const { add, resources, contents } = setup(false);
+    discoveryDays(add, 1);
+    resources["analyticsReportInstances/d0/segments"].push({ id: "extra", attributes: { checksum: "extra" } });
+    get.mockImplementationOnce(async () => {
+      vi.advanceTimersByTime(40_000);
+      return contents.d0;
+    });
+    await expect(traffic("123", monday)).resolves.toEqual([]);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves prior weeks if seven valid daily totals overflow when combined", async () => {
+    const { add, weekly, contents } = setup(false);
+    const prior = addDays(monday, -7);
+    add("lastWeek", "views", friday, weekly.replaceAll(monday, prior));
+    discoveryDays(add);
+    contents.d0 = file("Event", [monday, "GB", "Impression", String(Number.MAX_SAFE_INTEGER)]);
+    const rows = await traffic("123", undefined);
+    expect(rows.filter((r) => r.country === "GB")).toMatchObject([{ day: prior, impressions: 35 }]);
   });
 
   it("requires all seven daily dates for a weekly fallback and picks the latest full date snapshot", async () => {
@@ -105,7 +231,9 @@ describe("country Search evidence", () => {
     add("last", "firsts", "2024-04-01", firsts.replaceAll(monday, "2024-03-31"), "DAILY");
     add("correction", "firsts", friday, file("Download Type", [monday, "GB", "Auto-update", "9"]), "DAILY");
     const complete = await traffic("123", monday);
-    expect(complete.find((r) => r.country === "GB")).toMatchObject({ downloads: 28, listDownloads: 21 });
+    expect(complete.find((r) => r.country === "GB")).toMatchObject({
+      downloads: 28, listDownloads: 21, discoverySource: "weekly", downloadSource: "daily",
+    });
     add(
       "later",
       "firsts",
@@ -123,6 +251,9 @@ describe("country Search evidence", () => {
     const { add, firsts, contents } = setup();
     add("one", "firsts", friday, firsts);
     add("two", "firsts", friday, firsts);
+    for (let i = 0; i < 7; i++) {
+      add("d" + i, "firsts", friday, firsts.replaceAll(monday, addDays(monday, i)), "DAILY");
+    }
     expect((await traffic("123", monday)).find((r) => r.country === "GB")?.downloads).toBeNull();
     contents.one = firsts.replace("123", "456");
     expect((await traffic("123", monday)).find((r) => r.country === "GB")).toMatchObject({

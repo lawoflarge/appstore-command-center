@@ -1,6 +1,8 @@
 import { Nav } from "@/components/glass/Nav";
 import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
 import { Card } from "@/components/glass/Card";
+import { WeeklyCoverage } from "@/components/insights/WeeklyCoverage";
+import { weeklyCoverage } from "@/lib/intelligence/funnel";
 import { ActionCard } from "@/components/insights/ActionCard";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
 import { readInsights } from "@/lib/intelligence/current";
@@ -41,10 +43,15 @@ export default async function InsightsPage() {
   const month = snapshotMonth(insights.generatedAt);
   const day = month ? berlinDay(new Date(insights.generatedAt)) : "";
   const reporting = entries.filter(([, app]) => hasReport(app));
+  const partial = reporting.filter(([, { forecast }]) =>
+    forecast.reportedDays !== undefined && forecast.eligibleDays !== undefined &&
+    forecast.reportedDays < forecast.eligibleDays).length;
   const projected = reporting.reduce((sum, [, app]) => sum + app.forecast.projected, 0);
 
   const appsWithItems = new Set(items.map((i) => i.appId));
-  const allClear = entries.filter(([id]) => !appsWithItems.has(id)).map(([, a]) => a.name);
+  const withoutAlerts = entries.filter(([id]) => !appsWithItems.has(id));
+  const allClear = withoutAlerts.filter(([, a]) => weeklyCoverage(a.funnel) === "complete").map(([, a]) => a.name);
+  const incomplete = entries.filter(([, a]) => weeklyCoverage(a.funnel) !== "complete");
 
   const byTier = (tier: Severity): ActionItem[] => items.filter((i) => i.severity === tier);
 
@@ -67,6 +74,9 @@ export default async function InsightsPage() {
               <div className="num mt-1 text-2xl font-bold">{Math.round(projected).toLocaleString("en-US")}</div>
               <div className="text-xs text-[var(--ink-2)]">
                 {reporting.length} of {entries.length} {entries.length === 1 ? "app" : "apps"} reporting
+                {partial > 0 && <span className="block">
+                  {partial === 1 ? "1 forecast uses a partial month" : `${partial} forecasts use partial months`} with missing days
+                </span>}
               </div>
             </>
           ) : <div className="mt-1 text-sm">Awaiting reports</div>}
@@ -88,11 +98,13 @@ export default async function InsightsPage() {
         );
       })}
 
-      {items.length === 0 && entries.length > 0 && (
+      {items.length === 0 && entries.length > 0 && !incomplete.length && (
         <Card>No alerts in this snapshot.</Card>
       )}
 
-      {items.length > 0 && allClear.length > 0 && (
+      {incomplete.length > 0 && <WeeklyCoverage entries={incomplete} />}
+
+      {(items.length > 0 || incomplete.length > 0) && allClear.length > 0 && (
         <p className="mb-6 text-sm text-[var(--ink-2)]">No alerts for {allClear.join(", ")}.</p>
       )}
 

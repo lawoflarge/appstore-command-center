@@ -28,9 +28,10 @@ export async function GET(req: Request): Promise<Response> {
     const { batch, batchOf } = await planCronBatch(size, override);
     const { status, admob, subscriptions } = await runCronBatch(batch);
     // The workflow logs this response. Keep app IDs and service errors in the private store.
-    const { failed } = syncCoverage(batch, status.perApp, Date.now());
+    const active = batch.filter((id) => !status.activeAppIds || status.activeAppIds.includes(id));
+    const { failed } = syncCoverage(active, status.perApp, Date.now());
     return NextResponse.json({
-      ok: true, batchSize: batch.length, batchOf, failedApps: failed,
+      ok: true, batchSize: active.length, batchOf, failedApps: failed,
       admobOk: admob.ok, subscriptionsOk: subscriptions.ok,
     });
   } catch {

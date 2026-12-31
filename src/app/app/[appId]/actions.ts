@@ -23,6 +23,7 @@ export async function checkWeeklyReferrals(appId: string): Promise<WeeklyReferra
     if (meta?.appId !== appId || !config?.apps || typeof config.apps !== "object" || Array.isArray(config.apps)) return null;
     const settings = config.apps[appId];
     if (settings !== undefined && (!settings || typeof settings !== "object" || Array.isArray(settings))) return null;
+    if (settings?.archived) return null;
     const from = settings?.countFrom;
     if (from !== undefined && !isCalendarDay(from)) return null;
     const weeks = referralMondays(berlinDay()).filter(day => !from || day >= from);

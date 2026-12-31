@@ -8,8 +8,8 @@ import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
-import { mergeDownloads, reconciledTraffic } from "@/lib/sources/analytics";
-import { funnelWeeks } from "@/lib/intelligence/funnel";
+import { guardDisputedDay, mergeDownloads, mergeDiscovery } from "@/lib/sources/analytics";
+import { funnelWeeks, reportedDownloads } from "@/lib/intelligence/funnel";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
 
@@ -20,29 +20,18 @@ import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/
 // Treat an incoming 0 as "no data for this aged day", not a revision: keep the recorded positive.
 // A genuine non-zero revision (estimates settling) is still honored.
 export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): AnalyticsDay {
-  const merged: AnalyticsDay = {
+  return guardDisputedDay({
     ...inc,
     ...mergeDownloads(prev, inc),
-    discoveryReported: inc.discoveryReported || prev.discoveryReported,
-    impressions: inc.impressions > 0 ? inc.impressions : prev.impressions,
-    pageViews: inc.pageViews > 0 ? inc.pageViews : prev.pageViews,
-  };
-  // Keep the entire prior split only when both traffic totals aged out.
-  // A partial restatement cannot explain a total carried from another report.
-  const traffic = inc.impressions || inc.pageViews ? inc : prev;
-  if (traffic.impressions === merged.impressions && traffic.pageViews === merged.pageViews) {
-    merged.trafficBySource = reconciledTraffic(traffic);
-  } else {
-    delete merged.trafficBySource;
-  }
-  return merged;
+    ...mergeDiscovery(prev, inc),
+  });
 }
 
 // Build a real intelligence input from the freshly collected analytics + keywords.
 function buildAppInput(
   app: AppMeta, analytics: AnalyticsDay[], keywords: KeywordRank[], day: string,
 ): AppInput {
-  const sorted = analytics.filter(r => !r.downloadsPending).sort((a, b) => a.day.localeCompare(b.day));
+  const sorted = analytics.filter(r => reportedDownloads(r, day)).sort((a, b) => a.day.localeCompare(b.day));
   const downloads = sorted.map((r) => ({ day: r.day, value: r.downloads }));
   return {
     appId: app.appId, name: app.name,
@@ -111,11 +100,14 @@ export async function runDailyCollection(input: {
 }): Promise<RunStatus> {
   const { day, store, deps } = input;
   const runIntel = input.intelligence ?? true;
-  const allApps = await deps.discoverApps();
+  const discovered = await deps.discoverApps();
+  const config = await store.readJson<Config>(configPath(), { apps: {} });
+  // An owner can archive an app after a batch is planned. Keep its saved records
+  // available for restoration while excluding it from this run and its status.
+  const allApps = discovered.filter((app) => !config.apps[app.appId]?.archived);
   const apps = input.appIds
     ? allApps.filter((a) => input.appIds!.includes(a.appId))
     : allApps;
-  const config = await store.readJson<Config>(configPath(), { apps: {} });
   // Per-app countFrom (app transfer cutoff, see lib/countFrom.ts): every collector below drops
   // rows dated before it BEFORE writing, so neither Apple's rolling windows nor a re-run can
   // persist the previous owner's history.
@@ -256,7 +248,7 @@ export async function runDailyCollection(input: {
 
   // Intelligence must reflect EVERY app, not just the ones collected in this (possibly
   // partial) run — the cron processes a rotating batch and the refresh collects in batches.
-  // Build the inputs from the persisted store for all discovered apps so a full run and a
+  // Build the inputs from the persisted store for all active apps so a full run and a
   // batch run converge on the same insights.
   if (runIntel) {
     try {

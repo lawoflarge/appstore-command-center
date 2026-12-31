@@ -14,6 +14,8 @@ export type TrafficRow = {
   productViews: number | null;
   downloads: number | null;
   listDownloads: number | null;
+  discoverySource: Week["source"] | null;
+  downloadSource: Week["source"] | null;
 };
 
 type Metric = "discovery" | "downloads";
@@ -21,7 +23,9 @@ type Granularity = "WEEKLY" | "DAILY";
 // Pair totals by territory. Discovery holds impressions and product views.
 // Downloads holds first-time downloads and the subset obtained without a page.
 type Totals = Map<string, [number, number]>;
-type Periods = Map<string, Totals>;
+// A null snapshot was observed, but contains no eligible counters.
+type Periods = Map<string, Totals | null>;
+type Week = { totals: Totals; source: "weekly" | "daily" };
 const countries = new Set(markets.map((m) => m.code));
 
 function add(target: Totals, country: string, a: number, b: number) {
@@ -50,11 +54,12 @@ function readSegment(
   for (const line of lines) {
     if (!line) continue;
     const { cells: values, valid } = parseLine(line, "\t");
-    const [day, product, country, source, page, type, raw] = cols.map((i) => values[i]);
+    const [day, product, country, source, page, event, raw] = cols.map((i) => values[i]);
+    const type = event?.trim();
     const n = parseCount(raw);
     if (
       !valid ||
-      !type?.trim() ||
+      !type ||
       values.length !== fields.length ||
       product !== appId ||
       !isCalendarDay(day) ||
@@ -64,8 +69,14 @@ function readSegment(
     ) {
       throw Error("Invalid search report");
     }
-    // Check for a positive delivery across ALL sources before filtering by country.
-    if (metric === "downloads" && type === "First-time download" && n > 0) positive.add(day);
+    // Coverage and age-out checks span all sources and markets. A Get tap
+    // alone does not establish that Discovery reported either counter.
+    if (metric === "discovery" && type !== "Impression" && type !== "Page view") {
+      // Retain the date for revision conflicts and weekly precedence.
+      if (!periods.has(day)) periods.set(day, null);
+      continue;
+    }
+    if (n > 0 && (metric === "discovery" || type === "First-time download")) positive.add(day);
     const totals: Totals = periods.get(day) ?? new Map();
     periods.set(day, totals);
     if (source !== "App Store search" || !countries.has(country)) continue;
@@ -78,9 +89,10 @@ function readSegment(
 }
 
 type List = (path: string) => ReturnType<typeof ascGetAllPages>;
+type Reader = { list: List; checkDeadline: () => void };
 
 async function snapshots(
-  list: List,
+  { list, checkDeadline }: Reader,
   report: string,
   appId: string,
   metric: Metric,
@@ -101,7 +113,8 @@ async function snapshots(
   }
   const first = addDays(oldest, granularity === "WEEKLY" ? 7 : 1);
   const pending = instances.filter((r) => r.attributes.processingDate >= first);
-  if (pending.length > (granularity === "WEEKLY" ? 8 : 35)) throw Error("Unexpected report count");
+  const limit = granularity === "WEEKLY" ? 8 : metric === "discovery" ? 14 : 35;
+  if (pending.length > limit) throw Error("Unexpected report count");
   const batches: { processed: string; periods: Periods; positive: Set<string> }[] = [];
   // Bound concurrency and validate whole segments before accepting a snapshot.
   await Promise.all(
@@ -120,50 +133,65 @@ async function snapshots(
         const periods: Periods = new Map();
         const positive = new Set<string>();
         for (const s of segments) {
+          checkDeadline();
           readSegment(await download(s.attributes), appId, processed, metric, granularity, periods, positive);
         }
         batches.push({ processed, periods, positive });
       }
     }),
   );
-  const latest: Periods = new Map();
+  const latest = new Map<string, Totals>();
   const seen = new Map<string, string>();
-  // Match parseAnalyticsGroups. An aged daily report can retain only updates.
-  const hasFirsts = new Set(batches.flatMap((b) => [...b.positive]));
-  for (const { processed, periods, positive } of batches.sort((a, b) => b.processed.localeCompare(a.processed))) {
+  // An aged daily delivery can lose all traffic or retain only updates.
+  // Keep the entire newest positive revision, including any conflicting tie.
+  batches.sort((a, b) => b.processed.localeCompare(a.processed));
+  const newestPositive = new Map<string, string>();
+  if (granularity === "DAILY") {
+    for (const { processed, positive } of batches) {
+      for (const day of positive) if (!newestPositive.has(day)) newestPositive.set(day, processed);
+    }
+  }
+  for (const { processed, periods } of batches) {
     for (const [day, totals] of periods) {
-      if (granularity === "DAILY" && hasFirsts.has(day) && !positive.has(day)) continue;
+      if (newestPositive.has(day) && newestPositive.get(day) !== processed) continue;
       if (!seen.has(day)) {
         seen.set(day, processed);
-        latest.set(day, totals);
+        if (totals) latest.set(day, totals);
       } else if (seen.get(day) === processed) {
         latest.delete(day); // No ordering available for two revisions processed on the same day.
       }
     }
   }
-  return latest;
+  return { latest, seen };
 }
 
-async function readWeeks(list: List, id: string, appId: string, metric: Metric, weeks: string[], today: string) {
-  const weekly = await snapshots(list, id, appId, metric, "WEEKLY", weeks[0], today);
-  // Apple may publish Downloads only at daily granularity. Fill gaps only with
-  // seven observed dates. Never add a daily count to a published weekly total.
-  const gaps = weeks.filter((day) => !weekly.has(day));
-  if (metric === "downloads" && gaps.length) {
-    // A failed fallback must not erase the independent weekly totals.
-    const daily = await snapshots(list, id, appId, metric, "DAILY", gaps[0], today).catch(() => null);
-    if (!daily) return weekly;
-    for (const monday of gaps) {
-      const days = dayRange(monday, addDays(monday, 6));
-      if (!days.every((day) => daily.has(day))) continue;
-      const totals: Totals = new Map();
+async function readWeeks(reader: Reader, id: string, appId: string, metric: Metric, weeks: string[], today: string) {
+  const { latest, seen } = await snapshots(reader, id, appId, metric, "WEEKLY", weeks[0], today);
+  const result = new Map<string, Week>();
+  for (const [day, totals] of latest) result.set(day, { totals, source: "weekly" });
+
+  // Downloads can be daily-only. For Discovery, limit extra reads to the
+  // newest completed week. Tied weekly revisions are not a missing report.
+  const eligible = metric === "discovery" ? weeks.slice(-1) : weeks;
+  const gaps = eligible.filter((day) => !seen.has(day));
+  if (!gaps.length) return result;
+  const fallback = await snapshots(reader, id, appId, metric, "DAILY", gaps[0], today).catch(() => null);
+  if (!fallback) return result;
+  const daily = fallback.latest;
+  for (const monday of gaps) {
+    const days = dayRange(monday, addDays(monday, 6));
+    if (!days.every((day) => daily.has(day))) continue;
+    const totals: Totals = new Map();
+    try {
       for (const day of days) {
         for (const [country, [a, b]] of daily.get(day)!) add(totals, country, a, b);
       }
-      weekly.set(monday, totals);
+      result.set(monday, { totals, source: "daily" });
+    } catch {
+      // An overflowing sum invalidates only this week.
     }
   }
-  return weekly;
+  return result;
 }
 
 export async function traffic(appId: string, cutoff: string | undefined): Promise<TrafficRow[]> {
@@ -179,8 +207,11 @@ export async function traffic(appId: string, cutoff: string | undefined): Promis
   if (!weeks.length) return [];
   const key = ascKeyFromEnv(env());
   const deadline = Date.now() + 40000;
-  const list: List = async (path) => {
+  const checkDeadline = () => {
     if (Date.now() >= deadline) throw Error("Report deadline exceeded");
+  };
+  const list: List = async (path) => {
+    checkDeadline();
     const rows = await ascGetAllPages(key, "/v1/" + path + "limit=200", { requireTotal: true });
     if (
       new Set(rows.map((r) => r.id)).size !== rows.length ||
@@ -198,8 +229,9 @@ export async function traffic(appId: string, cutoff: string | undefined): Promis
     const reports = await list(`analyticsReportRequests/${requests[0].id}/reports?`);
     const read = async (metric: Metric, name: string) => {
       const matches = reports.filter((r) => r.attributes.name === name);
-      if (matches.length !== 1) return new Map<string, Totals>();
-      return readWeeks(list, matches[0].id, appId, metric, weeks, today).catch(() => new Map<string, Totals>());
+      if (matches.length !== 1) return new Map<string, Week>();
+      return readWeeks({ list, checkDeadline }, matches[0].id, appId, metric, weeks, today)
+        .catch(() => new Map<string, Week>());
     };
     const [views, downloads] = await Promise.all([
       read("discovery", "App Store Discovery and Engagement Standard"),
@@ -214,10 +246,12 @@ export async function traffic(appId: string, cutoff: string | undefined): Promis
       return [...countries].map((country) => ({
         day,
         country,
-        impressions: v ? (v.get(country)?.[0] ?? 0) : null,
-        productViews: v ? (v.get(country)?.[1] ?? 0) : null,
-        downloads: d ? (d.get(country)?.[0] ?? 0) : null,
-        listDownloads: d ? (d.get(country)?.[1] ?? 0) : null,
+        impressions: v ? (v.totals.get(country)?.[0] ?? 0) : null,
+        productViews: v ? (v.totals.get(country)?.[1] ?? 0) : null,
+        downloads: d ? (d.totals.get(country)?.[0] ?? 0) : null,
+        listDownloads: d ? (d.totals.get(country)?.[1] ?? 0) : null,
+        discoverySource: v?.source ?? null,
+        downloadSource: d?.source ?? null,
       }));
     });
   } catch {

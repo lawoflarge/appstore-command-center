@@ -13,16 +13,18 @@ import {
   type KeywordRank,
   type Review,
 } from "@/lib/store/paths";
-import { addDays, berlinDay, dayRange, monthsBetween, rowsInMonth } from "@/lib/dates";
+import { addDays, berlinDay, dayRange, monthsBetween, rowsInMonth, ymd } from "@/lib/dates";
 import { countFromMap, isCalendarDay, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { fold, key, latest, markets, type Sample } from "./engine";
 import { actions, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
-import { outcomes, searchTotals } from "./outcomes";
+import { outcomes, positionWindow, searchTotals } from "./outcomes";
+import { comparePositions } from "./release-positions";
 import { appendProposal, proposals } from "./proposals";
 import { productPages } from "./product-pages";
 import { traffic } from "./traffic";
+import { importedPositions, priorPositions } from "./prior-positions";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
 const writer = () => makeStore(ghBackendFromEnv());
@@ -40,7 +42,7 @@ async function catalog(db: Store) {
     !status.activeAppIds.every((id) => typeof id === "string" && /^[1-9]\d{0,11}$/.test(id))
   )
     throw Error("No discovery snapshot");
-  const ids = status.activeAppIds;
+  const ids = status.activeAppIds.filter((id) => !config.apps[id]?.archived);
   return { config, ids, cutoffs: countFromMap(config, "countNothing") };
 }
 
@@ -93,7 +95,7 @@ export async function portfolio(): Promise<App[]> {
         id,
         name: meta?.name ?? id,
         tracked: keywordWatches(c?.keywords).length,
-        hidden: !!(c?.archived || c?.hidden),
+        hidden: !!c?.hidden,
         ...compare(onOrAfter(rows, cutoffs[id]), today),
       };
     }),
@@ -105,6 +107,49 @@ const root = (id: string) => `data/${id}/keyword-lab`;
 const samplePath = (id: string, platform: string, day: string) => `${root(id)}/${platform}-${day.slice(0, 7)}.json`;
 const seedsPath = (id: string) => root(id) + "/seeds.json";
 const draftsPath = (id: string) => root(id) + "/drafts.json";
+
+async function readPositions(db: Store, id: string) {
+  try {
+    return await db.readJson<unknown>(`${root(id)}/positions-IOS.json`, null);
+  } catch (error) {
+    // Match the snapshot reader if the optional file cannot be parsed on a direct read.
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+async function readRanks(db: Store, id: string, platform: string, from: string, today: string) {
+  const mac = platform === "MAC_OS";
+  const months = from > today ? [] : monthsBetween(from.slice(0, 7), today.slice(0, 7));
+  const [samples, history, earlier] = await Promise.all([
+    Promise.all(months.map((m) => db.readJson<Sample[]>(samplePath(id, platform, m), []))),
+    mac ? [] : Promise.all(months.map((m) => db.readJson<KeywordRank[]>(keywordsPath(id, m), []))),
+    mac ? null : readPositions(db, id),
+  ]);
+  const records = onOrAfter(history.flat(), from).filter((r) => r.day <= today);
+  const checked = onOrAfter(samples.flat(), from).filter((s) => s.day <= today);
+  return { records, checked, earlier };
+}
+
+async function storedRanks(db: Store, id: string, platform: string, from: string, today: string) {
+  const { records, checked, earlier } = await readRanks(db, id, platform, from, today);
+  const scheduled = records
+    .filter((r): r is Sample => "top" in r && "checkedAt" in r && "returned" in r)
+    .map((r) => ({ ...r, country: r.country.toUpperCase() }));
+  const merged = mergeSamples(scheduled, checked);
+  const current = latest(merged);
+  const positions = new Map<string, Workspace["history"][number]>();
+  for (const row of [...records, ...merged]) {
+    const { day, term, country, rank } = row;
+    const point: Workspace["history"][number] = { day, term, country, rank };
+    if ("returned" in row && typeof row.returned === "number") point.returned = row.returned;
+    if ("checkedAt" in row && typeof row.checkedAt === "string" && Number.isFinite(Date.parse(row.checkedAt))) {
+      point.checkedAt = row.checkedAt;
+    }
+    positions.set(day + key(row), point);
+  }
+  return { current, history: [...positions.values(), ...priorPositions(earlier, id, current, positions, from)] };
+}
 
 async function workspace(
   db: Store,
@@ -136,37 +181,22 @@ async function workspace(
   const today = berlinDay(),
     start = addDays(today, -89),
     from = cutoff && cutoff > start ? cutoff : start;
-  const months = monthsBetween(start.slice(0, 7), today.slice(0, 7));
-  const [meta, versions, samples, history, reviews, drafts, seeds] = await Promise.all([
+  const [meta, versions, ranks, reviews, drafts, seeds] = await Promise.all([
     db.readJson<AppMeta | null>(appMetaPath(id), null),
     metadata(id).catch(() => null),
-    Promise.all(months.map((m) => db.readJson<Sample[]>(samplePath(id, platform, m), []))),
-    mac ? [] : Promise.all(months.map((m) => db.readJson<KeywordRank[]>(keywordsPath(id, m), []))),
+    storedRanks(db, id, platform, from, today),
     db.readJson<Review[]>(reviewsPath(id), []),
     db.readJson<Workspace["drafts"]>(draftsPath(id), []),
     db.readJson<Workspace["seeds"]>(seedsPath(id), []),
   ]);
-  const records = onOrAfter(history.flat(), from).filter((r) => r.day <= today);
-  const scheduled = records
-    .filter((r): r is Sample => "top" in r && "checkedAt" in r && "returned" in r)
-    .map((r) => ({ ...r, country: r.country.toUpperCase() }));
-  const checked = onOrAfter(samples.flat(), from).filter((s) => s.day <= today);
-  const merged = mergeSamples(scheduled, checked);
-  const positions = new Map<string, Workspace["history"][number]>();
-  for (const row of [...records, ...merged]) {
-    const { day, term, country, rank } = row;
-    const point: Workspace["history"][number] = { day, term, country, rank };
-    if ("returned" in row && typeof row.returned === "number") point.returned = row.returned;
-    positions.set(day + key(row), point);
-  }
   return {
     id,
     name: meta?.name ?? id,
     external: false,
     versions: versions ?? [],
     metadataError: !versions,
-    samples: latest(merged),
-    history: [...positions.values()],
+    samples: ranks.current,
+    history: ranks.history,
     drafts,
     seeds,
     watches: mac ? [] : keywordWatches(config.apps[id]?.keywords),
@@ -216,17 +246,24 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   }
   const parsed = actions[action].parse(input),
     id = parsed.appId;
-  const db = ["workspace", "outcomes", "proposals", "productPages"].includes(action) ? snapshot() : writer();
+  // Check product page access against the current portfolio before calling Apple.
+  const db = ["workspace", "outcomes", "releasePositions", "proposals"].includes(action) ? snapshot() : writer();
   const { config, ids, cutoffs } = await catalog(db);
   const owned = ids.includes(id);
   if (action === "workspace") {
     const p = actions.workspace.parse(input);
+    // The portfolio may have changed since the dashboard rendered.
+    if (p.scope && (!owned || (p.scope === "visible" && config.apps[id]?.hidden))) throw Error("App unavailable");
     return workspace(db, id, p.country, p.platform, owned, config, cutoffs[id]);
   }
   if (action === "search") {
     const p = actions.search.parse(input);
     const sample = await search(id, p.country, p.term, p.platform === "MAC_OS");
     if (write && owned && sample.day >= (cutoffs[id] ?? "")) {
+      // The public search can finish after the owner has changed the portfolio.
+      const current = await db.readJson<Config | null>(configPath(), null);
+      if (!current?.apps || current.apps[id]?.archived || sample.day < (countFromMap(current, "countNothing")[id] ?? ""))
+        return sample;
       await writer().writeJson(
         samplePath(id, p.platform, sample.day),
         [sample],
@@ -243,6 +280,20 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     return productPages(id, actions.productPages.parse(input).batch);
   }
   if (action === "proposals") return proposals(db, id, actions.proposals.parse(input).revision, cutoffs[id]);
+  if (action === "releasePositions") {
+    const { version, days } = actions.releasePositions.parse(input);
+    const now = new Date();
+    const window = await positionWindow(db, id, version, days, cutoffs[id] ?? "", ymd(now));
+    // The final UTC evening can fall in the next Berlin month.
+    const end = new Date(window.through + "T23:59:59.999Z");
+    // Never collapse Berlin days here. A full sample on launch day can share
+    // a local date with a valid observation from the previous UTC evening.
+    const { records, checked, earlier } = await readRanks(db, id, "IOS", window.from, berlinDay(end < now ? end : now));
+    const prior = importedPositions(earlier, id).map((p) => ({
+      ...p, day: berlinDay(new Date(p.checkedAt)), source: "catalog-position" as const,
+    }));
+    return comparePositions([...records, ...checked, ...prior], window, now);
+  }
   if (action === "outcomes") return outcomes(db, id, cutoffs[id]);
   if (action === "traffic") return traffic(id, cutoffs[id]);
   if (!write || berlinDay() < (cutoffs[id] ?? "")) throw Error("Write disabled");
@@ -251,7 +302,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     const p = actions.watch.parse(input);
     let result: Workspace["watches"] = [];
     await store.writeJson(configPath(), config, "Update keyword watch", (previous) => {
-      if (!previous || berlinDay() < (countFromMap(previous, "countNothing")[id] ?? ""))
+      if (!previous || previous.apps[id]?.archived || berlinDay() < (countFromMap(previous, "countNothing")[id] ?? ""))
         throw Error("No current config");
       const next = toggle(previous, id, p.country, p.term, p.enabled);
       result = next.apps[id].keywords;

@@ -30,7 +30,7 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
   const samples = new Map(latest(data.samples).map((row) => [key(row), row]));
   const watches = new Set(data.watches.map(key));
   const seeds = new Map(data.seeds.map((row) => [key(row), row]));
-  const entries: (Query | KeywordRank)[] = [...data.watches, ...data.seeds, ...data.history, ...data.samples];
+  const entries: (Query | Observation)[] = [...data.watches, ...data.seeds, ...data.history, ...data.samples];
   for (const entry of entries) {
     const code = entry.country.toUpperCase();
     if ((!compare && code !== country) || !market(code)) continue;
@@ -40,8 +40,8 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
       if (!series.has(id)) series.set(id, new Map());
       const day = series.get(id)!;
       const prev = day.get(entry.day);
-      if (!prev || !("checkedAt" in prev) || ("checkedAt" in entry && String(entry.checkedAt) > String(prev.checkedAt)))
-        day.set(entry.day, entry);
+      // Full samples follow their history projections and win ties at the same instant.
+      if (!prev?.checkedAt || (entry.checkedAt && entry.checkedAt >= prev.checkedAt)) day.set(entry.day, entry);
     }
   }
   return [...group].map(([id, q]) => {
@@ -49,6 +49,11 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
     const history = Array.from(series.get(id)?.values() ?? []).sort((a, b) => b.day.localeCompare(a.day));
     const [current, prior] = history;
     const change = current?.rank != null && prior?.rank != null ? prior.rank - current.rank : null;
+    const exitedFrom =
+      current?.rank === null && prior?.rank != null && prior.rank > 0 &&
+      current.returned != null && current.returned >= prior.rank
+        ? prior.rank
+        : null;
     const store = market(q.country);
     const local =
       country === q.country || data.external
@@ -64,6 +69,7 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
       history,
       sample,
       change,
+      exitedFrom,
       watched: watches.has(id),
       popularity,
       locale: local?.locale,
@@ -137,12 +143,14 @@ export default function Rankings({
           : filter === "easy"
             ? r.difficulty != null && r.difficulty < 40
             : filter === "declining"
-              ? (r.change ?? 0) < 0
-              : filter === "unchecked"
-                ? !r.sample
-                : filter === "close"
-                  ? r.rank != null && r.rank > 10 && r.rank <= 25
-                  : filter !== "empty" || r.empty),
+              ? (r.change ?? 0) < 0 || r.exitedFrom != null
+              : filter === "exits"
+                ? r.exitedFrom != null
+                : filter === "unchecked"
+                  ? !r.sample
+                  : filter === "close"
+                    ? r.rank != null && r.rank > 10 && r.rank <= 25
+                    : filter !== "empty" || r.empty),
     )
     .sort((a, b) => {
       const x = a[sort],
@@ -156,7 +164,10 @@ export default function Rankings({
   };
   function download() {
     exportCSV(`rankings-${data.id}-${platform}`, [
-      ["App ID", "Platform", "Metadata locale", ...Object.values(columns), "Coverage", "Score snapshot", "Tracked"],
+      [
+        "App ID", "Platform", "Metadata locale", ...Object.values(columns),
+        "Coverage", "Score snapshot", "Tracked", "Sample exit from position",
+      ],
       ...visible.map((r) => [
         data.id,
         platform,
@@ -176,6 +187,7 @@ export default function Rankings({
         r.confidence ?? null,
         r.sample?.checkedAt ?? null,
         r.watched ? "Yes" : "No",
+        r.exitedFrom,
       ]),
     ]);
   }
@@ -218,7 +230,8 @@ export default function Rankings({
               <option value="unchecked">Needs research</option>
               <option value="empty">No results</option>
               <option value="close">Positions 11–25</option>
-              <option value="declining">Losing ground</option>
+              <option value="declining">Rank drops or exits</option>
+              <option value="exits">Sample exits only</option>
               <option value="easy">Difficulty under 40</option>
             </select>
           </div>
@@ -276,8 +289,17 @@ export default function Rankings({
                       {r.titleRarity == null ? "—" : `${r.titleRarity}% (${r.exact}/${r.sample?.top.length} match)`}
                     </td>
                     <td className={s.num + " " + ((r.change ?? 0) > 0 ? s.up : (r.change ?? 0) < 0 ? s.down : "")}>
-                      {(r.change ?? 0) > 0 ? "+" : ""}
-                      {num(r.change)}
+                      {r.exitedFrom != null ? (
+                        <>
+                          Left sample
+                          <small className="block">Was #{r.exitedFrom}</small>
+                        </>
+                      ) : (
+                        <>
+                          {(r.change ?? 0) > 0 ? "+" : ""}
+                          {num(r.change)}
+                        </>
+                      )}
                     </td>
                     <td className={s.num}>{num(r.chance)}</td>
                     <td className={s.num}>{num(r.relevance)}</td>
@@ -317,7 +339,11 @@ export default function Rankings({
           <li>
             <b>Position</b> shows the latest appearance in up to 200 catalog results. Native App Store placement can
             differ. No results means the catalog returned zero apps. Outside sample means the app was absent from
-            the observed positions. Change compares the last two observed days. A dot marks a tracked term.
+            the observed positions. A dot marks a tracked term.
+          </li>
+          <li>
+            <b>Change</b> compares the last two observed days. Left sample means the latest results reached the
+            previous position without listing the app. Its current position is unknown.
           </li>
           <li>
             <b>Difficulty</b> weighs title matches and median rating count across the top ten. Lower is easier. Coverage
@@ -347,7 +373,7 @@ export default function Rankings({
           <div className={s.spread}>
             <p>
               {focus.locale ? language(focus.locale) : "No matching metadata"} ·{" "}
-              {focus.watched ? "Tracked" : "On demand"}
+              {focus.watched ? "Tracking now" : "On demand"}
             </p>
             <div className={s.row}>
               <button
@@ -374,7 +400,7 @@ export default function Rankings({
               )}
             </div>
           </div>
-          {focus.history.length > 0 && <History row={focus} releases={data.releases} />}
+          {focus.history.length > 0 && <History row={focus} data={data} platform={platform} />}
           {focus.sample && (
             <>
               <h3>Top results · {berlinTime(focus.sample.checkedAt)} Berlin</h3>
@@ -427,8 +453,37 @@ export default function Rankings({
   );
 }
 
-function History({ row, releases }: { row: Row; releases: Workspace["releases"] }) {
+function observationSource(point: Observation) {
+  if (point.source === "catalog-position") return "Imported position only";
+  return "top" in point ? "Catalog sample" : "Saved check";
+}
+
+function observationDetails(point: Observation) {
+  const time = point.checkedAt && berlinTime(point.checkedAt);
+  return [
+    observationSource(point),
+    time && `${time} Berlin`,
+    point.returned != null && `${num(point.returned)} ${point.returned === 1 ? "result" : "results"}`,
+  ].filter(Boolean).join(" · ");
+}
+
+function History({ row, data, platform }: { row: Row; data: Workspace; platform: Platform }) {
   const ranks = new Map(row.history.map((r) => [r.day, r]));
+  const imported = row.history.filter((point) => point.source === "catalog-position");
+  const freshCheck = !data.external && platform === "IOS" && row.sample &&
+    !data.history.some((p) =>
+      p.checkedAt === row.sample?.checkedAt && p.day === row.sample?.day && p.returned != null && !p.source && key(p) === row.id
+    );
+  function downloadHistory() {
+    exportCSV(`history-${data.id}-${platform}-${row.country}`, [
+      ["App ID", "Platform", "Store", "Keyword", "Day (Berlin)", "Checked at (ISO)", "Rank", "Position", "Results", "Source"],
+      ...row.history.map((point) => [
+        data.id, platform, row.country, point.term, point.day,
+        point.checkedAt && berlinTime(point.checkedAt) ? point.checkedAt : null,
+        point.rank, position(point.rank, point.returned === 0), point.returned ?? null, observationSource(point),
+      ]),
+    ]);
+  }
   const dailyPosition = (day: string) => position(ranks.get(day)?.rank, ranks.get(day)?.returned === 0);
   const [current] = row.history;
   const first = row.history[row.history.length - 1].day;
@@ -438,17 +493,31 @@ function History({ row, releases }: { row: Row; releases: Workspace["releases"] 
   return (
     <section>
       <div className={s.spread}>
-        <h3>Position history · {row.history.length} observed days</h3>
-        <span>{Number.isFinite(best) ? "Best #" + best : position(null, row.history.every((r) => r.returned === 0))}</span>
+        <h3>Position history · {row.history.length} observed {row.history.length === 1 ? "day" : "days"}</h3>
+        <div className={s.row}>
+          <span>{Number.isFinite(best) ? "Best #" + best : position(null, row.history.every((r) => r.returned === 0))}</span>
+          <button type="button" className={s.chip} onClick={downloadHistory}>Export history CSV</button>
+        </div>
       </div>
+      {freshCheck && (
+        <p className={s.muted}>Reopen this app in Keyword Lab to include any earlier imported checks before exporting.</p>
+      )}
+      {imported.length > 0 && (
+        <p className={s.muted}>
+          {imported.length === 1
+            ? dailyPosition(imported[0].day) + " · " + observationDetails(imported[0])
+            : `${imported.length} imported checks include positions only. See daily details for times.`}
+        </p>
+      )}
       <div className="my-2 flex h-20 items-end gap-px border-b border-slate-300" aria-hidden>
         {dates.map((day) => {
-          const rank = ranks.get(day)?.rank;
+          const point = ranks.get(day);
+          const rank = point?.rank;
           return (
             <div
               key={day}
               className="flex-1 rounded-t-sm"
-              title={day + " · " + dailyPosition(day)}
+              title={point ? day + " · " + dailyPosition(day) + " · " + observationDetails(point) : day + " · No observation"}
               style={{
                 height: rank == null ? (rank === null ? "3%" : "0") : 10 + 90 * (1 - (rank - 1) / lowest) + "%",
                 background: rank == null ? "#8b91a8" : "#6d5dfb",
@@ -467,18 +536,22 @@ function History({ row, releases }: { row: Row; releases: Workspace["releases"] 
         {dates
           .slice()
           .reverse()
-          .map((day) => (
-            <div key={day} className={s.spread}>
-              <span>{day}</span>
-              <small>
-                {releases
-                  .filter((v) => v.date.slice(0, 10) === day)
-                  .map((v) => v.version)
-                  .join(", ")}
-              </small>
-              <span>{dailyPosition(day)}</span>
-            </div>
-          ))}
+          .map((day) => {
+            const point = ranks.get(day);
+            return (
+              <div key={day} className={s.spread}>
+                <span>{day}</span>
+                <small>
+                  {data.releases
+                    .filter((v) => v.date.slice(0, 10) === day)
+                    .map((v) => v.version)
+                    .join(", ")}
+                </small>
+                {point && <small>{observationDetails(point)}</small>}
+                <span>{dailyPosition(day)}</span>
+              </div>
+            );
+          })}
       </details>
     </section>
   );

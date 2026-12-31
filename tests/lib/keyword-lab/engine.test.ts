@@ -120,7 +120,7 @@ test("locale alternatives keep empty, missing and unranked evidence separate in 
     { term: "cut list", evidence: [] },
   ]);
   expect(us.proposal?.reducedCoverage).toEqual([
-    { country: "JP", term: "Wood saw", rank: 14, before: 100, after: 50, checkedAt: s.checkedAt },
+    { country: "JP", term: "Wood saw", rank: 14, before: 100, after: 50, checkedAt: s.checkedAt, missing: ["saw"], lostCompound: false },
   ]);
 });
 
@@ -134,7 +134,7 @@ test("coverage warnings include other ranked queries but ignore stale and unrela
   ];
   const rows = localePlan(version, { samples, seeds: [] }, [{ ...listing, term: "panel", keywords: "sheet" }]);
   expect(rows.find((r) => r.locale === "en-US")?.proposal?.reducedCoverage).toEqual([
-    { country: "JP", term: "wood", rank: 1, before: 100, after: 0, checkedAt: s.checkedAt },
+    { country: "JP", term: "wood", rank: 1, before: 100, after: 0, checkedAt: s.checkedAt, missing: ["wood"], lostCompound: false },
   ]);
 });
 
@@ -322,4 +322,10 @@ test("scheduled rank collection reuses top ten without an extra fetch", async ()
   const rows = await collectKeywordRanks("123", [{ country: "us", term: "test" }], s.day);
   expect(rows.rows[0]).toMatchObject({ rank: 1, returned: 1, top: [{ id: "123", ratings: 1 }] });
   expect(api).toHaveBeenCalledTimes(1);
+});
+
+test("only finite numbers can bypass CSV text escaping on negative changes", () => {
+  expect(csv([[-17, "-17", "-2+3", -Infinity, 0, null]])).toBe(
+    '"-17","\'-17","\'-2+3","\'-Infinity","0",""',
+  );
 });

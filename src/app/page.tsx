@@ -7,6 +7,7 @@ import { buildGlance, visibleAppIds } from "@/lib/aggregate/api";
 import { downloadCoverage } from "@/lib/aggregate/downloads";
 import { runStatusPath, dashboardsPath, type RunStatus } from "@/lib/store/paths";
 import { readInsights } from "@/lib/intelligence/current";
+import { weeklyCoverage } from "@/lib/intelligence/funnel";
 import { buildActionItems } from "@/lib/intelligence/actions";
 import { ActionCard } from "@/components/insights/ActionCard";
 import { syncCoverage, syncFailures } from "@/lib/batch";
@@ -49,6 +50,7 @@ export default async function Glance() {
   const raw = await loadRawBundle(store, ids, today);
   const insights = await readInsights(store);
   const topActions = buildActionItems(insights).slice(0, 3);
+  const incomplete = Object.values(insights.apps).filter(a => weeklyCoverage(a.funnel) !== "complete").length;
   const dashboardApps = ids.map((id) => ({ id, name: raw.apps[id]?.name ?? id }));
   const total = g.apps.reduce((s, a) => s + a.total, 0);
   const rating = g.blendedRating;
@@ -108,7 +110,15 @@ export default async function Glance() {
           </div>
         ) : (
           <p className="text-sm text-[var(--ink-2)]">
-            {Object.keys(insights.apps).length ? "No alerts in this snapshot." : "Awaiting current insights."}
+            {!Object.keys(insights.apps).length ? "Awaiting current insights." :
+              incomplete === Object.keys(insights.apps).length ? "Waiting for complete weekly reports." :
+              "No alerts from complete reports."}
+          </p>
+        )}
+        {incomplete > 0 && (
+          <p className="mt-2 text-xs text-[var(--ink-2)]">
+            {incomplete} {incomplete === 1 ? "app is" : "apps are"} missing weekly data.{" "}
+            <Link href="/insights#coverage" className="underline">Check coverage</Link>
           </p>
         )}
       </div>

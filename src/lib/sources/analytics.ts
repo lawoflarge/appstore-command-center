@@ -9,7 +9,7 @@ const SOURCE_TYPES = new Set([
   "Institutional purchase", "Unavailable",
 ]);
 
-export function sourceTotals(week: AnalyticsDay[]) {
+export function sourceTotals(week: Pick<AnalyticsDay, "downloads" | "downloadsPending" | "bySource">[]) {
   const sources = new Map<string, number>();
   for (const row of week) {
     if (row.downloadsPending || !Number.isSafeInteger(row.downloads) || !row.bySource ||
@@ -92,6 +92,53 @@ export function reconciledTraffic(row: TrafficDay): AnalyticsDay["trafficBySourc
   if (impressions === row.impressions && pageViews === row.pageViews) return split;
 }
 
+// A revised Discovery instance can legitimately take only one counter to zero.
+// Keep the pair and its sources together, even across a delayed refresh.
+export function mergeDiscovery(prev: AnalyticsDay, inc: AnalyticsDay, today = berlinDay()) {
+  const date = ({ discoveryProcessed: d, day }: AnalyticsDay) =>
+    isCalendarDay(d) && d >= day && d <= today ? d : "";
+  const a = date(prev), b = date(inc);
+  // A dated row with neither traffic nor Discovery coverage marks conflicting
+  // positive totals. Only a strictly newer positive snapshot can settle it.
+  const priorEvidence = prev.impressions > 0 || prev.pageViews > 0 || (!!a && !prev.discoveryReported);
+  const incomingEvidence = inc.impressions > 0 || inc.pageViews > 0 || (!!b && !inc.discoveryReported);
+  const left = reconciledTraffic(prev), right = reconciledTraffic(inc);
+  const valid = inc.day === prev.day &&
+    [inc.impressions, inc.pageViews].every(n => Number.isSafeInteger(n) && n >= 0) &&
+    (inc.discoveryProcessed === undefined || b !== "") &&
+    (inc.trafficBySource === undefined || right !== undefined);
+  if (valid && a && a === b && priorEvidence && incomingEvidence) {
+    if (prev.impressions !== inc.impressions || prev.pageViews !== inc.pageViews) {
+      return { impressions: 0, pageViews: 0, discoveryReported: undefined, discoveryProcessed: a,
+        trafficBySource: undefined };
+    }
+    // Keep an agreed pair without a source breakdown when only the sources
+    // conflict. A replay of either tied delivery must not restore the split.
+    const agree = [...SOURCE_TYPES].every(k => left?.[k]?.impressions === right?.[k]?.impressions &&
+      left?.[k]?.pageViews === right?.[k]?.pageViews);
+    return { impressions: prev.impressions, pageViews: prev.pageViews, discoveryReported: prev.discoveryReported,
+      discoveryProcessed: a, trafficBySource: agree ? left : undefined };
+  }
+  // An all-zero delivery can be an age-out. A legacy row without a report
+  // marker cannot substantiate a downward revision of either counter to zero.
+  const newer = a || b ? b > a : inc.discoveryReported === true || (inc.impressions > 0 && inc.pageViews > 0);
+  const replace = valid && (priorEvidence === incomingEvidence ? newer : incomingEvidence);
+  const winner = replace ? inc : prev;
+  return {
+    impressions: winner.impressions, pageViews: winner.pageViews,
+    discoveryReported: winner.discoveryReported, discoveryProcessed: (replace ? b : a) || undefined,
+    trafficBySource: replace ? right : left,
+  };
+}
+
+// A dispute can arise in one batch or between two refreshes. Neither
+// establishes an empty download day without evidence from Downloads.
+export function guardDisputedDay(row: AnalyticsDay) {
+  if (row.discoveryProcessed && !row.discoveryReported && !row.downloadsProcessed && !row.downloads)
+    row.downloadsPending = true;
+  return row;
+}
+
 function reconcileDays(rows: Record<string, AnalyticsDay>) {
   for (const row of Object.values(rows)) {
     if (!reconciledTraffic(row)) delete row.trafficBySource;
@@ -142,7 +189,7 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
   const byReport = new Map<string, AnalyticsCsvGroup[]>();
   const today = berlinDay();
   for (const g of groups) {
-    if (g.report === DOWNLOADS && (!isCalendarDay(g.processingDate) || g.processingDate > today)) continue;
+    if (!isCalendarDay(g.processingDate) || g.processingDate > today) continue;
     const list = byReport.get(g.report);
     if (list) list.push(g); else byReport.set(g.report, [g]);
   }
@@ -151,23 +198,22 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
   let downloadsThrough = "";
   for (const [report, insts] of byReport) {
     const newestFirst = [...insts].sort((a, b) => b.processingDate.localeCompare(a.processingDate));
-    const claimed = new Set<string>();
     for (const inst of newestFirst) {
       const { downloads, traffic } = parseInstance(inst.segments, report);
       for (const [day, row] of Object.entries(report === DOWNLOADS ? downloads : traffic)) {
-        if (claimed.has(day)) continue;
         if (report === DOWNLOADS && !downloadCoverage.get(day)) downloadCoverage.set(day, row !== null);
-        if (!row) continue;
+        if (!row || day > inst.processingDate) continue;
         if (report === DOWNLOADS) {
-          if (day > inst.processingDate) continue;
           if (day > downloadsThrough) downloadsThrough = day;
           row.downloadsProcessed = inst.processingDate;
           const current = acc[day] ??= emptyDay(day);
           Object.assign(current, mergeDownloads(current, row, today));
           continue;
         }
-        if (row.impressions || row.pageViews) claimed.add(day);
-        mergeDayInto(acc, row);
+        row.discoveryProcessed = inst.processingDate;
+        row.trafficBySource = reconciledTraffic(row);
+        const current = acc[day] ??= emptyDay(day);
+        Object.assign(current, mergeDiscovery(current, row, today));
       }
     }
   }
@@ -175,6 +221,7 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
   // impressions are real, but can't establish a day with zero downloads.
   for (const row of Object.values(acc)) {
     // A later report date cannot confirm a zero on a known damaged day.
+    guardDisputedDay(row);
     if (!row.downloads && (row.day > downloadsThrough || downloadCoverage.get(row.day) === false)) {
       row.downloadsPending = true;
     }

@@ -49,7 +49,7 @@ export function ActiveSubscriptions({ snapshot }: { snapshot: SubscriptionSnapsh
                 </tbody>
               </table>
             </div>
-          ) : <p className="p-5 text-sm text-[var(--ink-2)]">Apple&apos;s latest report contains no subscription products.</p>}
+          ) : <p className="p-5 text-sm text-[var(--ink-2)]">No subscription products match the current portfolio and reporting dates.</p>}
           <p className="border-t border-[var(--chart-grid)] px-5 py-4 text-xs leading-relaxed text-[var(--ink-2)]">Aggregated subscriptions, not individual subscribers. Paid subscriptions combine standard-price and paid-offer counts. Grace, retry and marketing opt-in are separate reported counts and are not added to the paid total.</p>
         </div>
       )}

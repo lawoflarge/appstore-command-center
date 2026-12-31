@@ -18,22 +18,29 @@ export default async function Settings() {
     const c = cfg.apps[id] ?? { hidden: false, archived: false, keywords: [] };
     apps.push({ meta, cfg: c });
   }
+  const active = apps.filter(({ cfg }) => !cfg.archived);
+  const archived = apps.filter(({ cfg }) => cfg.archived);
+  const renderRow = ({ meta, cfg }: (typeof apps)[number]) => (
+    <Card key={meta.appId}>
+      <AppSettingsRow appId={meta.appId} name={meta.name} initial={cfg} />
+    </Card>
+  );
   return (
     <main>
       <Nav />
       <h1 className="mb-2 text-2xl font-bold tracking-tight">Settings</h1>
       <p className="mb-5 text-sm text-[var(--muted,#666)]">
-        Hide apps you don&apos;t want on the dashboard. Add keywords per app — the cron tracks each one via
-        iTunes Search rank (free, no quota). Empty list = no keyword data on the ASO page for that app.
+        Hiding an app keeps its data current. Archiving stops per-app collection and removes the app from
+        Keyword Lab. Account-wide reports continue. Restore an app below and refresh to resume tracking.
       </p>
       {apps.length === 0 && <Card>No apps discovered yet — wait for the first cron run.</Card>}
-      <div className="grid gap-4">
-        {apps.map(({ meta, cfg }) => (
-          <Card key={meta.appId}>
-            <AppSettingsRow appId={meta.appId} name={meta.name} initial={cfg} />
-          </Card>
-        ))}
-      </div>
+      <div className="grid gap-4">{active.map(renderRow)}</div>
+      {archived.length > 0 && (
+        <details className="mt-6">
+          <summary className="cursor-pointer">Archived apps ({archived.length})</summary>
+          <div className="mt-3 grid gap-4">{archived.map(renderRow)}</div>
+        </details>
+      )}
     </main>
   );
 }

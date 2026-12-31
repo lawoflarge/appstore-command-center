@@ -1,3 +1,5 @@
+import type { MarketPeriod } from "@/lib/keyword-lab/market-period";
+import { weeklyCoverage, type NextCheck } from "./funnel";
 import { anomalyDetail } from "./anomaly";
 import type { Insights, AppInsight } from "./engine";
 
@@ -7,6 +9,7 @@ export type ActionKind =
   | "anomaly_spike"
   | "funnel_pvd"
   | "funnel_ipv"
+  | "search_visibility"
   | "keyword_declining"
   | "keyword_opportunity";
 
@@ -18,6 +21,9 @@ export interface ActionItem {
   title: string;
   detail: string;
   recommendation: string;
+  destination?: NextCheck["destination"] | "rankings";
+  storefront?: string;
+  period?: MarketPeriod;
   score: number;
 }
 
@@ -30,19 +36,20 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
   // --- Anomalies ---
   if (a.anomaly) {
     const z = Math.abs(a.anomaly.z);
+    const detail = [anomalyDetail(a.anomaly), a.dailySources].filter(Boolean).join(" ");
     if (a.anomaly.direction === "drop") {
       items.push({
         appId, appName: a.name, kind: "anomaly_drop", severity: "critical",
-        title: "Downloads dropped sharply",
-        detail: anomalyDetail(a.anomaly),
+        title: "Downloads dropped sharply", destination: "app",
+        detail,
         recommendation: "Check storefront availability and compare download sources. Verify when the decline began against the release date.",
         score: 1000 + z * 10,
       });
     } else {
       items.push({
         appId, appName: a.name, kind: "anomaly_spike", severity: "good",
-        title: "Downloads spiked",
-        detail: anomalyDetail(a.anomaly),
+        title: "Downloads spiked", destination: "app",
+        detail,
         recommendation: "Check which sources and countries gained downloads before repeating a campaign.",
         score: 100 + z,
       });
@@ -52,15 +59,23 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
   // Count declines are leads to investigate. The reports cannot attribute a
   // download to a page view or a change to an individual creative.
   const { comparison, leak } = a.funnel;
-  if (comparison && leak !== "none") {
+  if (comparison && weeklyCoverage(a.funnel) === "complete" && leak !== "none") {
     const byView = leak === "pageView_to_install";
+    const visibility = leak === "search_visibility";
+    const destination = a.funnel.nextCheck?.destination ?? (visibility ? "markets" : undefined);
     items.push({
-      appId, appName: a.name, kind: byView ? "funnel_pvd" : "funnel_ipv", severity: "opportunity",
-      title: byView ? "Fewer downloads per 100 page views" : "Fewer page views per 100 impressions",
+      appId, appName: a.name, kind: visibility ? "search_visibility" : byView ? "funnel_pvd" : "funnel_ipv", severity: "opportunity",
+      title: visibility ? "Fewer Search impressions and first downloads" :
+        byView ? "Fewer downloads per 100 page views" : "Fewer page views per 100 impressions",
       detail: a.funnel.message,
-      recommendation: byView
+      destination,
+      period: destination === "markets"
+        ? { through: comparison.through, metric: a.funnel.nextCheck?.metric ?? (visibility ? "impressions" : "downloads") }
+        : undefined,
+      recommendation: a.funnel.nextCheck?.recommendation ?? (visibility
+        ? "Check Search impressions by storefront in Keyword Lab." : byView
         ? "Check downloads by source. Direct installs can bypass the product page."
-        : "Referral views can arrive without a store impression. Compare search and browse separately before changing the listing.",
+        : "Referral views can arrive without a store impression. Compare search and browse separately before changing the listing."),
       score: 550 + Math.min(400, comparison.baselineDownloads - comparison.downloads),
     });
   }
@@ -78,9 +93,10 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
         detail: declining
           ? `${o.term} (${o.country}) is now #${o.rank}.`
           : `${o.term} (${o.country}) is #${o.rank} and climbing.`,
+        destination: "rankings", storefront: o.country,
         recommendation: declining
-          ? "Refresh your keyword field / metadata to defend the ranking."
-          : "Work it into your title/subtitle to push it into the top 10.",
+          ? "Check the same storefront again. Compare competing listings and confirm Search demand before replacing a keyword."
+          : "Check whether Search first downloads also rose before changing the title or subtitle.",
         score: (declining ? 500 : 400) + (26 - o.rank),
       };
     })

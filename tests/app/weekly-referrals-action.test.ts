@@ -37,6 +37,15 @@ describe("private weekly lookup", () => {
     expect(stubs.fetch).not.toHaveBeenCalled();
   });
 
+  it("blocks a stale bookmark after archive and permits a restored app", async () => {
+    seed({ apps: { 123: { archived: true } } });
+    expect(await checkWeeklyReferrals("123")).toBeNull();
+    expect(stubs.fetch).not.toHaveBeenCalled();
+    seed({ apps: { 123: { archived: false } } });
+    await checkWeeklyReferrals("123");
+    expect(stubs.fetch).toHaveBeenCalledOnce();
+  });
+
   it("fails closed when the transfer cutoff cannot be verified", async () => {
     for (const config of [null, {}, { apps: [] }, { apps: { 123: null } }, { apps: { 123: { countFrom: "2024-02-31" } } }]) {
       seed(config);
