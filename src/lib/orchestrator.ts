@@ -6,6 +6,7 @@ import {
 } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
+import { reportMonths } from "@/lib/intelligence/baseline";
 import { keywordWatches, latestRank } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
 import { guardDisputedDay, mergeDownloads, mergeDiscovery } from "@/lib/sources/analytics";
@@ -28,28 +29,20 @@ export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): Analyt
   });
 }
 
-// Build a real intelligence input from the freshly collected analytics + keywords.
+function downloadPoints(rows: AnalyticsDay[], day: string) {
+  return rows.filter(r => reportedDownloads(r, day)).sort((a, b) => a.day.localeCompare(b.day))
+    .map(r => ({ day: r.day, value: r.downloads }));
+}
+
 function buildAppInput(
   app: AppMeta, analytics: AnalyticsDay[], keywords: KeywordRank[], day: string,
 ): AppInput {
-  const sorted = analytics.filter(r => reportedDownloads(r, day)).sort((a, b) => a.day.localeCompare(b.day));
-  const downloads = sorted.map((r) => ({ day: r.day, value: r.downloads }));
   return {
     appId: app.appId, name: app.name,
-    downloads, ...funnelWeeks(analytics, day),
+    downloads: downloadPoints(analytics, day), ...funnelWeeks(analytics, day),
     searchMarkets: compareSearchMarkets(analytics, day),
     keywords, releases: app.releases,
   };
-}
-
-// The current month start and the previous one, as YYYY-MM-01 — enough history for the
-// trailing-14-day download series + this-week-vs-last-week funnel even right after a month
-// boundary, without fanning out into many file reads.
-function recentMonthStarts(day: string): string[] {
-  const cur = day.slice(0, 7) + "-01";
-  const d = new Date(cur + "T00:00:00.000Z");
-  d.setUTCMonth(d.getUTCMonth() - 1);
-  return [d.toISOString().slice(0, 7) + "-01", cur];
 }
 
 // Build intelligence inputs for EVERY app from the persisted store rather than from the
@@ -62,19 +55,31 @@ function recentMonthStarts(day: string): string[] {
 async function buildIntelInputsFromStore(
   store: Store, apps: AppMeta[], day: string, cf: CountFromMap, config: Config,
 ): Promise<AppInput[]> {
-  const months = recentMonthStarts(day);
   return Promise.all(apps.map(async (a) => {
-    const files = await Promise.all(
-      months.map((m) => store.readJson<AnalyticsDay[]>(analyticsPath(a.appId, m), [])));
-    const analytics = onOrAfter(files.flatMap((rows, i) => rowsInMonth(rows, months[i])), cf[a.appId])
-      .filter((row) => row.day <= day);
+    const from = cf[a.appId];
+    const months = reportMonths(day, from);
+    const readMonth = async (m: string) => {
+      const rows = await store.readJson<AnalyticsDay[]>(analyticsPath(a.appId, m), []);
+      return onOrAfter(rowsInMonth(rows, m), from).filter(row => row.day <= day);
+    };
+    const analytics = (await Promise.all(months.map(readMonth))).flat();
     const watches = keywordWatches(config.apps[a.appId]?.keywords);
     const rankFiles = watches.length ? await Promise.all(
       months.map((m) => store.readJson<KeywordRank[]>(keywordsPath(a.appId, m), []))) : [];
     const ranks = rankFiles.flatMap((rows, i) => rowsInMonth(rows, months[i]));
-    const keywords = onOrAfter(ranks, cf[a.appId]).filter((rank) =>
+    const keywords = onOrAfter(ranks, from).filter((rank) =>
       watches.some((w) => w.country === rank.country && w.term === rank.term));
-    return { ...buildAppInput(a, analytics, keywords, day), countFrom: cf[a.appId] };
+    const input = buildAppInput(a, analytics, keywords, day);
+    const latest = input.downloads.at(-1)?.day;
+    if (latest) {
+      const prior = reportMonths(latest, from).find(m => !months.includes(m));
+      if (prior) {
+        // A failed read cannot establish that the earlier month was empty.
+        const history = await readMonth(prior).catch(() => null);
+        input.anomalyHistory = history ? downloadPoints(history, day) : null;
+      }
+    }
+    return { ...input, countFrom: from };
   }));
 }
 
@@ -269,7 +274,13 @@ export async function runDailyCollection(input: {
       // Mark success explicitly — without it, a stale failed mark (and its error string)
       // survives the status merge below forever, since the merge only overwrites keys
       // this run marked.
-      allApps.forEach((a) => mark(a.appId, "intelligence", true));
+      for (const app of intelInputs) {
+        if (app.anomalyHistory === null) {
+          mark(app.appId, "intelligence", false, { error: "Earlier download history was unavailable for the weekday comparison." });
+        } else {
+          mark(app.appId, "intelligence", true);
+        }
+      }
     } catch (e: any) {
       allApps.forEach((a) => mark(a.appId, "intelligence", false, { error: String(e?.message ?? e) }));
     }

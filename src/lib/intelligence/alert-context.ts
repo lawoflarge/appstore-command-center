@@ -4,7 +4,7 @@ import { reconciledSearchPages, reportedSearchDownloads, reportedSearchMarkets, 
 import { analyticsPath, ratingsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import { detectAnomalies, releaseContext } from "./anomaly";
-import { priorWeekdays } from "./baseline";
+import { priorWeekdays, reportMonths } from "./baseline";
 import type { AppInsight } from "./engine";
 import { compareSearchMarkets } from "./search-markets";
 import { deliveredBy, diagnoseFunnel, funnelThrough, funnelWeeks, hasDiscoveryCoverage, pendingFunnel, reportedDownloads, weeklyCoverage, type NextCheck } from "./funnel";
@@ -211,7 +211,8 @@ type Reader = Pick<Store, "readJson">;
 // Missing evidence should never prevent the rest of the dashboard from loading.
 export async function addAlertContext(store: Reader, id: string, day: string, insight: AppInsight) {
   if (!isCalendarDay(day) || !/^\d+$/.test(id)) return;
-  const months = [...new Set([day.slice(0, 7), addDays(day, -16).slice(0, 7)])];
+  const months = [...new Set([day.slice(0, 7), addDays(day, -16).slice(0, 7)])]
+    .filter(m => !insight.countFrom || m >= insight.countFrom.slice(0, 7));
   async function rows<T extends { day: string }>(path: (appId: string, day: string) => string, month: string) {
     const file = await store.readJson<T[]>(path(id, month + "-01"), []);
     return rowsInMonth(file, month).filter(r => isCalendarDay(r?.day) && r.day <= day &&
@@ -227,16 +228,19 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
   }
   const funnel = insight.funnel.comparison && insight.funnel.leak !== "none";
   if (!funnel && !insight.anomaly) return;
-  // Anomaly baselines use the current and previous month, including on the
-  // last day of the month when the two-week funnel needs only one file.
-  const month = day.slice(0, 7);
-  const history = insight.anomaly ? [addDays(month + "-01", -1).slice(0, 7), month] : months;
-  const files = await Promise.all(history.map(m => rows<AnalyticsDay>(analyticsPath, m).catch(() => undefined)));
-  // A missing history file disables averages without losing a verified alert
-  // day or an independently complete two-week funnel in the other month.
-  const analytics = files.flatMap(file => file ?? []);
-  if (insight.anomaly) insight.dailySources = dailySources(analytics, insight.anomaly, day, files.every(Boolean));
+  // The alert's weekday cohort follows its report day. The weekly funnel
+  // continues to follow the snapshot day and can need a different month.
+  const alertDay = insight.anomaly?.day;
+  const history = isCalendarDay(alertDay) && alertDay <= day ? reportMonths(alertDay, insight.countFrom) : [];
+  const needed = [...new Set([...history, ...(funnel ? months : [])])];
+  const files = new Map(await Promise.all(needed.map(async m =>
+    [m, await rows<AnalyticsDay>(analyticsPath, m).catch(() => undefined)] as const)));
+  if (insight.anomaly) {
+    const prior = history.flatMap(m => files.get(m) ?? []);
+    insight.dailySources = dailySources(prior, insight.anomaly, day, history.every(m => files.get(m)));
+  }
   if (funnel) {
+    const analytics = months.flatMap(m => files.get(m) ?? []);
     const note = sourceEvidence(analytics, day, insight.funnel);
     if (note) {
       // Apple may revise a source without changing the total. Show the same

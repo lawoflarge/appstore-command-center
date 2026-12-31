@@ -10,6 +10,8 @@ export interface AppInput {
   appId: string; name: string;
   countFrom?: string;
   downloads: Point[];
+  /** One earlier month when the download report lags. Null means the read failed. */
+  anomalyHistory?: Point[] | null;
   weekdayPairs?: WeekdayPair[];
   searchMarkets?: SearchMarkets;
   funnelToday: FunnelStage | null; funnelBaseline: FunnelStage | null;
@@ -40,10 +42,13 @@ export async function runIntelligence(input: {
   const apps: Record<string, AppInsight> = {};
   for (const a of input.apps) {
     const reportedDay = a.downloads.map(r => r.day).filter(day => day <= input.day).sort().at(-1) ?? input.day;
+    const series = a.anomalyHistory ? [...a.anomalyHistory, ...a.downloads] : a.downloads;
     apps[a.appId] = {
       name: a.name,
       countFrom: a.countFrom,
-      anomaly: detectAnomalies({ appId: a.appId, metric: "downloads", series: a.downloads, day: reportedDay, releases: a.releases }),
+      anomaly: a.anomalyHistory === null ? null : detectAnomalies({
+        appId: a.appId, metric: "downloads", series, day: reportedDay, releases: a.releases,
+      }),
       weekdayPairs: a.weekdayPairs,
       searchMarkets: a.searchMarkets,
       funnel: diagnoseFunnel(a.funnelToday, a.funnelBaseline, funnelThrough(input.day)),

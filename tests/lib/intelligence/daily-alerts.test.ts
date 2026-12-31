@@ -113,6 +113,14 @@ test("a partial page split never turns a Search download into a product page vis
   expect(await detail(rows)).toContain("Results list 0 · Product page 1 · Other 1");
 });
 
+test("January source notes use the December alert window and suppress a stale four-week comparison", async () => {
+  const rows = series();
+  expect(await detail(rows, {}, "2027-01-01")).toContain("Search 1.75 → 2");
+  const stale = await detail(rows, { weekdayCount: 4 }, "2027-01-01");
+  expect(stale).toContain("First downloads by source");
+  expect(stale).not.toContain(" → ");
+});
+
 test("an ownership boundary excludes older observations and the year changes at a month boundary", async () => {
   const s = await detail(series(), { weekdayCount: 4 }, "2027-01-01", "2026-12-01");
   expect(s).toContain("Search 1.75 → 2");
