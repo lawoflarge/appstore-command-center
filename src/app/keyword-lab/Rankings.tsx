@@ -133,6 +133,9 @@ export default function Rankings({
     () => summarize({ data, country, listing, listings, compare }),
     [data, country, listing, listings, compare],
   );
+  const tracked = new Map(data.watches.filter((w) => market(w.country)).map((w) => [key(w), w.country.toUpperCase()]));
+  const here = [...tracked.values()].filter((code) => code === country).length;
+  const allTracked = compare && filter === "tracked" && !query;
   const focus = rows.find((row) => row.id === selected);
   const visible = rows
     .filter(
@@ -199,6 +202,18 @@ export default function Rankings({
           <p className={s.muted}>
             {visible.length} keyword and store pairs · {visible.filter((r) => r.sample).length} with competition data
           </p>
+          {tracked.size > 0 && (
+            <div className={s.row}>
+              <span className={s.muted}>{here} tracked in {country} · {tracked.size} across all markets</span>
+              <button type="button" className={s.link} onClick={() => {
+                setCompare(true);
+                setQuery("");
+                setFilter(allTracked ? "all" : "tracked");
+              }}>
+                {allTracked ? "Show all keywords" : "Show all tracked"}
+              </button>
+            </div>
+          )}
         </div>
         <div className={s.row}>
           <button className={s.chip} aria-pressed={!compare} onClick={() => setCompare(false)}>

@@ -217,3 +217,54 @@ it("updates both controls when navigating back to the full portfolio", async () 
   expect(screen.getByRole("combobox")).toHaveValue("");
   expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
+
+it("ASO keeps the last scheduled check through Berlin New Year and opens the right market", async () => {
+  vi.setSystemTime(new Date("2026-12-31T23:15:00Z"));
+  const watch = { term: "Sleep Timer", country: "de" };
+  records.set("data/config.json", { apps: { "100": { keywords: [watch, { term: "sleep timer", country: "DE" }, { term: "unsupported", country: "ZZ" }] } } });
+  records.set("data/100/keywords/2026-12.json", [
+    { ...watch, country: "DE", day: "2026-12-31", checkedAt: "2026-12-31T15:00:00Z", rank: 17, returned: 183 },
+    { ...watch, day: "2026-12-31", checkedAt: "2026-12-31T06:00:00Z", rank: 19, returned: 180 },
+  ]);
+  records.set("data/100/keywords/2027-01.json", [
+    { ...watch, day: "2027-01-02", rank: 3 },
+    { ...watch, day: "2027-01-01", checkedAt: "2027-01-01T22:00:00Z", rank: 1 },
+  ]);
+  records.set("data/100/keyword-lab/IOS-2027-01.json", [{ ...watch, day: "2027-01-01", rank: 2 }]);
+  render(await AsoPage());
+  expect(screen.getByText("1 keyword tracked")).toBeInTheDocument();
+  expect(screen.queryByText("unsupported")).toBeNull();
+  const link = screen.getByRole("link", { name: /sleep timer/i });
+  expect(link).toHaveAttribute("href", "/keyword-lab?appId=100&country=DE");
+  expect(link).toHaveTextContent("#17");
+  expect(link).toHaveTextContent("183 results");
+  expect(link).toHaveTextContent("2026-12-31");
+  expect(screen.queryByText("#2")).toBeNull();
+});
+
+it("ASO distinguishes a missed position, empty list, old and malformed samples, and a pending watch", async () => {
+  const keywords = ["absent", "none", "stale", "invalid", "pending", "boundary", "legacy"].map((term) => ({ term, country: "us" }));
+  records.set("data/config.json", { apps: { "100": { keywords } } });
+  records.set("data/100/keywords/2026-09.json", [
+    { ...keywords[2], day: "2026-09-12", rank: 2 },
+    { ...keywords[5], day: "2026-09-13", rank: 7 },
+  ]);
+  records.set("data/100/keywords/2026-10.json", [
+    { ...keywords[0], day: "2026-10-08", rank: 3 },
+    { ...keywords[0], day: "2026-10-09", rank: null, returned: 185 },
+    { ...keywords[1], day: "2026-10-09", rank: null, returned: 0 },
+    { ...keywords[3], day: "2026-10-10", rank: 20, returned: 19 },
+    { ...keywords[3], day: "2026-10-10", rank: 2, checkedAt: "2026-10-07T22:30:00Z" },
+    { ...keywords[3], day: "2026-09-30", rank: 1 },
+    { ...keywords[6], day: "2026-10-09", rank: null },
+  ]);
+  render(await AsoPage());
+  const row = (name: string) => screen.getByText(name).parentElement;
+  expect(row("absent")).toHaveTextContent("Outside sample");
+  expect(row("absent")).toHaveTextContent("185 results");
+  expect(row("none")).toHaveTextContent("No results");
+  for (const term of ["stale", "invalid", "pending"]) expect(row(term)).toHaveTextContent("Awaiting sync");
+  expect(row("boundary")).toHaveTextContent("#7");
+  expect(row("legacy")).toHaveTextContent("Unranked");
+  expect(screen.queryByText("#3")).toBeNull();
+});

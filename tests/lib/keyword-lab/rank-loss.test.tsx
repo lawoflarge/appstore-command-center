@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import Rankings from "@/app/keyword-lab/Rankings";
@@ -185,4 +186,67 @@ test("a current watch leaves empty and unranked imported checks distinct", () =>
   expect(detail.getByText("Outside sample")).toBeTruthy();
   expect(detail.getByText("Imported position only · 1 result")).toBeTruthy();
   expect(detail.queryByText(/Invalid Date/)).toBeNull();
+});
+
+function scoped(watches: Workspace["watches"], history: Workspace["history"] = []) {
+  const run = vi.fn();
+  const data: Workspace = {
+    id: "42", name: "Workshop", external: false, metadataError: false, history, watches,
+    samples: [], versions: [], reviews: [], releases: [], drafts: [], seeds: [],
+  };
+  function Harness() {
+    const [compare, setCompare] = useState(false);
+    return <Rankings data={data} country="US" platform="IOS" listings={[]} compare={compare} setCompare={setCompare}
+      busy={false} selectApp={vi.fn()} run={run} toggleWatch={vi.fn()} />;
+  }
+  render(<Harness />);
+  return run;
+}
+
+test("all tracked is reachable even when the current storefront has no rows", () => {
+  const run = scoped([{ country: "in", term: "drink reminder" }]);
+  expect(screen.getByText("0 tracked in US · 1 across all markets")).toBeTruthy();
+  expect(screen.queryByRole("table", { name: "Keyword rankings" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show all tracked" }));
+  expect(screen.getByRole("button", { name: "All markets" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("drink reminder")).toBeTruthy();
+  expect(screen.getByText("IN")).toBeTruthy();
+  expect(run).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "US only" }));
+  expect(screen.queryByText("drink reminder")).toBeNull();
+});
+
+test("cross-market tracking deduplicates watches and scopes checking and CSV to filtered pairs", () => {
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  const run = scoped([
+    { term: "saw", country: "US" }, { term: "SAW", country: "us" },
+    { term: "saw", country: "DE" }, { term: "saw", country: "ZZ" },
+  ], [
+    { ...prior, term: "saw" }, { ...prior, term: "saw", country: "de", rank: 6 },
+    { ...prior, term: "untracked", country: "DE" },
+  ]);
+  expect(screen.getByText("1 tracked in US · 2 across all markets")).toBeTruthy();
+  expect(screen.queryByText("#6")).toBeNull();
+  const input = screen.getByRole("searchbox", { name: "Filter results" });
+  fireEvent.change(input, { target: { value: "xyz" } });
+  fireEvent.click(screen.getByRole("button", { name: "Show all tracked" }));
+  expect(input).toHaveValue("");
+  expect(screen.getByRole("combobox", { name: "Filter by opportunity" })).toHaveValue("tracked");
+  expect(screen.getByText("#6")).toBeTruthy();
+  expect(screen.getByText("#33")).toBeTruthy();
+  expect(screen.queryByText("untracked")).toBeNull();
+  fireEvent.change(input, { target: { value: "Germany" } });
+  fireEvent.click(screen.getByRole("button", { name: "Check filtered (1)" }));
+  expect(run).toHaveBeenCalledWith([expect.objectContaining({ country: "DE", term: "saw", rank: 6 })]);
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  const [headers, ...rows] = output.mock.calls[0][1];
+  expect(rows).toHaveLength(1);
+  expect(rows[0][headers.indexOf("Store")]).toBe("DE");
+  expect(rows[0][headers.indexOf("Tracked")]).toBe("Yes");
+});
+
+test("apps without active watches need no cross-market shortcut", () => {
+  scoped([], [{ ...prior, term: "saw" }]);
+  expect(screen.queryByRole("button", { name: "Show all tracked" })).toBeNull();
 });
