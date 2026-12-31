@@ -6,6 +6,7 @@ import type { Store } from "@/lib/store/store";
 import { releaseContext } from "./anomaly";
 import { priorWeekdays } from "./baseline";
 import type { AppInsight } from "./engine";
+import { compareSearchMarkets } from "./search-markets";
 import { deliveredBy, diagnoseFunnel, funnelThrough, funnelWeeks, hasDiscoveryCoverage, pendingFunnel, reportedDownloads, weeklyCoverage, type NextCheck } from "./funnel";
 
 const channels = [
@@ -206,6 +207,7 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
       // Apple may revise a source without changing the total. Show the same
       // validated delivery in the weekly alert and the shared weekday table.
       insight.weekdayPairs = note.weekdayPairs;
+      insight.searchMarkets = compareSearchMarkets(analytics, day);
       insight.funnel = {
         ...note.diagnosis,
         message: [note.diagnosis.message, note.text].filter(Boolean).join(" "),
@@ -214,6 +216,7 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
     } else if (insight.funnel.leak === "search_visibility" && analytics.length) {
       // Only a verified Search breakdown justifies a visibility alert.
       insight.funnel = pendingFunnel();
+      insight.searchMarkets = undefined;
     }
   }
 }

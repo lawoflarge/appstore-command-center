@@ -1,0 +1,108 @@
+"use client";
+
+import { useState } from "react";
+import type { SearchMarkets } from "@/lib/intelligence/search-markets";
+import markets from "@/lib/keyword-lab/markets.json";
+
+type App = SearchMarkets & { id: string; name: string };
+type Row = SearchMarkets["rows"][number];
+const names = new Map(markets.map(m => [m.code, m.name]));
+const region = (code: string) => names.get(code) ?? code;
+const display = (pair: [number, number]) => pair.map(n => n.toLocaleString("en-US")).join(" → ");
+const control = "mt-1 block w-full min-w-0 rounded-lg border border-[var(--chart-grid)] bg-white/70 px-2 py-2 text-base sm:text-sm";
+const batch = 6;
+
+function change(row: Row, sort: string) {
+  const values = sort === "impressions" ? row.impressions : sort === "views" ? row.views : row.downloads;
+  if (!values) return 0;
+  return sort === "gains" ? values[0] - values[1] : values[1] - values[0];
+}
+
+export function MarketRows({ apps }: { apps: App[] }) {
+  const [app, setApp] = useState("");
+  const [country, setCountry] = useState("");
+  const [sort, setSort] = useState("views");
+  const [limit, setLimit] = useState(batch);
+  const countries = [...new Set(apps.flatMap(a => a.rows.map(r => r.country)))];
+  if (!countries.length) return <p className="mt-3">No country rows to compare for these metrics.</p>;
+  const selected = apps.some(a => a.id === app) ? app : "";
+  const market = countries.includes(country) ? country : "";
+  const needDownloads = sort === "downloads" || sort === "gains";
+  const rows = apps.flatMap(a => {
+    if ((selected && a.id !== selected) || (needDownloads && !a.downloadsComplete)) return [];
+    return a.rows.filter(row => (!market || market === row.country) && (!needDownloads || row.downloads))
+      .map(row => ({ ...row, name: a.name, id: a.id, downloads: a.downloadsComplete ? row.downloads : undefined }));
+  });
+  rows.sort((a, b) => change(a, sort) - change(b, sort) || a.name.localeCompare(b.name, "en") ||
+    a.country.localeCompare(b.country, "en"));
+  return (
+    <>
+      <div className="my-3 grid gap-2 sm:grid-cols-3">
+        <label className="min-w-0">App
+          <select className={control} value={selected} onChange={e => { setApp(e.target.value); setLimit(batch); }}>
+            <option value="">All reporting apps</option>
+            {[...apps].sort((a, b) => a.name.localeCompare(b.name, "en")).map(a =>
+              <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </label>
+        <label className="min-w-0">Country
+          <select className={control} value={market} onChange={e => { setCountry(e.target.value); setLimit(batch); }}>
+            <option value="">All countries</option>
+            {countries.sort((a, b) => region(a).localeCompare(region(b), "en")).map(c =>
+              <option key={c} value={c}>{names.has(c) ? `${region(c)} (${c})` : c}</option>)}
+          </select>
+        </label>
+        <label className="min-w-0">Sort by
+          <select className={control} value={sort} onChange={e => { setSort(e.target.value); setLimit(batch); }}>
+            <option value="views">Largest product view drops</option>
+            <option value="impressions">Largest impression drops</option>
+            <option value="downloads">Largest download drops</option>
+            <option value="gains">Largest download gains</option>
+          </select>
+        </label>
+      </div>
+      <p aria-live="polite" className="text-xs text-[var(--ink-2)]">
+        {rows.length ? `Showing ${Math.min(limit, rows.length)} of ${rows.length}` : "No matching rows"}
+        {needDownloads && " · Only apps with complete download breakdowns by country"}
+      </p>
+      <ul className="divide-y divide-[var(--chart-grid)]">
+        {rows.slice(0, limit).map(row => (
+          <li key={row.id + "/" + row.country} className="grid gap-2 py-3 lg:grid-cols-[2fr_3fr] lg:items-center">
+            <div className="min-w-0 break-words">
+              <strong className="font-semibold">{row.name}</strong>
+              <div>{region(row.country)}
+                {names.has(row.country) && /^[1-9]\d{0,11}$/.test(row.id) &&
+                  <a className="ml-3 font-medium underline" href={`/keyword-lab?appId=${row.id}&country=${row.country}`}
+                    aria-label={`Rankings for ${row.name} in ${region(row.country)}`}>Rankings →</a>}
+              </div>
+            </div>
+            <dl className="grid gap-2 sm:grid-cols-3">
+              <Metric title="Impressions" pair={row.impressions} />
+              <Metric title="Product page views" pair={row.views} />
+              <Metric title="First downloads" pair={row.downloads} />
+            </dl>
+          </li>
+        ))}
+      </ul>
+      {limit < rows.length && <button className="cursor-pointer py-2 font-medium underline" type="button"
+        onClick={() => setLimit(n => n + 20)}>Show {Math.min(20, rows.length - limit)} more</button>}
+    </>
+  );
+}
+
+function Metric({ title, pair }: { title: string; pair?: [number, number] }) {
+  const delta = pair && pair[1] - pair[0];
+  return (
+    <div className="flex flex-wrap justify-between gap-x-2 break-words sm:block">
+      <dt className="text-[var(--ink-2)]">{title}</dt>
+      <dd className="num font-medium">
+        {pair ? display(pair) : "Incomplete"}
+        {delta ? (
+          <span className="ml-1 text-xs text-[var(--ink-2)]">
+            ({delta.toLocaleString("en-US", { signDisplay: "always" })})
+          </span>
+        ) : null}
+      </dd>
+    </div>
+  );
+}

@@ -10,6 +10,7 @@ import { keywordWatches } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
 import { guardDisputedDay, mergeDownloads, mergeDiscovery } from "@/lib/sources/analytics";
 import { funnelWeeks, reportedDownloads } from "@/lib/intelligence/funnel";
+import { compareSearchMarkets } from "@/lib/intelligence/search-markets";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
 
@@ -36,6 +37,7 @@ function buildAppInput(
   return {
     appId: app.appId, name: app.name,
     downloads, ...funnelWeeks(analytics, day),
+    searchMarkets: compareSearchMarkets(analytics, day),
     keywords, releases: app.releases,
   };
 }

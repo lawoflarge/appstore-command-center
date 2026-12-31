@@ -3,6 +3,7 @@ import { diagnoseFunnel, funnelThrough, type FunnelStage, type FunnelDiagnosis, 
 import { keywordOpportunities, type Opportunity } from "./keywords";
 import { forecastMonth, type Forecast } from "./forecast";
 import type { Point } from "./baseline";
+import type { SearchMarkets } from "./search-markets";
 import type { KeywordRank } from "@/lib/store/paths";
 
 export interface AppInput {
@@ -10,6 +11,7 @@ export interface AppInput {
   countFrom?: string;
   downloads: Point[];
   weekdayPairs?: WeekdayPair[];
+  searchMarkets?: SearchMarkets;
   funnelToday: FunnelStage | null; funnelBaseline: FunnelStage | null;
   keywords: KeywordRank[];
   releases: { version: string; date: string }[];
@@ -21,6 +23,7 @@ export interface AppInsight {
   /** Added only after the alert date and count reconcile with stored analytics. */
   dailySources?: string;
   weekdayPairs?: WeekdayPair[];
+  searchMarkets?: SearchMarkets;
   funnel: FunnelDiagnosis;
   opportunities: Opportunity[];
   forecast: Forecast;
@@ -42,6 +45,7 @@ export async function runIntelligence(input: {
       countFrom: a.countFrom,
       anomaly: detectAnomalies({ appId: a.appId, metric: "downloads", series: a.downloads, day: reportedDay, releases: a.releases }),
       weekdayPairs: a.weekdayPairs,
+      searchMarkets: a.searchMarkets,
       funnel: diagnoseFunnel(a.funnelToday, a.funnelBaseline, funnelThrough(input.day)),
       opportunities: keywordOpportunities(a.keywords, input.day),
       forecast: forecastMonth(a.downloads, reportedDay.slice(0, 7) === input.day.slice(0, 7) ? reportedDay : input.day, a.countFrom),

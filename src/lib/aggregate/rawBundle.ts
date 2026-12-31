@@ -70,7 +70,14 @@ export async function loadRawBundle(
         (recovered[id] ??= {})[day] = counts;
       }
     }
-    analytics[id] = onOrAfter(a.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from);
+    // Keep the daily country maps in the shared snapshot for Insights. Charts can span 18 months.
+    analytics[id] = onOrAfter(a.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from)
+      .map(row => {
+        const day = { ...row };
+        delete day.searchDiscoveryByCountry;
+        delete day.searchDownloadsByCountry;
+        return day;
+      });
     ratings[id] = onOrAfter(r.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from)
       .map(({ day, count, avg }) => ({ day, count, avg }));
     keywords[id]  = onOrAfter(k.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from)

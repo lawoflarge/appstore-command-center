@@ -76,6 +76,9 @@ export interface AnalyticsDay { day: string; impressions: number; pageViews: num
   discoveryProcessed?: string;
   /** First downloads in App Store search from one dated Downloads delivery. */
   searchDownloadPages?: { list: number; product: number; other: number };
+  /** Sparse Search totals. Omitted on legacy rows, null for disputed or incomplete country detail. */
+  searchDiscoveryByCountry?: Record<string, { impressions: number; pageViews: number; productViews: number }> | null;
+  searchDownloadsByCountry?: Record<string, number> | null;
   /** Winning App Downloads processing date. Discovery has its own delivery schedule. */
   downloadsProcessed?: string;
   trafficBySource?: Record<string, { impressions: number; pageViews: number }>;
