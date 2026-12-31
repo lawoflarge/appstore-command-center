@@ -21,7 +21,18 @@ export type App = {
     previous: number;
   } | null;
 };
-export type Version = { id: string; platform: string; state: string; version: string; listings: Listing[] };
+export type Version = {
+  id: string;
+  platform: string;
+  state: string;
+  version: string;
+  listings: Listing[];
+  createdDate?: string;
+  /** Apple returned more than one live or upcoming version for this platform. */
+  releaseConflict?: boolean;
+  /** Only locale pairs tied to a single App Info record in this exact state. */
+  verifiedLocales?: string[];
+};
 export type Draft = Copy & { locale: string; versionId: string; updated: string };
 export type Workspace = {
   id: string;

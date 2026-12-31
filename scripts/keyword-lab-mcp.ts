@@ -1,6 +1,7 @@
 // Run from the repository root with Node's --env-file=.env.local --import tsx.
 // Only the SDK transport writes to stdout. Never forward Apple or GitHub errors.
 import { audit } from "@/lib/keyword-lab/audit";
+import { releaseCheck } from "@/lib/keyword-lab/release-check";
 import { localePlan } from "@/lib/keyword-lab/locales";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -200,6 +201,27 @@ server.registerTool(
         : (versions.find((v) => v.state === "READY_FOR_SALE") ?? versions[0]);
       if (!version) throw new MissingListing("No matching version. Check workspace first.");
       return { appId: w.id, reviewRequired: true, ...audit(w, version) };
+    }),
+);
+
+server.registerTool(
+  "compare_release",
+  {
+    description:
+      "Review ranked queries across an owned app’s live and next Apple listings. Covers names, subtitles and hidden keywords, grouped once per storefront and query. Uses saved catalog samples. No searches, draft edits or writes.",
+    inputSchema: actions.workspace.omit({ country: true }).strict(),
+    annotations,
+  },
+  (input) =>
+    reply(async () => {
+      const w = await run("workspace", { ...input, country: "US", scope: input.scope ?? "portfolio" });
+      if (w.external || w.metadataError) throw new MissingListing("Owned app metadata unavailable.");
+      const comparison = releaseCheck(w, input.platform);
+      if (!comparison) throw new MissingListing("No verified live and newer Apple versions to compare.");
+      return {
+        appId: w.id, platform: input.platform, ...comparison,
+        note: "Literal wording only. A country rank cannot identify the language or predict the effect of an edit.",
+      };
     }),
 );
 

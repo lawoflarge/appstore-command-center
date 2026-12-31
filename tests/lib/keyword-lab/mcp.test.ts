@@ -16,6 +16,7 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "audit",
+      "compare_release",
       "discover",
       "markets",
       "optimize",
@@ -33,6 +34,8 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     expect(result.structuredContent).toMatchObject({ markets: [{ code: "DE", territory: "DEU" }] });
     const invalid = await client.callTool({ name: "markets", arguments: { country: "ZZ" } });
     expect(invalid.isError).toBe(true);
+    const noEdits = await client.callTool({ name: "compare_release", arguments: { appId: "42", draft: true } });
+    expect(noEdits.isError).toBe(true);
     const invalidId = await client.callTool({ name: "traffic", arguments: { appId: "../other" } });
     expect(invalidId.isError).toBe(true);
     const excess = await client.callTool({ name: "portfolio", arguments: { write: true } });
