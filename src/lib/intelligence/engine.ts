@@ -2,6 +2,7 @@ import { detectAnomalies, type Anomaly } from "./anomaly";
 import { diagnoseFunnel, funnelThrough, type FunnelStage, type FunnelDiagnosis, type WeekdayPair } from "./funnel";
 import { keywordOpportunities, type Opportunity } from "./keywords";
 import { forecastMonth, type Forecast } from "./forecast";
+import type { ReportedMonth } from "./previous-month";
 import type { Point } from "./baseline";
 import type { SearchMarkets } from "./search-markets";
 import type { KeywordRank } from "@/lib/store/paths";
@@ -10,6 +11,7 @@ export interface AppInput {
   appId: string; name: string;
   countFrom?: string;
   downloads: Point[];
+  previousMonth?: ReportedMonth | null;
   /** One earlier month when the download report lags. Null means the read failed. */
   anomalyHistory?: Point[] | null;
   weekdayPairs?: WeekdayPair[];
@@ -29,6 +31,7 @@ export interface AppInsight {
   funnel: FunnelDiagnosis;
   opportunities: Opportunity[];
   forecast: Forecast;
+  previousMonth?: ReportedMonth | null;
 }
 export interface Insights {
   generatedAt: string;
@@ -50,6 +53,7 @@ export async function runIntelligence(input: {
         appId: a.appId, metric: "downloads", series, day: reportedDay, releases: a.releases,
       }),
       weekdayPairs: a.weekdayPairs,
+      previousMonth: a.previousMonth,
       searchMarkets: a.searchMarkets,
       funnel: diagnoseFunnel(a.funnelToday, a.funnelBaseline, funnelThrough(input.day)),
       opportunities: keywordOpportunities(a.keywords, input.day),
