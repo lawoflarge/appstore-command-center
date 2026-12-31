@@ -30,12 +30,14 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
           <p className="mb-2 text-[var(--ink-2)]">
             Traffic compares the prior week with the latest week, sorted by change in Search impressions.
             Page views include all page types. First downloads cover reported dates only. Missing dates can change the totals.
+            Shared weekdays compare only days that Apple reported in both weeks.
           </p>
           <ul className="divide-y divide-[var(--chart-grid)]">
             {partial.map(([id, app]) => {
               const c = app.funnel.comparison;
               if (!c?.coverage || !c.traffic) return null;
               const { search, priorViews, views } = c.traffic;
+              const matched = c.matched;
               return (
                 <li key={id} className="grid gap-1 py-3 md:grid-cols-3 md:gap-4">
                   <div className="min-w-0 break-words">
@@ -58,6 +60,12 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
                     <p className="font-medium">First downloads by week ending</p>
                     <p>{addDays(c.through, -7)} · {observed(c.baselineDownloads, c.coverage.prior)}</p>
                     <p>{c.through} · {observed(c.downloads, c.coverage.current)}</p>
+                    {matched && (
+                      <p className="mt-1 font-medium text-[var(--ink)]">
+                        {matched.days === 0 ? "No weekdays reported in both weeks" :
+                          `${matched.days} shared ${matched.days === 1 ? "weekday" : "weekdays"} · ${matched.prior.toLocaleString("en-US")} → ${matched.current.toLocaleString("en-US")} first downloads`}
+                      </p>
+                    )}
                   </div>
                 </li>
               );
