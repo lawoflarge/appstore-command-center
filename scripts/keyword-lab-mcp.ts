@@ -118,7 +118,7 @@ server.registerTool(
   "portfolio",
   {
     description:
-    "List portfolio apps, keyword watches and weekly App Store Search totals. The latest download week may lack impressions. completeWeeks gives the newest pair of seven-day periods with both metrics, ending up to seven days earlier. Use its own through date. Null means incomplete.",
+    "List portfolio apps, keyword watches and weekly App Store Search totals. Seven calendar days end on the latest reported download date. First downloads and impressions require separate coverage. A day with zero total first downloads needs a dated Downloads report. completeWeeks gives the newest pair of seven-day periods with both metrics, ending up to seven days earlier. Use its own through date. Null means incomplete.",
     inputSchema: actions.portfolio.strict(),
     annotations,
   },
@@ -334,7 +334,7 @@ server.registerTool(
   "outcomes",
   {
     description:
-      "Read iOS keyword changes and global App Store Search totals across platforms for paired 7- and 28-day windows. Optional pages partitions first downloads by Apple Page Type into list (No page), product (Product page) and other. Null totals and missing pages mean incomplete data. Check overlapping releases. Use release_positions only when canComparePositions is true. These counts cannot attribute downloads to keywords.",
+      "Read iOS keyword changes and global App Store Search totals across platforms for paired 7- and 28-day windows. Optional pages partitions first downloads by Apple Page Type into list (No page), product (Product page) and other. Null totals and missing pages mean incomplete data. Each metric requires coverage on every date. Check overlapping releases. Use release_positions only when canComparePositions is true. These counts cannot attribute downloads to keywords.",
     inputSchema: actions.outcomes,
     annotations,
   },

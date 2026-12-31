@@ -1,4 +1,5 @@
 import { isCalendarDay } from "@/lib/countFrom";
+import { deliveredBy, reportedDownloads } from "@/lib/intelligence/funnel";
 import { addDays, dayRange, rowsInMonth, ymd } from "@/lib/dates";
 import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
 import { analyticsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
@@ -30,11 +31,25 @@ export type Outcome = Omit<Entry, "recorded"> & {
 const path = (id: string) => "data/" + id + "/keyword-lab/releases.json";
 const search = "App Store search";
 
-export function searchTotals(rows: Map<string, AnalyticsDay>, days: string[]): Metrics {
+// A duplicate date cannot establish which delivery to use. The importer resolves revisions upstream.
+export function uniqueDays(raw: AnalyticsDay[], cutoff: string, today: string) {
+  const rows = new Map<string, AnalyticsDay>();
+  const repeated = new Set<string>();
+  for (const row of raw) {
+    if (!isCalendarDay(row.day) || row.day < cutoff || row.day >= today) continue;
+    if (rows.has(row.day)) repeated.add(row.day);
+    rows.set(row.day, row);
+  }
+  for (const day of repeated) rows.delete(day);
+  return rows;
+}
+
+export function searchTotals(rows: Map<string, AnalyticsDay>, days: string[], today: string): Metrics {
   const values = days.flatMap((day) => rows.get(day) ?? []);
   if (!days.length || days.length !== values.length) return { impressions: null, downloads: null };
-  const sources = sourceTotals(values);
+  const sources = values.every((row) => reportedDownloads(row, today)) ? sourceTotals(values) : undefined;
   const traffic = values.map((row) => {
+    if (!deliveredBy(row.day, row.discoveryProcessed, today)) return;
     if (
       row.discoveryReported === true &&
       row.impressions === 0 &&
@@ -46,14 +61,16 @@ export function searchTotals(rows: Map<string, AnalyticsDay>, days: string[]): M
       return {} as NonNullable<AnalyticsDay["trafficBySource"]>;
     return reconciledTraffic(row);
   });
+  const downloads = sources?.get(search) ?? 0;
+  const impressions = traffic.reduce((n, t) => n + (t?.[search]?.impressions ?? 0), 0);
   return {
-    downloads: sources ? (sources.get(search) ?? 0) : null,
-    impressions: traffic.every(Boolean) ? traffic.reduce((n, t) => n + (t?.[search]?.impressions ?? 0), 0) : null,
+    downloads: sources && Number.isSafeInteger(downloads) ? downloads : null,
+    impressions: traffic.every(Boolean) && Number.isSafeInteger(impressions) ? impressions : null,
   };
 }
 
-function releaseTotals(rows: Map<string, AnalyticsDay>, days: string[]): Metrics {
-  const totals = searchTotals(rows, days);
+function releaseTotals(rows: Map<string, AnalyticsDay>, days: string[], today: string): Metrics {
+  const totals = searchTotals(rows, days, today);
   if (totals.downloads === null) return totals;
   const pages = { list: 0, product: 0, other: 0 };
   for (const day of days) {
@@ -137,14 +154,7 @@ export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(n
   const raw = await Promise.all(
     [...months].map(async (m) => rowsInMonth(await db.readJson<AnalyticsDay[]>(analyticsPath(id, m), []), m)),
   );
-  const rows = new Map<string, AnalyticsDay>();
-  const repeated = new Set<string>();
-  for (const row of raw.flat()) {
-    if (row.day < cutoff || row.day >= today) continue;
-    if (rows.has(row.day)) repeated.add(row.day);
-    rows.set(row.day, row);
-  }
-  for (const day of repeated) rows.delete(day);
+  const rows = uniqueDays(raw.flat(), cutoff, today);
   return selected.map((e) => ({
     canComparePositions: canComparePositions(entries, e),
     version: e.version,
@@ -156,8 +166,8 @@ export async function outcomes(db: Store, id: string, cutoff = "", today = ymd(n
     windows: windows(e.release).map((w) => ({
       days: w.days,
       through: w.after.at(-1) ?? null,
-      before: releaseTotals(rows, w.before),
-      after: releaseTotals(rows, w.after),
+      before: releaseTotals(rows, w.before, today),
+      after: releaseTotals(rows, w.after, today),
       overlap: overlaps(entries, e, w.days),
     })),
   }));

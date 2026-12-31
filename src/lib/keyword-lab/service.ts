@@ -14,12 +14,13 @@ import {
   type Review,
 } from "@/lib/store/paths";
 import { addDays, berlinDay, dayRange, monthsBetween, rowsInMonth, ymd } from "@/lib/dates";
-import { countFromMap, isCalendarDay, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
+import { countFromMap, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { fold, key, latest, markets, type Sample } from "./engine";
 import { actions, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
-import { outcomes, positionWindow, searchTotals } from "./outcomes";
+import { reportedDownloads } from "@/lib/intelligence/funnel";
+import { outcomes, positionWindow, searchTotals, uniqueDays } from "./outcomes";
 import { comparePositions } from "./release-positions";
 import { appendProposal, proposals } from "./proposals";
 import { traffic } from "./traffic";
@@ -46,14 +47,11 @@ async function catalog(db: Store) {
 }
 
 export function compare(rows: AnalyticsDay[], today: string) {
-  const byDay = new Map<string, AnalyticsDay>();
-  for (const row of rows) {
-    if (row.day < today && isCalendarDay(row.day)) byDay.set(row.day, row);
-  }
-  const through = [...byDay.values()].filter((r) => !r.downloadsPending).map((r) => r.day).sort().pop() ?? "";
+  const byDay = uniqueDays(rows, "", today);
+  const through = [...byDay.values()].filter((r) => reportedDownloads(r, today)).map((r) => r.day).sort().pop() ?? "";
   if (!through) return { through, search: null, previous: null, impressions: null, completeWeeks: null };
 
-  const week = (end: string) => searchTotals(byDay, dayRange(addDays(end, -6), end));
+  const week = (end: string) => searchTotals(byDay, dayRange(addDays(end, -6), end), today);
   const latest = week(through);
   const prior = week(addDays(through, -7));
   // Discovery can lag downloads. Keep the latest figures intact and expose a separate pair of complete weeks.

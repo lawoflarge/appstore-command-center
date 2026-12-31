@@ -302,15 +302,15 @@ test("a late Discovery report keeps the newest downloads and compares two earlie
     through: "2026-01-15", search: 14, previous: 7, impressions: null,
     completeWeeks: { through: "2026-01-14", impressions: 28, previousImpressions: 70, search: 7, previous: 7 },
   });
-  expect(view([...late, { ...missing, discoveryReported: true }]).completeWeeks).toEqual({
+  expect(view([...series.slice(0, 14), { ...missing, discoveryReported: true }]).completeWeeks).toEqual({
     through: "2026-01-15", impressions: 24, previousImpressions: 64, search: 14, previous: 7,
   });
-  expect(view([...late, series[14]]).completeWeeks?.impressions).toBe(28);
+  expect(view(series).completeWeeks?.impressions).toBe(28);
   expect(view(late.slice(1)).completeWeeks).toBeNull();
-  expect(view([...late, { ...series[10], downloadsPending: true }]).completeWeeks).toBeNull();
-  expect(view([...late, { ...series[3], downloads: 17 }]).completeWeeks).toBeNull();
-  expect(view([...late, { ...series[3], impressions: 23 }]).completeWeeks).toBeNull();
-  expect(view([...late, { ...series[3], pageViews: 0, impressions: 0, discoveryReported: true }]).completeWeeks).toBeNull();
+  expect(view(late.map((r, i) => i === 10 ? { ...r, downloadsPending: true } : r)).completeWeeks).toBeNull();
+  expect(view(late.map((r, i) => i === 3 ? { ...r, downloads: 17 } : r)).completeWeeks).toBeNull();
+  expect(view(late.map((r, i) => i === 3 ? { ...r, impressions: 23 } : r)).completeWeeks).toBeNull();
+  expect(view(late.map((r, i) => i === 3 ? { ...r, pageViews: 0, impressions: 0, discoveryReported: true } : r)).completeWeeks).toBeNull();
   expect(view([]).completeWeeks).toBeNull();
 });
 
@@ -328,4 +328,36 @@ test("only finite numbers can bypass CSV text escaping on negative changes", () 
   expect(csv([[-17, "-17", "-2+3", -Infinity, 0, null]])).toBe(
     '"-17","\'-17","\'-2+3","\'-Infinity","0",""',
   );
+});
+
+test("anchor on a reported day and keep Downloads and Discovery evidence independent", () => {
+  const rows = Array.from({ length: 15 }, (_, i) => ({
+    day: "2026-01-" + String(i + 1).padStart(2, "0"),
+    downloads: 1, bySource: { "App Store search": 1 },
+    impressions: 4, pageViews: 1, trafficBySource: { "App Store search": { impressions: 4, pageViews: 1 } },
+    sessions: 0, activeDevices: 0, deletions: 0, crashes: 0,
+  }));
+  const view = (change: Partial<Parameters<typeof compare>[0][number]>, index = 11) =>
+    compare(rows.map((r, i) => i === index ? { ...r, ...change } : r), "2026-01-16");
+  const placeholder = { downloads: 0, bySource: {} };
+  expect(view(placeholder)).toMatchObject({ search: null, previous: 7, impressions: 28, completeWeeks: null });
+  expect(view(placeholder, 14)).toMatchObject({
+    through: "2026-01-14", search: 7, completeWeeks: { through: "2026-01-14" },
+  });
+  expect(view({ ...placeholder, downloadsProcessed: "2026-01-16" })).toMatchObject({
+    search: 6, impressions: 28, completeWeeks: { search: 6, previous: 7 },
+  });
+  for (const date of ["2026-01-11", "2026-01-17", "2026-02-31", ""]) {
+    expect(view({ downloadsProcessed: date })).toMatchObject({ search: null, impressions: 28, completeWeeks: null });
+    expect(view({ discoveryProcessed: date })).toMatchObject({ search: 7, impressions: null, completeWeeks: null });
+  }
+  expect(compare([...rows, rows[11], rows[11]], "2026-01-16")).toMatchObject({
+    search: null, impressions: null, completeWeeks: null,
+  });
+  expect(compare([{ ...rows[0], ...placeholder }], "2026-01-16")).toMatchObject({ through: "", search: null });
+  const large = Number.MAX_SAFE_INTEGER;
+  expect(view({
+    downloads: large, bySource: { "App Store search": large },
+    impressions: large, trafficBySource: { "App Store search": { impressions: large, pageViews: 1 } },
+  })).toMatchObject({ search: null, impressions: null, completeWeeks: null });
 });

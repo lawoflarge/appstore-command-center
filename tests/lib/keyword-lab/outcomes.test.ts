@@ -147,3 +147,20 @@ test("do not resurface earlier ownership data on transfer", async () => {
   ]);
   expect(await outcomes(moved.db, "123", "2026-03-10", "2026-04-01")).toEqual([]);
 });
+
+test("release windows need dated zero downloads and separately timed discovery", async () => {
+  const missing = { ...day("2026-03-02"), downloads: 0, bySource: {}, searchDownloadPages: { list: 0, product: 0, other: 0 } };
+  const measure = async (change: object) => {
+    const rows = [
+      ...week.slice(0, 6), { ...week[6], discoveryProcessed: "2026-03-10" }, day(release),
+      { ...missing, ...change }, ...dayRange("2026-03-03", "2026-03-08").map(day),
+    ];
+    const { db } = fixture([sample], rows);
+    return (await outcomes(db, "123", "", "2026-03-09"))[0].windows[0];
+  };
+  const w = await measure({});
+  expect(w.before).toEqual({ downloads: 7, impressions: null });
+  expect(w.after).toEqual({ downloads: null, impressions: 28 });
+  expect((await measure({ downloadsProcessed: "2026-03-09" })).after).toEqual({ downloads: 6, impressions: 28 });
+  expect((await measure({ downloadsProcessed: "2026-03-10" })).after.downloads).toBeNull();
+});
