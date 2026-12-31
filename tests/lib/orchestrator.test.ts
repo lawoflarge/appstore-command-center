@@ -136,6 +136,7 @@ function memStore() {
       const m = new Map(cur.map((r: any) => [r.day, r]));
       for (const r of rows) m.set(r.day, r);
       fs.set(p, [...m.values()]);
+      return fs.get(p);
     }),
   };
 }
@@ -597,4 +598,75 @@ test("failed review collection keeps the last snapshot, a verified empty one arc
   await runDailyCollection({ day, store, deps: okDeps() });
   expect(store.fs.get("data/1/reviews.json")).toEqual([{ ...review, archived: true }]);
   expect(store.fs.get("data/run-status.json").perApp["1"].reviews).toMatchObject({ ok: true, rows: 0 });
+});
+
+test("daily ratings preserve verified storefronts, replace a real zero and retain the newest iOS release", async () => {
+  const day = "2026-05-18", path = "data/1/ratings/2026-05.json";
+  const values = new Map<string, unknown>();
+  const store = makeStore({
+    get: async <T>(p: string) => values.has(p) ? { value: values.get(p) as T, sha: "test" } : null,
+    put: async (p, value) => { values.set(p, value); },
+  });
+  const first = { day, byCountry: { de: { count: 3, avg: 4 }, us: { count: 2, avg: 5 } },
+    count: 5, avg: 4.4, release: { date: day, version: "1.10" }, releaseUTC: day };
+  const recordRelease = vi.fn();
+  const again = async (result: unknown) => runDailyCollection({
+    day, store, deps: okDeps({ collectRatings: async () => result, recordRelease }),
+  });
+  await again(first);
+  await again({ day, byCountry: { us: { count: 0, avg: 0 }, gb: { count: 1, avg: 2 } }, count: 1, avg: 2,
+    release: { date: day, version: "1.9" }, releaseUTC: day });
+  const expected = { ...first, byCountry: { ...first.byCountry, us: { count: 0, avg: 0 }, gb: { count: 1, avg: 2 } },
+    count: 4, avg: 3.5 };
+  expect(values.get(path)).toEqual([expected]);
+  expect(recordRelease.mock.calls.at(-1)?.[2]).toEqual(expected);
+  await again({ day, byCountry: {}, avg: 0, count: 0 });
+  await again({ day, byCountry: {}, avg: 0, count: 0, release: { date: day, version: "4.0" } });
+  expect(values.get(path)).toEqual([expected]);
+  expect(recordRelease).toHaveBeenCalledTimes(4);
+  expect(recordRelease.mock.calls.at(-1)?.[2]).toEqual(expected);
+  await again({ day, byCountry: {}, avg: 0, count: 0, release: { date: day, version: "1.10" }, releaseUTC: "2026-05-17" });
+  expect(values.get(path)).toEqual([expected]);
+  await again({ day, byCountry: {}, avg: 0, count: 0, release: { date: day, version: "1.11" }, releaseUTC: day });
+  expect(values.get(path)).toEqual([{ ...expected, release: { date: day, version: "1.11" } }]);
+  const next = { day: "2026-05-19", byCountry: {}, avg: 0, count: 0 };
+  await runDailyCollection({ day: next.day, store, deps: okDeps({ collectRatings: async () => next }) });
+  expect(values.get(path)).toEqual([{ ...expected, release: { date: day, version: "1.11" } }, next]);
+});
+
+test("a throttled ratings refresh keeps the earlier same-day record and fails visibly", async () => {
+  const store = memStore();
+  const day = "2026-05-18", path = "data/1/ratings/2026-05.json";
+  const ratings = [{ day, byCountry: { gb: { avg: 4, count: 10 } }, count: 10, avg: 4 }];
+  store.fs.set(path, ratings);
+  const status = await runDailyCollection({ day, store,
+    deps: okDeps({ collectRatings: async () => { throw new Error("Storefront ratings unavailable (HTTP 429)"); } }) });
+  expect(store.fs.get(path)).toEqual(ratings);
+  expect(status.perApp["1"].ratings?.ok).toBe(false);
+});
+
+test("the release callback receives the confirmed snapshot after a ratings write conflict", async () => {
+  const day = "2026-05-18", path = "data/1/ratings/2026-05.json";
+  const values = new Map<string, unknown>();
+  const result = { day, byCountry: { gb: { avg: 4, count: 1 } }, count: 1, avg: 4,
+    release: { date: day, version: "1.2" }, releaseUTC: day };
+  const winner = { ...result, release: { date: day, version: "1.3" } };
+  let conflict = true;
+  const store = makeStore({
+    get: async <T>(p: string) => values.has(p) ? { value: values.get(p) as T, sha: "test" } : null,
+    put: async (p, value) => {
+      if (p === path && conflict) {
+        conflict = false;
+        values.set(p, [winner]);
+        throw new Error("GH PUT 409 conflict");
+      }
+      values.set(p, value);
+    },
+  });
+  const recordRelease = vi.fn();
+  await runDailyCollection({ day, store, deps: okDeps({ collectRatings: async () => result, recordRelease }) });
+  expect(conflict).toBe(false);
+  expect(values.get(path)).toEqual([winner]);
+  expect(recordRelease).toHaveBeenCalledTimes(1);
+  expect(recordRelease.mock.calls[0][2]).toEqual(winner);
 });

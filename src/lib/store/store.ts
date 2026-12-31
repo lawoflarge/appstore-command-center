@@ -125,8 +125,8 @@ export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
     async upsertDailyArray<T extends { day: string }>(
       path: string, rows: T[], message: string,
       merge?: (prev: T, incoming: T) => T,
-    ): Promise<void> {
-      await retryOn409(async () => {
+    ): Promise<T[]> {
+      const confirmed = await retryOn409(async () => {
         const existing = await gh.get<T[]>(path);
         const map = new Map<string, T>();
         for (const r of existing?.value ?? []) map.set(r.day, r);
@@ -136,8 +136,10 @@ export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
         }
         const merged = [...map.values()].sort((a, b) => a.day.localeCompare(b.day));
         await putIfChanged(path, merged, existing, message);
+        return merged;
       });
       dropCaches(path);
+      return confirmed;
     },
     /** Merge rows into an array file keyed by a composite key, replacing dupes. */
     async upsertKeyedArray<T>(

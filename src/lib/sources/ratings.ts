@@ -15,14 +15,15 @@ export async function collectRatings(
   for (const c of countries) {
     const url = `https://itunes.apple.com/lookup?id=${appId}&country=${c}`;
     const res = await fetch(url, { cache: "no-store" });
-    if (!res.ok) continue;
-    const j = (await res.json()) as {
+    if (!res.ok) throw new Error(`Storefront ratings unavailable (HTTP ${res.status})`);
+    const j = (await res.json().catch(() => null)) as {
       results: {
         averageUserRating?: number; userRatingCount?: number;
         kind?: string; trackId?: number; version?: string; currentVersionReleaseDate?: string;
       }[];
     };
-    const hit = j?.results?.[0];
+    if (!Array.isArray(j?.results)) throw new Error("Invalid storefront ratings response");
+    const hit = j.results[0];
     if (!hit || !Number.isSafeInteger(hit.trackId) || String(hit.trackId) !== appId) continue;
     // The existing public lookup carries a release timestamp even before the
     // first rating. Storefronts can briefly disagree while a version rolls out.
@@ -52,11 +53,36 @@ export async function collectRatings(
       byCountry[c] = { count, avg };
     }
   }
+  return { ...ratingTotals(day, byCountry), ...(release ? { release, releaseUTC } : fallback && { release: fallback }) };
+}
+
+function ratingTotals(day: string, byCountry: RatingPoint["byCountry"]): RatingPoint {
   let count = 0,
     weighted = 0;
   for (const v of Object.values(byCountry)) {
     count += v.count;
     weighted += v.avg * v.count;
   }
-  return { day, byCountry, count, avg: count ? weighted / count : 0, ...(release ? { release, releaseUTC } : fallback && { release: fallback }) };
+  return { day, byCountry, count, avg: count ? weighted / count : 0 };
+}
+
+// Storefronts roll out independently. Retain the last verified value per country
+// within this Berlin day only. A confirmed zero replaces a previous positive.
+export function mergeRatingDay(previous: RatingPoint, incoming: RatingPoint): RatingPoint {
+  if (previous.day !== incoming.day) return incoming;
+  const totals = ratingTotals(incoming.day, { ...previous.byCountry, ...incoming.byCountry });
+  const { release, releaseUTC } = latestRelease(previous, incoming);
+  return { ...totals, ...(release && { release }), ...(releaseUTC && { releaseUTC }) };
+}
+
+function latestRelease(previous: RatingPoint, incoming: RatingPoint) {
+  const a = previous.release, b = incoming.release;
+  if (!a) return incoming;
+  if (!b) return previous;
+  // A Mac fallback cannot replace a known iOS anchor used by Keyword Lab.
+  if (!!previous.releaseUTC !== !!incoming.releaseUTC) return previous.releaseUTC ? previous : incoming;
+  if (previous.releaseUTC && incoming.releaseUTC && previous.releaseUTC !== incoming.releaseUTC)
+    return previous.releaseUTC > incoming.releaseUTC ? previous : incoming;
+  if (a.date !== b.date) return a.date > b.date ? previous : incoming;
+  return a.version.localeCompare(b.version, "en", { numeric: true }) > 0 ? previous : incoming;
 }

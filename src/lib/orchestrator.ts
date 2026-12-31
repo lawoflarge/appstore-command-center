@@ -2,12 +2,13 @@ import {
   salesPath, analyticsPath, ratingsPath, keywordsPath, reviewsPath,
   appMetaPath, configPath, insightsPath, runStatusPath,
   type AppMeta, type Config, type RunStatus, type Review,
-  type AnalyticsDay, type KeywordRank, type SalesDay,
+  type AnalyticsDay, type KeywordRank, type SalesDay, type RatingPoint,
 } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
+import { mergeRatingDay } from "@/lib/sources/ratings";
 import { guardDisputedDay, mergeDownloads, mergeDiscovery } from "@/lib/sources/analytics";
 import { funnelWeeks, reportedDownloads } from "@/lib/intelligence/funnel";
 import { rowsInMonth } from "@/lib/dates";
@@ -82,8 +83,8 @@ export interface OrchestratorDeps {
   collectSales: (apps: { appId: string; sku: string }[], day: string) => Promise<Record<string, SalesDay[]>>;
   collectAnalytics: (appId: string) => Promise<Record<string, any>>;
   collectReviews: (appId: string) => Promise<Review[]>;
-  recordRelease?: (store: Store, id: string, point: import("./store/paths").RatingPoint, from?: string) => Promise<void>;
-  collectRatings: (appId: string, day: string) => Promise<any>;
+  recordRelease?: (store: Store, id: string, point: RatingPoint, from?: string) => Promise<void>;
+  collectRatings: (appId: string, day: string) => Promise<RatingPoint>;
   collectKeywords: (appId: string, day: string) => Promise<{ rows: KeywordRank[]; error?: string }>;
   runIntelligence: (args: { day: string; apps: AppInput[] }) => Promise<unknown>;
 }
@@ -221,11 +222,15 @@ export async function runDailyCollection(input: {
 
     try {
       const rp = onOrAfter([await deps.collectRatings(id, day)], from);
-      if (rp.length) await store.upsertDailyArray(ratingsPath(id, day), rp, `data: ratings ${id} ${day}`);
+      const saved = rp.length
+        ? await store.upsertDailyArray(ratingsPath(id, day), rp, `data: ratings ${id} ${day}`, mergeRatingDay)
+        : [];
       mark(id, "ratings", true, { rows: rp.length });
-      if (rp[0]?.releaseUTC && deps.recordRelease) {
+      // Only a successful write attempt can select the version for Keyword Lab.
+      const point = saved.find((r) => r.day === day);
+      if (point?.releaseUTC && deps.recordRelease) {
         try {
-          await deps.recordRelease(store, id, rp[0], from);
+          await deps.recordRelease(store, id, point, from);
         } catch {
           console.warn("Keyword snapshot unavailable. Retrying on the next ratings collection.");
         }
