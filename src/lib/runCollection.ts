@@ -64,7 +64,7 @@ function makeDeps(e: Env, key: AscKey, config: Config, day: string, reportDay: s
     collectReviews: async (appId) => mapReviews(await ascFetchReviews(key, appId)()),
     recordRelease: (store, id, point, from) => captureRelease(store, id, point, from, () => metadata(id)),
     collectRatings: (appId, d) => collectRatings(appId, ["de", "us", "gb", "nl", "fr"], d),
-    collectKeywords: (appId, d) => collectKeywordRanks(appId, keywordWatches(config.apps[appId]?.keywords), d),
+    collectKeywords: (appId) => collectKeywordRanks(appId, keywordWatches(config.apps[appId]?.keywords)),
     runIntelligence: (args) => runIntelligence(args),
   };
 }

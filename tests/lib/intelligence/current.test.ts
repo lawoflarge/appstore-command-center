@@ -41,7 +41,7 @@ test("legacy funnel diagnoses cannot survive without their comparison window", a
 test("a cached recommendation disappears immediately when a watch changes", async () => {
   const cached = await snapshot();
   const shown = currentInsights(cached, config());
-  expect(shown.apps["1"].opportunities).toEqual([{ ...current, rank: 10, trend: "flat" }]);
+  expect(shown.apps["1"].opportunities).toEqual([{ ...current, day: "2026-07-17", rank: 10, trend: "baseline" }]);
   expect(cached.apps["1"].opportunities).toHaveLength(3);
   expect(currentInsights(cached, { apps: {} }).apps["1"].opportunities).toEqual([]);
 });
@@ -57,7 +57,7 @@ test("invalid saved watch entries do not break a good watch or undo its transfer
   }
   const mixed = config("2026-07-16");
   mixed.apps["1"].keywords = JSON.parse('[null,{"term":"meter","country":"us"},{"term":" ","country":"unlisted"}]');
-  expect(currentInsights(cached, mixed).apps["1"].opportunities).toEqual([{ ...current, rank: 10, trend: "flat" }]);
+  expect(currentInsights(cached, mixed).apps["1"].opportunities).toEqual([{ ...current, day: "2026-07-17", rank: 10, trend: "baseline" }]);
 });
 
 test("never reuse a snapshot from a different transfer window", async () => {

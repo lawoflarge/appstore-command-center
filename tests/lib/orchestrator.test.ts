@@ -154,7 +154,7 @@ const okDeps = (over: any = {}) => ({
 test.each([
   ["2026-07-01", "2026-06-30", undefined, "improving"],
   ["2027-01-01", "2026-12-31", undefined, "improving"],
-  ["2026-07-01", "2026-06-30", "2026-07-01", "flat"],
+  ["2026-07-01", "2026-06-30", "2026-07-01", "baseline"],
 ])("insights compare active watches on %s with %s after cutoff %s", async (day, prior, countFrom, trend) => {
   const store = memStore();
   const watch = { term: "converter", country: "us" };
@@ -175,7 +175,7 @@ test.each([
 
   await runDailyCollection({ day, store, deps: okDeps({ runIntelligence }) });
   expect(store.fs.get("data/insights.json").apps["1"].opportunities)
-    .toEqual([{ ...watch, rank: 10, trend }]);
+    .toEqual([{ ...watch, rank: 10, trend, day, ...(countFrom ? {} : { previous: { day: prior, rank: 14 } }) }]);
 });
 
 test("insights skip keyword files for apps without watches", async () => {
@@ -597,4 +597,30 @@ test("failed review collection keeps the last snapshot, a verified empty one arc
   await runDailyCollection({ day, store, deps: okDeps() });
   expect(store.fs.get("data/1/reviews.json")).toEqual([{ ...review, archived: true }]);
   expect(store.fs.get("data/run-status.json").perApp["1"].reviews).toMatchObject({ ok: true, rows: 0 });
+});
+
+test("a batch across Berlin midnight saves each watched term in the month it was observed", async () => {
+  const store = memStore();
+  const day = "2026-12-31";
+  const rows = [
+    { day, term: "converter", country: "us", rank: 12 },
+    { day: "2027-01-01", term: "price", country: "de", rank: 7 },
+  ];
+  const status = await runDailyCollection({ day, store, deps: okDeps({ collectKeywords: async () => ({ rows }) }) });
+  expect(status.perApp["1"].keywords).toMatchObject({ ok: true, rows: 2 });
+  expect(store.fs.get("data/1/keywords/2026-12.json")).toEqual([rows[0]]);
+  expect(store.fs.get("data/1/keywords/2027-01.json")).toEqual([rows[1]]);
+});
+
+test("a delayed sync never replaces a newer search on the same day", async () => {
+  const day = "2026-12-31";
+  const store = memStore();
+  const point = { day, term: "converter", country: "us", rank: 12, checkedAt: day + "T09:00:00.000Z" };
+  const path = "data/1/keywords/2026-12.json";
+  store.fs.set(path, [point]);
+  for (const hour of ["07", "10"]) {
+    const older = { ...point, checkedAt: day + "T" + hour + ":00:00.000Z", rank: 2 };
+    await runDailyCollection({ day, store, deps: okDeps({ collectKeywords: async () => ({ rows: [older] }) }) });
+    expect(store.fs.get(path)).toEqual([hour === "07" ? point : older]);
+  }
 });

@@ -94,7 +94,11 @@ export interface Review {
   /** Previously saved, absent from the last complete App Store Connect response. */
   archived?: true;
 }
-export interface KeywordRank { day: string; term: string; country: string; rank: number | null; }
+export interface KeywordRank {
+  day: string; term: string; country: string; rank: number | null;
+  /** Older rank-only rows may lack the observation time and list depth. */
+  checkedAt?: string; returned?: number;
+}
 export interface AppMeta { appId: string; name: string; bundleId: string; sku: string; firstSeen: string; hidden: boolean; archived: boolean; releases: { version: string; date: string }[]; }
 // countFrom (YYYY-MM-DD, inclusive): the first day this app counts in ANY metric. Set by hand for
 // an app transferred in from another developer, so the previous owner's history never counts

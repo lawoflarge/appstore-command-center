@@ -41,7 +41,7 @@ export type Workspace = {
   versions: Version[];
   metadataError: boolean;
   samples: Sample[];
-  history: (KeywordRank & { returned?: number; checkedAt?: string; source?: "catalog-position" })[];
+  history: (KeywordRank & { source?: "catalog-position" })[];
   watches: { term: string; country: string }[];
   reviews: { territory: string; text: string; rating: number }[];
   releases: { date: string; version: string }[];
