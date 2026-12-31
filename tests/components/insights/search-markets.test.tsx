@@ -117,3 +117,83 @@ test("only sends the intended weekly breakdown fields to the interactive filter"
   const output = SearchMarkets({ insights: await snapshot(group) });
   expect(JSON.stringify(output?.props)).not.toContain("server-only");
 });
+
+test("finds rising visibility with fewer downloads and excludes partial or unchanged counts", async () => {
+  const view = render(<SearchMarkets insights={await snapshot({
+    through, downloadsComplete: false,
+    rows: [{ country: "BR", impressions: [8, 41], views: [5, 0] }],
+  }, {
+    through, downloadsComplete: true,
+    rows: [
+      { country: "DE", impressions: [96, 118], views: [18, 8], downloads: [8, 5] },
+      { country: "BR", impressions: [72, 154], views: [11, 12], downloads: [7, 5] },
+      { country: "GB", impressions: [5, 5], views: [2, 1], downloads: [3, 0] },
+      { country: "US", impressions: [70, 91], views: [0, 0], downloads: [0, 0] },
+    ],
+  })} />);
+  const filter = view.getByLabelText("Pattern");
+  fireEvent.change(filter, { target: { value: "reach-downloads" } });
+  expect(view.getAllByRole("listitem")).toHaveLength(2);
+  expect(view.getByText(/Showing 2 of 2/).textContent).toContain("1 app");
+  expect(view.container.textContent).toContain("complete download breakdowns");
+  expect(view.container.textContent).not.toContain("Incomplete");
+  fireEvent.change(view.getByLabelText("Sort by"), { target: { value: "volume" } });
+  expect(view.getAllByRole("listitem")[0].textContent).toContain("Brazil");
+  fireEvent.change(filter, { target: { value: "reach-views" } });
+  expect(view.getAllByRole("listitem")).toHaveLength(2);
+  expect(view.getByText(/Showing 2 of 2/).textContent).toContain("2 apps");
+  expect(view.container.textContent).toContain("Incomplete");
+  fireEvent.change(view.getByLabelText("Country"), { target: { value: "BR" } });
+  expect(view.getByRole("listitem").textContent).toContain("App 1");
+  fireEvent.change(view.getByLabelText("Sort by"), { target: { value: "gains" } });
+  expect(view.queryByRole("listitem")).toBeNull();
+});
+
+test("separates fewer views with rising first downloads from zero first downloads", async () => {
+  const view = render(<SearchMarkets insights={await snapshot({
+    through, downloadsComplete: true,
+    rows: [
+      { country: "DE", impressions: [311, 577], views: [17, 15], downloads: [13, 25] },
+      { country: "FR", impressions: [4, 0], views: [3, 1], downloads: [1, 0] },
+      { country: "GB", impressions: [21, 20], views: [2, 0], downloads: [2, 2] },
+      { country: "US", impressions: [214, 70], views: [0, 0], downloads: [0, 0] },
+    ],
+  }, { through, downloadsComplete: false, rows: [
+    { country: "JP", impressions: [9, 20], views: [3, 0] },
+  ] })} />);
+  const filter = view.getByLabelText("Pattern");
+  fireEvent.change(filter, { target: { value: "views-down-firsts-up" } });
+  expect(view.getByRole("listitem").textContent).toContain("13 → 25");
+  fireEvent.change(filter, { target: { value: "no-downloads" } });
+  expect(view.getByRole("listitem").textContent).toContain("United States");
+  expect(view.container.textContent).toContain("zero first downloads from Search");
+  expect(view.container.textContent).not.toContain("Incomplete");
+  fireEvent.change(filter, { target: { value: "" } });
+  expect(view.getAllByRole("listitem")).toHaveLength(5);
+});
+
+test("resets pagination when switching patterns and orders by latest impressions", async () => {
+  const view = render(<SearchMarkets insights={await snapshot(...Array.from({ length: 10 }, () => populated))} />);
+  fireEvent.change(view.getByLabelText("Sort by"), { target: { value: "volume" } });
+  expect(view.getAllByRole("listitem")[0].textContent).toContain("United States");
+  fireEvent.click(view.getByRole("button", { name: "Show 14 more" }));
+  fireEvent.change(view.getByLabelText("Pattern"), { target: { value: "reach-views" } });
+  expect(view.getAllByRole("listitem")).toHaveLength(6);
+  expect(view.getByRole("button", { name: "Show 4 more" })).toBeTruthy();
+});
+
+test("an incomplete app cannot turn the zero-download filter into a result", async () => {
+  const view = render(<SearchMarkets insights={await snapshot({
+    through, downloadsComplete: false,
+    rows: [{ country: "GB", impressions: [2, 20], views: [1, 0] }],
+  }, populated)} />);
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "10" } });
+  fireEvent.change(view.getByLabelText("Pattern"), { target: { value: "no-downloads" } });
+  expect(view.queryByRole("listitem")).toBeNull();
+  expect(view.container.textContent).toContain("No matching rows");
+  expect(view.container.textContent).toContain("This app has incomplete Search download data");
+  expect(view.container.textContent).not.toContain("The latest week had");
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "11" } });
+  expect(view.getByRole("listitem").textContent).toContain("Spain");
+  expect(view.container.textContent).not.toContain("This app has incomplete Search download data");
+});

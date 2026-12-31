@@ -9,10 +9,22 @@ type Row = SearchMarkets["rows"][number];
 const names = new Map(markets.map(m => [m.code, m.name]));
 const region = (code: string) => names.get(code) ?? code;
 const display = (pair: [number, number]) => pair.map(n => n.toLocaleString("en-US")).join(" → ");
-const control = "mt-1 block w-full min-w-0 rounded-lg border border-[var(--chart-grid)] bg-white/70 px-2 py-2 text-base sm:text-sm";
+const control = "mt-1 block w-full min-w-0 rounded-lg border border-[var(--chart-grid)] bg-white/70 px-2 py-2 text-base max-[360px]:px-1 max-[360px]:tracking-tight sm:text-sm";
 const batch = 6;
 
+function matches(row: Row, pattern: string) {
+  const moreImpressions = row.impressions[1] > row.impressions[0];
+  const fewerViews = row.views[1] < row.views[0];
+  if (!pattern) return true;
+  if (pattern === "reach-views") return moreImpressions && fewerViews;
+  if (!row.downloads) return false;
+  if (pattern === "reach-downloads") return moreImpressions && row.downloads[1] < row.downloads[0];
+  if (pattern === "views-down-firsts-up") return fewerViews && row.downloads[1] > row.downloads[0];
+  return pattern === "no-downloads" && row.impressions[1] > 0 && row.downloads[1] === 0;
+}
+
 function change(row: Row, sort: string) {
+  if (sort === "volume") return -row.impressions[1];
   const values = sort === "impressions" ? row.impressions : sort === "views" ? row.views : row.downloads;
   if (!values) return 0;
   return sort === "gains" ? values[0] - values[1] : values[1] - values[0];
@@ -21,23 +33,26 @@ function change(row: Row, sort: string) {
 export function MarketRows({ apps }: { apps: App[] }) {
   const [app, setApp] = useState("");
   const [country, setCountry] = useState("");
+  const [pattern, setPattern] = useState("");
   const [sort, setSort] = useState("views");
   const [limit, setLimit] = useState(batch);
   const countries = [...new Set(apps.flatMap(a => a.rows.map(r => r.country)))];
   if (!countries.length) return <p className="mt-3">No country rows to compare for these metrics.</p>;
-  const selected = apps.some(a => a.id === app) ? app : "";
+  const selectedApp = apps.find(a => a.id === app);
+  const selected = selectedApp?.id ?? "";
   const market = countries.includes(country) ? country : "";
-  const needDownloads = sort === "downloads" || sort === "gains";
+  const needDownloads = sort === "downloads" || sort === "gains" || (pattern !== "" && pattern !== "reach-views");
   const rows = apps.flatMap(a => {
     if ((selected && a.id !== selected) || (needDownloads && !a.downloadsComplete)) return [];
-    return a.rows.filter(row => (!market || market === row.country) && (!needDownloads || row.downloads))
+    return a.rows.filter(row => (!market || market === row.country) && (!needDownloads || row.downloads) && matches(row, pattern))
       .map(row => ({ ...row, name: a.name, id: a.id, downloads: a.downloadsComplete ? row.downloads : undefined }));
   });
+  const matchingApps = new Set(rows.map(row => row.id)).size;
   rows.sort((a, b) => change(a, sort) - change(b, sort) || a.name.localeCompare(b.name, "en") ||
     a.country.localeCompare(b.country, "en"));
   return (
     <>
-      <div className="my-3 grid gap-2 sm:grid-cols-3">
+      <div className="my-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <label className="min-w-0">App
           <select className={control} value={selected} onChange={e => { setApp(e.target.value); setLimit(batch); }}>
             <option value="">All reporting apps</option>
@@ -52,18 +67,37 @@ export function MarketRows({ apps }: { apps: App[] }) {
               <option key={c} value={c}>{names.has(c) ? `${region(c)} (${c})` : c}</option>)}
           </select>
         </label>
+        <label className="min-w-0">Pattern
+          <select className={control} value={pattern} onChange={e => { setPattern(e.target.value); setLimit(batch); }}>
+            <option value="">All patterns</option>
+            <option value="reach-downloads" aria-label="More impressions, fewer downloads">↑ Impressions ↓ Downloads</option>
+            <option value="reach-views" aria-label="More impressions, fewer views">↑ Impressions ↓ Views</option>
+            <option value="views-down-firsts-up" aria-label="Fewer views, more downloads">↓ Views ↑ Downloads</option>
+            <option value="no-downloads">Impressions, 0 downloads</option>
+          </select>
+        </label>
         <label className="min-w-0">Sort by
           <select className={control} value={sort} onChange={e => { setSort(e.target.value); setLimit(batch); }}>
-            <option value="views">Largest product view drops</option>
+            <option value="views">Largest view drops</option>
             <option value="impressions">Largest impression drops</option>
+            <option value="volume">Most impressions</option>
             <option value="downloads">Largest download drops</option>
             <option value="gains">Largest download gains</option>
           </select>
         </label>
       </div>
+      {sort === "volume" && <p className="mb-1 text-[var(--ink-2)]">Sorted by Search impressions in the latest week.</p>}
+      {pattern === "no-downloads" && (
+        <p className="mb-1 text-[var(--ink-2)]">
+          Shows countries with Search impressions and zero first downloads from Search in the latest week.
+        </p>
+      )}
       <p aria-live="polite" className="text-xs text-[var(--ink-2)]">
         {rows.length ? `Showing ${Math.min(limit, rows.length)} of ${rows.length}` : "No matching rows"}
-        {needDownloads && " · Only apps with complete download breakdowns by country"}
+        {matchingApps > 0 && ` across ${matchingApps} ${matchingApps === 1 ? "app" : "apps"}`}
+        {needDownloads && (selectedApp?.downloadsComplete === false
+          ? " · This app has incomplete Search download data by country"
+          : " · Only apps with complete download breakdowns by country")}
       </p>
       <ul className="divide-y divide-[var(--chart-grid)]">
         {rows.slice(0, limit).map(row => (
