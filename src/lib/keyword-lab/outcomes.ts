@@ -1,7 +1,7 @@
 import { isCalendarDay } from "@/lib/countFrom";
 import { deliveredBy, reportedDownloads } from "@/lib/intelligence/funnel";
 import { addDays, dayRange, rowsInMonth, ymd } from "@/lib/dates";
-import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
+import { reconciledSearchPages, reportedTraffic, sourceTotals } from "@/lib/sources/analytics";
 import { analyticsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import { actions, type Version } from "./contract";
@@ -50,16 +50,7 @@ export function searchTotals(rows: Map<string, AnalyticsDay>, days: string[], to
   const sources = values.every((row) => reportedDownloads(row, today)) ? sourceTotals(values) : undefined;
   const traffic = values.map((row) => {
     if (!deliveredBy(row.day, row.discoveryProcessed, today)) return;
-    if (
-      row.discoveryReported === true &&
-      row.impressions === 0 &&
-      row.pageViews === 0 &&
-      (row.trafficBySource === undefined ||
-        (row.trafficBySource && typeof row.trafficBySource === "object" &&
-          !Array.isArray(row.trafficBySource) && !Object.keys(row.trafficBySource).length))
-    )
-      return {} as NonNullable<AnalyticsDay["trafficBySource"]>;
-    return reconciledTraffic(row);
+    return reportedTraffic(row);
   });
   const downloads = sources?.get(search) ?? 0;
   const impressions = traffic.reduce((n, t) => n + (t?.[search]?.impressions ?? 0), 0);

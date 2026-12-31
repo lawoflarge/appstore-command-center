@@ -226,3 +226,30 @@ test("coverage is preserved across snapshots without extra per-app reads", async
   expect(result.apps["12"].funnel).toEqual(partial);
   expect(result.apps["13"].funnel.comparison?.matched).toEqual({ days: 2, prior: 3, current: 3 });
 });
+
+test("a confirmed zero Discovery day retains a complete Search decline", () => {
+  const rows = full().map((row, i) => {
+    const impressions = i < 7 ? 100 : i === 13 ? 0 : 50;
+    const downloads = impressions / 50;
+    const pageViews = impressions / 10;
+    return {
+      ...row, impressions, downloads, pageViews, discoveryReported: true, discoveryProcessed: row.day,
+      bySource: { "App Store search": downloads },
+      trafficBySource: impressions ? { "App Store search": { impressions, pageViews } } : undefined,
+    };
+  });
+  const result = inspect(rows);
+  expect(result.leak).toBe("search_visibility");
+  expect(result.comparison?.search).toEqual({
+    prior: { impressions: 700, downloads: 14 }, current: { impressions: 300, downloads: 6 },
+  });
+  const partial = rows.map((row, i) => i ? row : { ...row, downloads: 0, downloadsProcessed: undefined });
+  expect(inspect(partial).comparison?.matched?.search?.impressions).toEqual({ prior: 600, current: 250 });
+  const last = rows[13];
+  rows[13] = { ...last, trafficBySource: { "App Store search": { impressions: 2, pageViews: 0 } } };
+  expect(inspect(rows).comparison?.search).toBeUndefined();
+  rows[13] = { ...last, discoveryReported: false };
+  expect(inspect(rows).comparison).toBeUndefined();
+  rows[13] = { ...last, discoveryProcessed: addDays(day, 1) };
+  expect(inspect(rows).comparison).toBeUndefined();
+});

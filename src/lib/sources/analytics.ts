@@ -93,6 +93,16 @@ export function reconciledTraffic(row: TrafficDay): AnalyticsDay["trafficBySourc
   if (impressions === row.impressions && pageViews === row.pageViews) return split;
 }
 
+// A confirmed empty Discovery report contributes zero to every source.
+// Keep the stored source split absent so a conflicting revision stays detectable.
+export function reportedTraffic(row: TrafficDay & { discoveryReported?: boolean }): AnalyticsDay["trafficBySource"] {
+  const split = row.trafficBySource;
+  if (row.discoveryReported === true && row.impressions === 0 && row.pageViews === 0 &&
+      (split === undefined || (split && typeof split === "object" && !Array.isArray(split) && !Object.keys(split).length)))
+    return {};
+  return reconciledTraffic(row);
+}
+
 // A revised Discovery instance can legitimately take only one counter to zero.
 // Keep the pair and its sources together, even across a delayed refresh.
 export function mergeDiscovery(prev: AnalyticsDay, inc: AnalyticsDay, today = berlinDay()) {
@@ -177,7 +187,7 @@ export function parseAnalyticsCsv(text: string): Record<string, AnalyticsDay> {
 export interface AnalyticsCsvGroup { report: string; processingDate: string; segments: string[] }
 
 const DOWNLOADS = "App Downloads Standard";
-const DOWNLOAD_TYPES = new Set(["First-time download", "Redownload", "Manual update", "Auto-update", "Restore"]);
+export const DOWNLOAD_TYPES: ReadonlySet<string> = new Set(["First-time download", "Redownload", "Manual update", "Auto-update", "Restore"]);
 const DISCOVERY = "App Store Discovery and Engagement Standard";
 
 // One ONGOING DAILY report produces many instances, each restating a rolling window of recent

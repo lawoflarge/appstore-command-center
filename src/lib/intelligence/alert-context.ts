@@ -1,6 +1,6 @@
 import { isCalendarDay } from "@/lib/countFrom";
 import { addDays, rowsInMonth } from "@/lib/dates";
-import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
+import { reconciledSearchPages, reportedTraffic, sourceTotals } from "@/lib/sources/analytics";
 import { analyticsPath, ratingsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import { releaseContext } from "./anomaly";
@@ -64,7 +64,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   ).join(" · ") + ".");
   const total = (values: number[]) => values.reduce((n, v) => n + v, 0);
   const pair = (values: number[]) => [total(values.slice(0, 7)), total(values.slice(7))];
-  const traffic = days.map(reconciledTraffic);
+  const traffic = days.map(reportedTraffic);
   let lostReach = false;
   if (traffic.every(t => t !== undefined)) {
     const [a, b] = pair(traffic.map(t => t["App Store search"]?.impressions ?? 0));

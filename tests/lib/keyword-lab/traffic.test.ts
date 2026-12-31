@@ -109,6 +109,97 @@ describe("country Search evidence", () => {
     expect(list.mock.calls.some(([, path]) => path.includes("views/instances?filter[granularity]=DAILY"))).toBe(false);
   });
 
+  it.each([
+    ["Auto-update", "0", null],
+    ["New unrecognized event", "2", null],
+    ["Auto-update", "1", 6],
+    ["First-time download", "0", 6],
+  ] as const)("checks day seven before summing six days with %s and count %s", async (event, count, expected) => {
+    const { add } = setup();
+    for (let i = 0; i < 7; i++) {
+      const day = addDays(monday, i);
+      add("d" + i, "firsts", addDays(day, 1),
+        file("Download Type", [day, "GB", i < 6 ? "First-time download" : event, i < 6 ? "1" : count]), "DAILY");
+    }
+    const row = (await traffic("123", monday)).find(r => r.country === "GB");
+    expect(row).toMatchObject({
+      downloads: expected, listDownloads: expected, downloadSource: expected === null ? null : "daily", impressions: 35,
+    });
+  });
+
+  it("limits an unknown download type to its own week in either row order", async () => {
+    const { add, contents } = setup();
+    const earlier = addDays(monday, -7);
+    const valid = [monday, "GB", "First-time download", "4"];
+    const unknown = [monday, "GB", "Unexpected", "2"];
+    const prior = [earlier, "GB", "First-time download", "2"];
+    add("d", "firsts", friday, file("Download Type", prior, valid, unknown));
+    for (const pair of [[valid, unknown], [unknown, valid]]) {
+      contents.d = file("Download Type", prior, ...pair);
+      const rows = (await traffic("123", earlier)).filter(r => r.country === "GB");
+      expect(rows.find(r => r.day === monday)?.downloads).toBeNull();
+      expect(rows.find(r => r.day === earlier)?.downloads).toBe(2);
+    }
+  });
+
+  it("uses the last valid daily count after an invalid revision in either order", async () => {
+    const { add, contents } = setup();
+    for (let i = 0; i < 7; i++) {
+      const day = addDays(monday, i);
+      add("d" + i, "firsts", "2024-04-01", file("Download Type", [day, "GB", "First-time download", "1"]), "DAILY");
+    }
+    const last = addDays(monday, 6);
+    const valid = [last, "GB", "First-time download", "4"];
+    const unexpected = [last, "GB", "Unexpected", "2"];
+    add("revised", "firsts", "2024-04-02", file("Download Type", valid, unexpected), "DAILY");
+    for (const pair of [[valid, unexpected], [unexpected, valid]]) {
+      contents.revised = file("Download Type", ...pair);
+      const rows = await traffic("123", monday);
+      expect(rows.find(r => r.country === "GB")).toMatchObject({ downloads: 7, listDownloads: 7 });
+    }
+  });
+
+  it("keeps country totals when a Search row has no page classification", async () => {
+    const { add } = setup(false);
+    add("f", "firsts", friday, file("Download Type",
+      [monday, "GB", "First-time download", "6"],
+      [monday, "GB", "First-time download", "3", " "],
+      [monday, "GB", "First-time download", "2", "Product page"],
+      [monday, "US", "First-time download", "2", " No page "],
+      [monday, "US", "First-time download", "3", "", "Web referrer"],
+    ));
+    add("v", "views", friday, file("Event",
+      [monday, "GB", "Impression", "35", ""],
+      [monday, "GB", "Page view", "4", ""],
+      [monday, "GB", "Page view", "3", "Product page"],
+      [monday, "US", "Page view", "1", " Product page "],
+      [monday, "US", "Page view", "0", ""],
+    ));
+    const rows = await traffic("123", monday);
+    expect(rows.find(r => r.country === "GB")).toMatchObject({
+      downloads: 11, listDownloads: null, productViews: null, impressions: 35,
+    });
+    expect(rows.find(r => r.country === "US")).toMatchObject({ downloads: 2, listDownloads: 2, productViews: 1 });
+    expect(rows.find(r => r.country === "DE")).toMatchObject({ downloads: 0, listDownloads: 0, productViews: 0 });
+  });
+
+  it("keeps incomplete page splits unknown across daily aggregation and missing columns", async () => {
+    const { add, contents } = setup(false);
+    discoveryDays(add);
+    for (let i = 0; i < 7; i++) {
+      const day = addDays(monday, i);
+      add("f" + i, "firsts", friday, file("Download Type", [day, "GB", "First-time download", "2"]), "DAILY");
+    }
+    for (const name of ["d2", "f2"]) {
+      contents[name] = contents[name].split("\r\n").map(line =>
+        line.split("\t").filter((_, i) => i !== 4).join("\t")).join("\r\n");
+    }
+    const rows = await traffic("123", monday);
+    expect(rows.find(r => r.country === "GB")).toMatchObject({
+      downloads: 14, listDownloads: null, productViews: null, impressions: 56,
+    });
+  });
+
   it("recovers the latest Discovery week without requiring or inventing downloads", async () => {
     const { add } = setup(false);
     add("old", "views", monday, "unrelated old daily file", "DAILY");
