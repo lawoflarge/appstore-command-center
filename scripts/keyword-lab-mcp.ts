@@ -4,6 +4,7 @@ import { audit } from "@/lib/keyword-lab/audit";
 import { positionPage } from "@/lib/keyword-lab/release-positions";
 import { releaseCheck } from "@/lib/keyword-lab/release-check";
 import { localePlan } from "@/lib/keyword-lab/locales";
+import { pageTerms } from "@/lib/keyword-lab/page-terms";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -21,7 +22,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "productPages";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -305,6 +306,30 @@ server.registerTool(
       const observed =
         popularity ?? w.seeds.find((r) => r.country === app.country && fold(r.term) === fold(term))?.popularity;
       return { source, sample, popularity: observed ?? null, estimates: score(sample, listing, locale, observed) };
+    }),
+);
+
+server.registerTool(
+  "product_pages",
+  {
+    description:
+      "Read approved and visible custom product pages for one portfolio app, five per batch. Inspect assigned search phrases by locale. Optional drafts compare exact keyword fields locally. Missing terms need review. Apple determines future eligibility.",
+    inputSchema: actions.productPages.extend({
+      drafts: z.array(z.strictObject({ locale, keywords: copy.shape.keywords })).min(1).max(50)
+        .refine((rows) => new Set(rows.map((r) => r.locale)).size === rows.length).optional(),
+    }).strict(),
+    annotations,
+  },
+  ({ drafts, ...input }) =>
+    reply(async () => {
+      const current = await run("productPages", input);
+      return {
+        appId: input.appId,
+        ...current,
+        comparison: drafts?.map((row) => ({
+          locale: row.locale, pages: pageTerms(current.pages, row.locale, row.keywords),
+        })),
+      };
     }),
 );
 

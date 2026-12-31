@@ -22,6 +22,7 @@ import { metadata, lookup, search } from "./apple";
 import { outcomes, positionWindow, searchTotals } from "./outcomes";
 import { comparePositions } from "./release-positions";
 import { appendProposal, proposals } from "./proposals";
+import { productPages } from "./product-pages";
 import { traffic } from "./traffic";
 import { importedPositions, priorPositions } from "./prior-positions";
 
@@ -245,6 +246,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   }
   const parsed = actions[action].parse(input),
     id = parsed.appId;
+  // Check product page access against the current portfolio before calling Apple.
   const db = ["workspace", "outcomes", "releasePositions", "proposals"].includes(action) ? snapshot() : writer();
   const { config, ids, cutoffs } = await catalog(db);
   const owned = ids.includes(id);
@@ -272,6 +274,11 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     return sample;
   }
   if (!owned) throw Error("Portfolio app required");
+  if (action === "productPages") {
+    const app = config.apps[id];
+    if (app?.hidden || app?.archived || berlinDay() < (cutoffs[id] ?? "")) throw Error("App unavailable");
+    return productPages(id, actions.productPages.parse(input).batch);
+  }
   if (action === "proposals") return proposals(db, id, actions.proposals.parse(input).revision, cutoffs[id]);
   if (action === "releasePositions") {
     const { version, days } = actions.releasePositions.parse(input);

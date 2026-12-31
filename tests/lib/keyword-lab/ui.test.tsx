@@ -281,6 +281,41 @@ test("editing a listing flags lost word coverage across its other storefronts", 
   expect(screen.queryByRole("region", { name: "Ranked searches to review" })).toBeNull();
 });
 
+test("custom page checks load on demand, compare unsaved edits locally and clear stale results on failure", async () => {
+  const calls: unknown[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    const call = JSON.parse(String(init.body));
+    if (call.action === "workspace") return Response.json({ data: w });
+    calls.push(call);
+    if (calls.length > 1) return Response.json({ error: "Try again later." }, { status: 502 });
+    return Response.json({
+      data: {
+        checkedAt: "2026-01-03T23:11:00Z", approved: 3, batch: 1, batches: 1, hidden: 0, unapproved: 1,
+        pages: [
+          { name: "Panels", locales: [{ locale: "en-US", keywords: ["saw", "panel cuts"] }] },
+          { name: "Pricing", locales: [{ locale: "en-US", keywords: [] }] },
+          { name: "Timber", locales: [{ locale: "en-GB", keywords: ["timber"] }] },
+        ],
+      },
+    });
+  });
+  render(<Lab apps={[app]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Optimize" }));
+  const region = within(screen.getByRole("region", { name: "Custom product pages" }));
+  expect(calls).toHaveLength(0);
+  fireEvent.click(region.getByRole("button", { name: "Check page keywords" }));
+  expect(await region.findByText(/Missing from draft/)).toHaveTextContent("panel cuts");
+  expect(region.getByText(/No search keywords assigned/)).toBeTruthy();
+  expect(region.getByText(/No page localization/)).toBeTruthy();
+  expect(region.getByRole("status")).toHaveTextContent("00:11");
+  fireEvent.change(screen.getByLabelText(/Keywords ·/), { target: { value: "private,saw,panel cuts" } });
+  expect(region.getByText(/All assigned terms/)).toBeTruthy();
+  expect(calls).toEqual([{ action: "productPages", input: { appId: "42", batch: 1 } }]);
+  fireEvent.click(region.getByRole("button", { name: "Refresh pages" }));
+  expect(await region.findByRole("alert")).toHaveTextContent("Try again later.");
+  expect(region.queryByText("Panels")).toBeNull();
+});
+
 test("a split phrase is flagged even if the draft keeps every word", async () => {
   const samples = [{ ...sample, country: "JP", term: "panel planner", rank: 4 }];
   vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, samples } }));

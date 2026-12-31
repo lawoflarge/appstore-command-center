@@ -80,6 +80,7 @@ export const actions = {
     days: z.union([z.literal(7), z.literal(28)]),
   }),
   proposals: z.strictObject({ appId, revision: revision.optional() }),
+  productPages: z.strictObject({ appId, batch: z.number().int().min(1).max(40).default(1) }),
   traffic: z.object({ appId }),
   watch: z.object({ appId, country, term, enabled: z.boolean() }),
   seeds: z.object({ appId, country, seeds: z.array(seed).max(200) }),
@@ -95,6 +96,7 @@ export type Results = {
   outcomes: import("./outcomes").Outcome[];
   releasePositions: import("./release-positions").PositionReport;
   proposals: Awaited<ReturnType<typeof import("./proposals").proposals>>;
+  productPages: Awaited<ReturnType<typeof import("./product-pages").productPages>>;
   traffic: TrafficRow[];
   watch: Workspace["watches"];
   seeds: Workspace["seeds"];
