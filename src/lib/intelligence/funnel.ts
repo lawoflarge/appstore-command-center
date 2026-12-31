@@ -1,5 +1,5 @@
 import { isCalendarDay } from "@/lib/countFrom";
-import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
+import { reconciledSearchPages, reportedTraffic, sourceTotals } from "@/lib/sources/analytics";
 import type { AnalyticsDay } from "@/lib/store/paths";
 import { addDays, berlinDay, dayRange } from "@/lib/dates";
 
@@ -117,7 +117,7 @@ function matchedDownloads(prior: FunnelDay[], current: FunnelDay[]): MatchedDown
   if (!safe(matched)) return;
   if (!days) return matched;
 
-  const traffic = rows.map(reconciledTraffic);
+  const traffic = rows.map(reportedTraffic);
   if (traffic.every(t => t !== undefined)) {
     const impressions = counts(traffic.map(t => t["App Store search"]?.impressions ?? 0));
     if (safe(impressions)) matched.search = { impressions };
@@ -158,7 +158,7 @@ export function funnelWeeks(rows: FunnelDay[], day: string) {
       downloads: t.downloads + r.downloads,
     }), { impressions: 0, pageViews: 0, downloads: 0 });
     totals.downloadDays = week.filter(row => reportedDownloads(row, day)).length;
-    const traffic = week.map(reconciledTraffic);
+    const traffic = week.map(reportedTraffic);
     if (!traffic.every(t => t !== undefined)) return totals;
     totals.searchImpressions = traffic.reduce((n, t) => n + (t["App Store search"]?.impressions ?? 0), 0);
     // Search alerts additionally require a fully dated and reconciled split.

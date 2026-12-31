@@ -3,7 +3,7 @@ import { ascGetAllPages } from "@/lib/asc/client";
 import { ascKeyFromEnv } from "@/lib/asc/jwt";
 import { isCalendarDay, onOrAfter } from "@/lib/countFrom";
 import { addDays, dayRange, ymd } from "@/lib/dates";
-import { parseLine, parseCount } from "@/lib/sources/analytics";
+import { DOWNLOAD_TYPES, parseLine, parseCount } from "@/lib/sources/analytics";
 import { download } from "@/lib/sources/weekly-referrals";
 import markets from "./markets.json";
 
@@ -22,16 +22,19 @@ type Metric = "discovery" | "downloads";
 type Granularity = "WEEKLY" | "DAILY";
 // Pair totals by territory. Discovery holds impressions and product views.
 // Downloads holds first-time downloads and the subset obtained without a page.
-type Totals = Map<string, [number, number]>;
+// The page split can be unknown even when the main counter is known.
+type Totals = Map<string, [number, number | null]>;
 // A null snapshot was observed, but contains no eligible counters.
 type Periods = Map<string, Totals | null>;
 type Week = { totals: Totals; source: "weekly" | "daily" };
 const countries = new Set(markets.map((m) => m.code));
 
-function add(target: Totals, country: string, a: number, b: number) {
+function add(target: Totals, country: string, a: number, b: number | null) {
   const [x, y] = target.get(country) ?? [0, 0];
-  if (!Number.isSafeInteger(a + x) || !Number.isSafeInteger(b + y)) throw Error("Invalid search count");
-  target.set(country, [a + x, b + y]);
+  const pages = b === null || y === null ? null : b + y;
+  if (!Number.isSafeInteger(a + x) || (pages !== null && !Number.isSafeInteger(pages)))
+    throw Error("Invalid search count");
+  target.set(country, [a + x, pages]);
 }
 
 function readSegment(
@@ -49,7 +52,7 @@ function readSegment(
   const cols = ["Date", "App Apple Identifier", "Territory", "Source Type", "Page Type", kind, "Counts"].map((name) =>
     fields.indexOf(name),
   );
-  if (!validHeader || cols.includes(-1) || new Set(fields).size !== fields.length)
+  if (!validHeader || cols.some((index, i) => index < 0 && i !== 4) || new Set(fields).size !== fields.length)
     throw Error("Invalid search columns");
   for (const line of lines) {
     if (!line) continue;
@@ -71,6 +74,16 @@ function readSegment(
     }
     // Coverage and age-out checks span all sources and markets. A Get tap
     // alone does not establish that Discovery reported either counter.
+    if (metric === "downloads") {
+      // As in the daily collector, an unknown type invalidates this date.
+      // An update can confirm zero first downloads only if it actually occurred.
+      if (!DOWNLOAD_TYPES.has(type)) {
+        positive.delete(day);
+        periods.set(day, null);
+        continue;
+      }
+      if (periods.get(day) === null || (type !== "First-time download" && n === 0)) continue;
+    }
     if (metric === "discovery" && type !== "Impression" && type !== "Page view") {
       // Retain the date for revision conflicts and weekly precedence.
       if (!periods.has(day)) periods.set(day, null);
@@ -79,11 +92,13 @@ function readSegment(
     if (n > 0 && (metric === "discovery" || type === "First-time download")) positive.add(day);
     const totals: Totals = periods.get(day) ?? new Map();
     periods.set(day, totals);
-    if (source !== "App Store search" || !countries.has(country)) continue;
+    if (source.trim() !== "App Store search" || !countries.has(country) || n === 0) continue;
+    const pageType = page?.trim();
     if (metric === "downloads" && type === "First-time download") {
-      add(totals, country, n, page === "No page" ? n : 0);
+      add(totals, country, n, !pageType ? null : pageType === "No page" ? n : 0);
     } else if (metric === "discovery") {
-      add(totals, country, type === "Impression" ? n : 0, type === "Page view" && page === "Product page" ? n : 0);
+      if (type === "Impression") add(totals, country, n, 0);
+      else add(totals, country, 0, !pageType ? null : pageType === "Product page" ? n : 0);
     }
   }
 }
@@ -243,16 +258,15 @@ export async function traffic(appId: string, cutoff: string | undefined): Promis
       const v = views.get(day),
         d = downloads.get(day);
       if (!v && !d) return [];
-      return [...countries].map((country) => ({
-        day,
-        country,
-        impressions: v ? (v.totals.get(country)?.[0] ?? 0) : null,
-        productViews: v ? (v.totals.get(country)?.[1] ?? 0) : null,
-        downloads: d ? (d.totals.get(country)?.[0] ?? 0) : null,
-        listDownloads: d ? (d.totals.get(country)?.[1] ?? 0) : null,
-        discoverySource: v?.source ?? null,
-        downloadSource: d?.source ?? null,
-      }));
+      return [...countries].map((country) => {
+        const [impressions, productViews] = v ? (v.totals.get(country) ?? [0, 0]) : [null, null];
+        const [downloads, listDownloads] = d ? (d.totals.get(country) ?? [0, 0]) : [null, null];
+        return {
+          day, country, impressions, productViews, downloads, listDownloads,
+          discoverySource: v?.source ?? null,
+          downloadSource: d?.source ?? null,
+        };
+      });
     });
   } catch {
     // Network errors may include a signed segment URL.
