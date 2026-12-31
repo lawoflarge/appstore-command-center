@@ -2,6 +2,7 @@ import { Nav } from "@/components/glass/Nav";
 import { isCalendarDay } from "@/lib/countFrom";
 import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
 import { Card } from "@/components/glass/Card";
+import { SearchMarkets } from "@/components/insights/SearchMarkets";
 import { WeekdayImpact } from "@/components/insights/WeekdayImpact";
 import { WeeklyCoverage } from "@/components/insights/WeeklyCoverage";
 import { weeklyCoverage } from "@/lib/intelligence/funnel";
@@ -139,6 +140,7 @@ export default async function InsightsPage() {
       )}
 
       <WeekdayImpact insights={insights} />
+      <SearchMarkets insights={insights} />
       {incomplete.length > 0 && <WeeklyCoverage entries={incomplete} />}
 
       {(items.length > 0 || incomplete.length > 0) && allClear.length > 0 && (

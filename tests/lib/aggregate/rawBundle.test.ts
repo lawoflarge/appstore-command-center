@@ -31,6 +31,31 @@ test("the default dashboard includes the first tracked month and sends only char
   expect(raw.ratings["1"]).toEqual([{ day: "2026-03-16", avg: 4, count: 5 }]);
 });
 
+test("chart payloads omit only the two Search country maps and preserve the shared Insights snapshot", async () => {
+  const day = {
+    day: "2026-03-16", impressions: 9, pageViews: 4, downloads: 2,
+    sessions: 1, activeDevices: 1, deletions: 0, crashes: 0,
+    discoveryReported: true, discoveryProcessed: "2026-03-18", downloadsProcessed: "2026-03-17",
+    trafficBySource: { "App Store search": { impressions: 9, pageViews: 4 } },
+    bySource: { "App Store search": 2 }, searchDownloadPages: { list: 1, product: 1, other: 0 },
+  };
+  const pending = { day: "2026-03-17", downloads: 0, downloadsPending: true };
+  const stored = [
+    { ...day, searchDiscoveryByCountry: { US: { impressions: 9, pageViews: 4, productViews: 3 } },
+      searchDownloadsByCountry: { US: 2 } },
+    { ...pending, searchDiscoveryByCountry: null, searchDownloadsByCountry: null },
+  ];
+  const original = structuredClone(stored);
+  const store = makeStore({
+    get: async () => null, put: async () => {},
+    snapshot: async () => new Map([["data/1/analytics/2026-03.json", stored]]),
+  }, { cacheReads: true });
+
+  const raw = await loadRawBundle(store, ["1"], "2026-03-18");
+  expect(raw.analytics["1"]).toStrictEqual([day, pending]);
+  expect(stored).toStrictEqual(original);
+});
+
 test("the dashboard keeps a confirmed sales zero separate from an unverified placeholder", async () => {
   const sale = { total: 0, redownloads: 0, byCountry: {}, proceedsUsd: 0 };
   const store = makeStore({

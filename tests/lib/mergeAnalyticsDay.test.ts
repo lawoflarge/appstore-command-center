@@ -1,10 +1,55 @@
 import { test, expect } from "vitest";
 import { mergeAnalyticsDay } from "@/lib/orchestrator";
+import { reportedSearchDownloads, reportedSearchMarkets } from "@/lib/sources/analytics";
 
 const day = (over: Record<string, unknown> = {}) => ({
   day: "2026-06-02", impressions: 0, pageViews: 0, downloads: 0,
   sessions: 0, activeDevices: 0, deletions: 0, crashes: 0, bySource: {}, ...over,
 }) as any;
+
+const counts = { impressions: 15, pageViews: 4, productViews: 3 };
+const split = { list: 1, product: 1, other: 0 };
+const snapshot = day({
+  impressions: 15, pageViews: 4, discoveryReported: true, discoveryProcessed: "2026-06-04",
+  trafficBySource: { "App Store search": { impressions: 15, pageViews: 4 } },
+  downloads: 2, bySource: { "App Store search": 2 }, searchDownloadPages: split, downloadsProcessed: "2026-06-05",
+});
+const countries = { ...snapshot, searchDiscoveryByCountry: { US: counts }, searchDownloadsByCountry: { US: 2 } };
+
+test("legacy rows upgrade on the same delivery, while a disputed country split stays unknown on replay", () => {
+  const different = { ...snapshot, searchDiscoveryByCountry: { US: { ...counts, productViews: 2 } },
+    searchDownloadsByCountry: { DE: 2 } };
+  for (const [a, b] of [[countries, different], [different, countries]]) {
+    expect(mergeAnalyticsDay(a, snapshot)).toMatchObject(a);
+    expect(mergeAnalyticsDay(snapshot, a)).toMatchObject(a);
+    const disputed = JSON.parse(JSON.stringify(mergeAnalyticsDay(a, b)));
+    expect(disputed).toMatchObject({ ...snapshot, searchDiscoveryByCountry: null, searchDownloadsByCountry: null });
+    for (const row of [mergeAnalyticsDay(a, disputed), mergeAnalyticsDay(disputed, b), mergeAnalyticsDay(disputed, snapshot)]) {
+      expect(reportedSearchMarkets(row)).toBeUndefined();
+      expect(reportedSearchDownloads(row)).toBeUndefined();
+    }
+    const later = { ...a, discoveryProcessed: "2026-06-06", downloadsProcessed: "2026-06-07" };
+    expect(mergeAnalyticsDay(disputed, later)).toMatchObject(later);
+    expect(mergeAnalyticsDay(later, disputed)).toMatchObject(later);
+  }
+});
+
+test("country merges are independent across reports and from the Search download page split", () => {
+  const mixed = { ...countries, searchDiscoveryByCountry: { DE: counts }, searchDownloadsByCountry: { DE: 2 },
+    discoveryProcessed: "2026-06-03", downloadsProcessed: "2026-06-07" };
+  for (const row of [mergeAnalyticsDay(mixed, countries), mergeAnalyticsDay(countries, mixed)]) {
+    expect(reportedSearchMarkets(row)).toEqual({ US: counts });
+    expect(reportedSearchDownloads(row)).toEqual({ DE: 2 });
+  }
+  const changed = { ...countries, searchDownloadPages: { list: 0, product: 2, other: 0 }, searchDiscoveryByCountry: { DE: counts } };
+  const tied = mergeAnalyticsDay(countries, changed);
+  expect(tied.searchDownloadPages).toBeUndefined();
+  expect(tied.searchDiscoveryByCountry).toBeNull();
+  expect(reportedSearchDownloads(tied)).toEqual({ US: 2 });
+  const laterLegacy = { ...snapshot, discoveryProcessed: "2026-06-07", downloadsProcessed: "2026-06-07" };
+  expect(mergeAnalyticsDay(countries, laterLegacy).searchDiscoveryByCountry).toBeUndefined();
+  expect(mergeAnalyticsDay(laterLegacy, countries).searchDownloadsByCountry).toBeUndefined();
+});
 
 test("older successes after a skipped report cannot replace a newer download snapshot", () => {
   const recent = day({

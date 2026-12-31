@@ -6,6 +6,7 @@ import { weekdayImpact } from "@/lib/intelligence/weekday-impact";
 import { sourceNote } from "@/lib/intelligence/alert-context";
 import { diagnoseFunnel, funnelWeeks } from "@/lib/intelligence/funnel";
 import type { Insights } from "@/lib/intelligence/engine";
+import type { SearchMarkets } from "@/lib/intelligence/search-markets";
 import type { AnalyticsDay } from "@/lib/store/paths";
 
 const snapshot = "2026-07-07";
@@ -133,14 +134,14 @@ function searchRows() {
     };
   });
 }
-function readSnapshot(rows: AnalyticsDay[], saved = rows) {
+function readSnapshot(rows: AnalyticsDay[], saved = rows, searchMarkets?: SearchMarkets) {
   const { funnelToday, funnelBaseline, weekdayPairs } = funnelWeeks(saved, snapshot);
   const funnel = diagnoseFunnel(funnelToday, funnelBaseline, "2026-07-04");
   const data = { generatedAt: snapshot, apps: { "12": {
     name: "Example", opportunities: [], forecast: { soFar: 42, projected: 60 },
     anomaly: { appId: "12", day: "2026-07-04", value: 2, baseline: 1, metric: "downloads",
       direction: "spike", z: 4, nearRelease: false, cause: "No release nearby" },
-    funnel, weekdayPairs,
+    funnel, weekdayPairs, searchMarkets,
   } } };
   const reader = { readJson: async <T>(key: string, fallback: T) =>
     (key === "data/insights.json" ? data : key.includes("/analytics/") ? rows : fallback) as T };
@@ -298,7 +299,12 @@ test("a revised source split suppresses a contradicted visibility alert", async 
       trafficBySource: { "App Store search": { impressions: n * 25, pageViews: n * 5 } } };
   });
   const corrected = rows.map(r => ({ ...r, bySource: { "Web referrer": r.downloads } }));
-  expect((await snapshotFor(corrected, rows)).some(t => t.kind === "search_visibility")).toBe(false);
+  const result = await readSnapshot(corrected, rows, {
+    through: "2026-07-04", downloadsComplete: true,
+    rows: [{ country: "US", impressions: [700, 350], views: [140, 70], downloads: [28, 14] }],
+  });
+  expect(buildActionItems(result).some(t => t.kind === "search_visibility")).toBe(false);
+  expect(result.apps["12"].searchMarkets).toBeUndefined();
   rows[12].discoveryProcessed = "2026-07-08";
   expect((await snapshotFor(rows)).some(t => t.kind === "search_visibility")).toBe(false);
 });
@@ -326,4 +332,26 @@ test("a later delivery cannot replace the saved weekday breakdown", async () => 
   const result = await readSnapshot(revised, prior);
   expect(buildActionItems(result)[0].detail).not.toContain("Search 28 → 12");
   expect(weekdayImpact(result)?.search).toEqual({ prior: 28, current: 14 });
+});
+
+test("a matching refresh replaces Search markets with the same delivery, even if a split disappears", async () => {
+  const saved: SearchMarkets = {
+    through: "2026-07-04", downloadsComplete: true,
+    rows: [{ country: "US", impressions: [665, 1330], views: [7, 7], downloads: [28, 14] }],
+  };
+  const rows: AnalyticsDay[] = searchRows().map(r => ({
+    ...r, discoveryProcessed: r.day, discoveryReported: true,
+    searchDiscoveryByCountry: { DE: { ...r.trafficBySource!["App Store search"], productViews: 2 } },
+    searchDownloadsByCountry: { DE: r.downloads },
+  }));
+  const read = async () => (await readSnapshot(rows, searchRows(), saved)).apps["12"].searchMarkets;
+  expect((await read())?.rows).toEqual([
+    { country: "DE", impressions: [665, 1330], views: [14, 14], downloads: [28, 14] },
+  ]);
+  rows[0].searchDownloadsByCountry = null;
+  expect(await read()).toMatchObject({ downloadsComplete: false, rows: [{ country: "DE" }] });
+  rows[1].searchDiscoveryByCountry = null;
+  expect(await read()).toBeUndefined();
+  rows[2].discoveryProcessed = addDays(snapshot, 1);
+  expect(await read()).toEqual(saved);
 });

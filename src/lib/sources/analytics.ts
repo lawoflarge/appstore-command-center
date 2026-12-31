@@ -8,6 +8,8 @@ const SOURCE_TYPES = new Set([
   "App Store search", "App Store browse", "App referrer", "Web referrer",
   "Institutional purchase", "Unavailable",
 ]);
+const SEARCH = "App Store search";
+const COUNTRY = /^[A-Z]{2}$/;
 
 export function sourceTotals(week: Pick<AnalyticsDay, "downloads" | "downloadsPending" | "bySource">[]) {
   const sources = new Map<string, number>();
@@ -38,7 +40,58 @@ export function reconciledSearchPages(row: Pick<AnalyticsDay,
 }
 
 type DownloadFields = Pick<AnalyticsDay,
-  "downloads" | "bySource" | "downloadsPending" | "downloadsProcessed" | "searchDownloadPages">;
+  "downloads" | "bySource" | "downloadsPending" | "downloadsProcessed" | "searchDownloadPages" | "searchDownloadsByCountry">;
+
+// Missing countries mean zero only when every Search event is accounted for.
+// In particular, a Discovery-only day also starts with zero downloads.
+export function reportedSearchDownloads(row: AnalyticsDay) {
+  const sources = sourceTotals([row]);
+  if (!sources || (!row.downloads && (!isCalendarDay(row.downloadsProcessed) || row.downloadsProcessed < row.day))) return;
+  const { searchDownloadsByCountry: countries = {} } = row;
+  if (!countries || typeof countries !== "object" || Array.isArray(countries)) return;
+  let total = 0;
+  for (const [country, n] of Object.entries(countries)) {
+    if (!COUNTRY.test(country) || !Number.isSafeInteger(n) || n < 0) return;
+    total += n;
+  }
+  if (total === (sources.get(SEARCH) ?? 0)) return countries;
+}
+
+export function reportedSearchMarkets(row: AnalyticsDay) {
+  const sources = reportedTraffic(row);
+  if (!sources) return;
+  const { searchDiscoveryByCountry: countries = {} } = row;
+  if (!countries || typeof countries !== "object" || Array.isArray(countries)) return;
+  let impressions = 0, pageViews = 0;
+  for (const [country, v] of Object.entries(countries)) {
+    if (!COUNTRY.test(country) || !v || Object.keys(v).length !== 3 ||
+        ![v.impressions, v.pageViews, v.productViews].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        v.productViews > v.pageViews) return;
+    impressions += v.impressions;
+    pageViews += v.pageViews;
+  }
+  const search = sources[SEARCH];
+  if (impressions === (search?.impressions ?? 0) && pageViews === (search?.pageViews ?? 0)) return countries;
+}
+
+// Keep zero-only dates and legacy rows sparse. A disputed partition must
+// survive serialization so replaying the same processing date cannot heal it.
+function downloadCountries(row: AnalyticsDay) {
+  return row.searchDownloadsByCountry === undefined ? undefined : reportedSearchDownloads(row) ?? null;
+}
+
+function discoveryCountries(row: AnalyticsDay) {
+  return row.searchDiscoveryByCountry === undefined ? undefined : reportedSearchMarkets(row) ?? null;
+}
+
+function tiedCountries<T>(
+  a: Record<string, T> | null | undefined, b: Record<string, T> | null | undefined, equal: (x: T, y: T) => boolean,
+) {
+  if (a === null || b === null) return null;
+  if (!a || !b) return a ?? b;
+  return Object.keys(a).length === Object.keys(b).length &&
+    Object.entries(a).every(([k, v]) => k in b && equal(v, b[k])) ? a : null;
+}
 
 // Use the same winner within a batch and across refreshes. An update-only
 // delivery can age out an earlier positive. A failed fetch can leave only an
@@ -50,6 +103,7 @@ export function mergeDownloads(prev: AnalyticsDay, inc: AnalyticsDay, today = be
   const tie = Boolean(a) && a === b;
   const pending = (downloadsProcessed: string): DownloadFields => ({
     downloads: 0, bySource: {}, downloadsPending: true, downloadsProcessed, searchDownloadPages: undefined,
+    searchDownloadsByCountry: undefined,
   });
   // Only a newer positive can resolve a dated conflict between positives.
   // An update-only row may simply mean the first downloads aged out.
@@ -63,13 +117,15 @@ export function mergeDownloads(prev: AnalyticsDay, inc: AnalyticsDay, today = be
     downloads: winner.downloads, bySource: winner.bySource,
     downloadsPending: inc.downloadsPending && prev.downloadsPending,
     downloadsProcessed: date(winner) || undefined, searchDownloadPages: reconciledSearchPages(winner),
+    searchDownloadsByCountry: downloadCountries(winner),
   };
   if (!tie || !sameKind) return fields;
   // Tied deliveries have no relative order. Keep only the levels that agree.
   if (prev.downloads !== inc.downloads) return pending(a);
   const left = sourceTotals([prev]), right = sourceTotals([inc]);
   if (!left || !right || [...SOURCE_TYPES].some(k => (left.get(k) ?? 0) !== (right.get(k) ?? 0)))
-    return { ...fields, bySource: {}, searchDownloadPages: undefined };
+    return { ...fields, bySource: {}, searchDownloadPages: undefined, searchDownloadsByCountry: undefined };
+  fields.searchDownloadsByCountry = tiedCountries(downloadCountries(prev), downloadCountries(inc), (x, y) => x === y);
   const p = reconciledSearchPages(prev), q = reconciledSearchPages(inc);
   if (!p || !q || p.list !== q.list || p.product !== q.product || p.other !== q.other)
     fields.searchDownloadPages = undefined;
@@ -121,14 +177,16 @@ export function mergeDiscovery(prev: AnalyticsDay, inc: AnalyticsDay, today = be
   if (valid && a && a === b && priorEvidence && incomingEvidence) {
     if (prev.impressions !== inc.impressions || prev.pageViews !== inc.pageViews) {
       return { impressions: 0, pageViews: 0, discoveryReported: undefined, discoveryProcessed: a,
-        trafficBySource: undefined };
+        trafficBySource: undefined, searchDiscoveryByCountry: undefined };
     }
     // Keep an agreed pair without a source breakdown when only the sources
     // conflict. A replay of either tied delivery must not restore the split.
     const agree = [...SOURCE_TYPES].every(k => left?.[k]?.impressions === right?.[k]?.impressions &&
       left?.[k]?.pageViews === right?.[k]?.pageViews);
     return { impressions: prev.impressions, pageViews: prev.pageViews, discoveryReported: prev.discoveryReported,
-      discoveryProcessed: a, trafficBySource: agree ? left : undefined };
+      discoveryProcessed: a, trafficBySource: agree ? left : undefined,
+      searchDiscoveryByCountry: agree ? tiedCountries(discoveryCountries(prev), discoveryCountries(inc), (x, y) =>
+        x.impressions === y.impressions && x.pageViews === y.pageViews && x.productViews === y.productViews) : undefined };
   }
   // An all-zero delivery can be an age-out. A legacy row without a report
   // marker cannot substantiate a downward revision of either counter to zero.
@@ -139,6 +197,7 @@ export function mergeDiscovery(prev: AnalyticsDay, inc: AnalyticsDay, today = be
     impressions: winner.impressions, pageViews: winner.pageViews,
     discoveryReported: winner.discoveryReported, discoveryProcessed: (replace ? b : a) || undefined,
     trafficBySource: replace ? right : left,
+    searchDiscoveryByCountry: discoveryCountries(winner),
   };
 }
 
@@ -146,6 +205,8 @@ export function mergeDiscovery(prev: AnalyticsDay, inc: AnalyticsDay, today = be
 // Downloads report. Apply the same rule to a day merged across refreshes.
 export function guardDisputedDay(row: AnalyticsDay) {
   if (!row.downloadsProcessed && !row.downloads) row.downloadsPending = true;
+  if (row.searchDiscoveryByCountry === undefined) delete row.searchDiscoveryByCountry;
+  if (row.searchDownloadsByCountry === undefined) delete row.searchDownloadsByCountry;
   return row;
 }
 
@@ -153,6 +214,8 @@ function reconcileDays(rows: Record<string, AnalyticsDay>) {
   for (const row of Object.values(rows)) {
     if (!reconciledTraffic(row)) delete row.trafficBySource;
     if (!reconciledSearchPages(row)) delete row.searchDownloadPages;
+    if (row.searchDiscoveryByCountry !== undefined) row.searchDiscoveryByCountry = discoveryCountries(row);
+    if (row.searchDownloadsByCountry !== undefined) row.searchDownloadsByCountry = downloadCountries(row);
   }
   return rows;
 }
@@ -237,6 +300,7 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[], appId?: string
 function mergeDayInto(acc: Record<string, AnalyticsDay>, d: AnalyticsDay): void {
   const t = (acc[d.day] ??= emptyDay(d.day));
   if (d.discoveryReported) t.discoveryReported = true;
+  if (d.searchDiscoveryByCountry !== undefined) t.searchDiscoveryByCountry = d.searchDiscoveryByCountry;
   t.impressions += d.impressions;
   t.pageViews += d.pageViews;
   for (const [source, counts] of Object.entries(d.trafficBySource ?? {})) {
@@ -282,6 +346,7 @@ function mergeChunkInto(
   const iEvent = idx("Event");
   const iSource = idx("Source Type");
   const iPage = idx("Page Type");
+  const iCountry = idx("Territory");
   const kind = report ?? (iDownloadType >= 0 ? DOWNLOADS : iEvent >= 0 ? DISCOVERY : undefined);
   if (kind !== DOWNLOADS && kind !== DISCOVERY) return;
   const days = kind === DOWNLOADS ? downloads : traffic;
@@ -325,14 +390,30 @@ function mergeChunkInto(
     d[metric] += n;
     const source = cells[iSource]?.trim();
     if (!SOURCE_TYPES.has(source)) continue;
+    const page = cells[iPage]?.trim();
     if (metric === "downloads") {
       d.bySource[source] = (d.bySource[source] ?? 0) + n;
-      const page = cells[iPage]?.trim();
-      if (source === "App Store search" && page && d.searchDownloadPages) {
+      if (source === SEARCH && page && d.searchDownloadPages) {
         const key = page === "No page" ? "list" : page === "Product page" ? "product" : "other";
         d.searchDownloadPages[key] += n;
       }
     } else trafficBucket(d, source)[metric] += n;
+    if (source !== SEARCH || iCountry < 0) continue;
+    const country = cells[iCountry];
+    if (metric === "downloads") {
+      if (!COUNTRY.test(country)) d.searchDownloadsByCountry = null;
+      else if (d.searchDownloadsByCountry !== null) {
+        const totals = d.searchDownloadsByCountry ??= {};
+        totals[country] = (totals[country] ?? 0) + n;
+      }
+    } else if (!COUNTRY.test(country) || (metric === "pageViews" && !page)) {
+      d.searchDiscoveryByCountry = null;
+    } else if (d.searchDiscoveryByCountry !== null) {
+      const totals = d.searchDiscoveryByCountry ??= {};
+      const bucket = totals[country] ??= { impressions: 0, pageViews: 0, productViews: 0 };
+      bucket[metric] += n;
+      if (metric === "pageViews" && page === "Product page") bucket.productViews += n;
+    }
   }
 }
 
