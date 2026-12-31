@@ -4,8 +4,9 @@ import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/so
 import { analyticsPath, ratingsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import { releaseContext } from "./anomaly";
+import { priorWeekdays } from "./baseline";
 import type { AppInsight } from "./engine";
-import { deliveredBy, diagnoseFunnel, funnelThrough, funnelWeeks, pendingFunnel, weeklyCoverage, type NextCheck } from "./funnel";
+import { deliveredBy, diagnoseFunnel, funnelThrough, funnelWeeks, hasDiscoveryCoverage, pendingFunnel, reportedDownloads, weeklyCoverage, type NextCheck } from "./funnel";
 
 const channels = [
   ["App referrer", "App referrals"], ["App Store search", "Search"],
@@ -108,17 +109,44 @@ export function sourceNote(rows: AnalyticsDay[], snapshotDay: string, saved: App
   return sourceEvidence(rows, snapshotDay, saved)?.text;
 }
 
-function dailySources(rows: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>, snapshotDay: string) {
+function dailySources(rows: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>, snapshotDay: string, complete: boolean) {
   const match = rows.filter(r => r.day === alert.day);
   if (alert.metric !== "downloads" || match.length !== 1 || match[0].downloads !== alert.value) return;
-  if (!deliveredBy(match[0].day, match[0].downloadsProcessed, snapshotDay)) return;
+  const row = match[0];
+  if (!reportedDownloads(row, snapshotDay)) return;
+  const text: string[] = [];
   const sources = sourceTotals(match);
-  if (!sources || alert.value === 0) return;
-  const parts = channels.flatMap(([name, label]) => {
-    const n = sources.get(name);
-    return n ? [`${label} ${format(n)}`] : [];
-  });
-  return parts.length ? "First downloads by source · " + parts.join(" · ") + "." : undefined;
+  if (sources) {
+    // Match the exact weekday cohort used to compute this alert. A later
+    // batch may have backfilled an older day without changing today's value.
+    const prior = priorWeekdays(rows, alert.day).filter(r => reportedDownloads(r, snapshotDay));
+    const total = prior.reduce((sum, r) => sum + r.downloads, 0);
+    const previous = complete && prior.length >= 3 && prior.length === alert.weekdayCount &&
+      new Set(prior.map(r => r.day)).size === prior.length &&
+      Number.isSafeInteger(total) && total / prior.length === alert.baseline
+      ? sourceTotals(prior) : undefined;
+    const parts = channels.flatMap(([name, label]) => {
+      const current = sources.get(name) ?? 0, before = previous?.get(name) ?? 0;
+      if (!current && !before) return [];
+      const prefix = previous ? (before / prior.length).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " → " : "";
+      return [`${label} ${prefix}${format(current)}`];
+    });
+    if (parts.length) text.push((previous ? "Weekday average → alert day" : "First downloads by source") +
+      " · " + parts.join(" · ") + ".");
+    const pages = reconciledSearchPages(row);
+    if (pages && (sources.get("App Store search") ?? 0) > 0) {
+      text.push(`Search first downloads · Results list ${format(pages.list)} · Product page ${format(pages.product)}` +
+        (pages.other ? ` · Other ${format(pages.other)}.` : "."));
+    }
+  }
+  if (hasDiscoveryCoverage(row) && deliveredBy(row.day, row.discoveryProcessed, snapshotDay) &&
+      [row.impressions, row.pageViews].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    text.push(`${format(row.impressions)} ${row.impressions === 1 ? "impression" : "impressions"} · ` +
+      `${format(row.pageViews)} ${row.pageViews === 1 ? "page view" : "page views"} across all pages.`);
+  } else {
+    text.push("Discovery data pending or unavailable.");
+  }
+  return text.join(" ");
 }
 
 type Reader = Pick<Store, "readJson">;
@@ -128,15 +156,13 @@ type Reader = Pick<Store, "readJson">;
 export async function addAlertContext(store: Reader, id: string, day: string, insight: AppInsight) {
   if (!isCalendarDay(day) || !/^\d+$/.test(id)) return;
   const months = [...new Set([day.slice(0, 7), addDays(day, -16).slice(0, 7)])];
-  async function rows<T extends { day: string }>(path: (appId: string, day: string) => string) {
-    const files = await Promise.all(months.map(async month => {
-      const file = await store.readJson<T[]>(path(id, month + "-01"), []);
-      return rowsInMonth(file, month).filter(r => isCalendarDay(r?.day));
-    }));
-    return files.flat().filter(r => r.day <= day && (!insight.countFrom || r.day >= insight.countFrom));
+  async function rows<T extends { day: string }>(path: (appId: string, day: string) => string, month: string) {
+    const file = await store.readJson<T[]>(path(id, month + "-01"), []);
+    return rowsInMonth(file, month).filter(r => isCalendarDay(r?.day) && r.day <= day &&
+      (!insight.countFrom || r.day >= insight.countFrom));
   }
   if (insight.anomaly?.cause) {
-    const ratings = await rows<RatingPoint>(ratingsPath).catch(() => []);
+    const ratings = (await Promise.all(months.map(m => rows<RatingPoint>(ratingsPath, m).catch(() => [])))).flat();
     const releases = ratings.flatMap(r =>
       r.release && isCalendarDay(r.release.date) && r.release.date <= r.day
         ? [r.release] : []);
@@ -145,8 +171,15 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
   }
   const funnel = insight.funnel.comparison && insight.funnel.leak !== "none";
   if (!funnel && !insight.anomaly) return;
-  const analytics = await rows<AnalyticsDay>(analyticsPath).catch(() => []);
-  if (insight.anomaly) insight.dailySources = dailySources(analytics, insight.anomaly, day);
+  // Anomaly baselines use the current and previous month, including on the
+  // last day of the month when the two-week funnel needs only one file.
+  const month = day.slice(0, 7);
+  const history = insight.anomaly ? [addDays(month + "-01", -1).slice(0, 7), month] : months;
+  const files = await Promise.all(history.map(m => rows<AnalyticsDay>(analyticsPath, m).catch(() => undefined)));
+  // A missing history file disables averages without losing a verified alert
+  // day or an independently complete two-week funnel in the other month.
+  const analytics = files.flatMap(file => file ?? []);
+  if (insight.anomaly) insight.dailySources = dailySources(analytics, insight.anomaly, day, files.every(Boolean));
   if (funnel) {
     const note = sourceEvidence(analytics, day, insight.funnel);
     if (note) insight.funnel = {
