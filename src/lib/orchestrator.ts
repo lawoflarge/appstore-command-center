@@ -12,6 +12,7 @@ import { mergeReviews } from "@/lib/sources/reviews";
 import { guardDisputedDay, mergeDownloads, mergeDiscovery } from "@/lib/sources/analytics";
 import { funnelWeeks, reportedDownloads } from "@/lib/intelligence/funnel";
 import { compareSearchMarkets } from "@/lib/intelligence/search-markets";
+import { previousMonth } from "@/lib/intelligence/previous-month";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
 
@@ -79,7 +80,7 @@ async function buildIntelInputsFromStore(
         input.anomalyHistory = history ? downloadPoints(history, day) : null;
       }
     }
-    return { ...input, countFrom: from };
+    return { ...input, countFrom: from, previousMonth: previousMonth(analytics, day, from) };
   }));
 }
 

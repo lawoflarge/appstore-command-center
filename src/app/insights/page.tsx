@@ -3,6 +3,7 @@ import { isCalendarDay } from "@/lib/countFrom";
 import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
 import { Card } from "@/components/glass/Card";
 import { SearchMarkets } from "@/components/insights/SearchMarkets";
+import { PreviousMonth } from "@/components/insights/PreviousMonth";
 import { WeekdayImpact } from "@/components/insights/WeekdayImpact";
 import { WeeklyCoverage } from "@/components/insights/WeeklyCoverage";
 import { weeklyCoverage } from "@/lib/intelligence/funnel";
@@ -120,6 +121,8 @@ export default async function InsightsPage() {
         </Card>
       </div>
 
+      <PreviousMonth entries={entries} day={day} />
+
       {SECTIONS.map(({ tier, heading }) => {
         const tierItems = byTier(tier);
         if (tierItems.length === 0) return null;
@@ -154,6 +157,7 @@ export default async function InsightsPage() {
             {summary.dates}. The forecast includes counts for{" "}
             {number(summary.days)} of {number(summary.eligible)} eligible {summary.eligible === 1 ? "app-day" : "app-days"}{" "}
             through each app’s latest report.
+            {partial > 0 && " The estimate covers days after each app’s last report. It leaves earlier gaps unfilled."}
           </p>}
           <div className="grid gap-2">
             {entries.map(([id, a]) => (

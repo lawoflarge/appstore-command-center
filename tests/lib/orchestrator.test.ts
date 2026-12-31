@@ -254,6 +254,10 @@ test("the Berlin new year alone cannot trigger a download drop for December 30",
     expect(paths.filter(p => p.endsWith("2026-11.json"))).toHaveLength(1);
     expect(paths).toHaveLength(day === "2026-12-31" ? 2 : 3);
   }
+  expect(store.fs.get("data/insights.json").apps["1"].previousMonth).toMatchObject({
+    end: "2026-12-31", through: "2026-12-30", downloads: 41, reported: 5, days: 31,
+    sources: { search: 41, browse: 0, app: 0, web: 0, other: 0 },
+  });
   expect(store.fs.get("data/insights.json").apps["1"].forecast).toMatchObject({
     soFar: 0, reportedThrough: null, reportedDays: 0,
   });

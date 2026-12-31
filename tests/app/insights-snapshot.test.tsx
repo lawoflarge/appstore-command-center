@@ -142,3 +142,37 @@ it("does not add coverage across months or display a negative estimate", async (
   render(await InsightsPage());
   expect(screen.queryByText(/eligible app-days|reported \+|reported ·/)).toBeNull();
 });
+
+it("retains the last calendar month during the January reporting delay and filters hidden apps", async () => {
+  const snapshot = await runIntelligence({
+    day: "2027-01-01", apps: [app("1", "2026-12-30", 40), app("2", "2026-12-31", 60), app("3", "2026-12-31", 0)],
+  });
+  for (const [id, insight] of Object.entries(snapshot.apps)) {
+    const downloads = id === "1" ? 40 : id === "2" ? 60 : 0;
+    insight.previousMonth = {
+      end: "2026-12-31", through: id === "1" ? "2026-12-30" : "2026-12-31", downloads, reported: 1, days: 31,
+      sources: { search: downloads, browse: 0, app: 0, web: 0, other: 0 },
+    };
+  }
+  config.apps = { "2": { hidden: true } };
+  readJson.mockResolvedValue(snapshot);
+  render(await InsightsPage());
+  expect(screen.getByText("Awaiting reports")).toBeTruthy();
+  const previous = screen.getByText(/December 2026 · 40 first downloads reported/).closest("details")!;
+  expect(previous.textContent).toContain("2 of 62");
+  expect(previous.textContent).toContain("Search 40");
+  expect(previous.textContent).toContain("App 3");
+  expect(previous.textContent).not.toContain("App 2");
+  expect(previous.textContent).not.toContain("projected");
+});
+
+it("hides stale previous-month figures and preserves the current forecast", async () => {
+  const snapshot = await runIntelligence({ day: "2027-01-05", apps: [app("1", "2027-01-04", 5)] });
+  snapshot.apps["1"].previousMonth = {
+    end: "2026-11-30", through: "2026-11-30", downloads: 999, days: 30, reported: 1, sources: null,
+  };
+  readJson.mockResolvedValue(snapshot);
+  render(await InsightsPage());
+  expect(screen.queryByText(/first downloads reported/)).toBeNull();
+  expect(screen.getByText(/5 reported · 39 projected/)).toBeTruthy();
+});
