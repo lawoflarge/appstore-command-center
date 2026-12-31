@@ -305,6 +305,9 @@ test("a revised source split suppresses a contradicted visibility alert", async 
   });
   expect(buildActionItems(result).some(t => t.kind === "search_visibility")).toBe(false);
   expect(result.apps["12"].searchMarkets).toBeUndefined();
+  expect(weekdayImpact(result)).toMatchObject({
+    prior: 28, current: 14, pairs: 7, search: { prior: 0, current: 0 },
+  });
   rows[12].discoveryProcessed = "2026-07-08";
   expect((await snapshotFor(rows)).some(t => t.kind === "search_visibility")).toBe(false);
 });
@@ -354,4 +357,20 @@ test("a matching refresh replaces Search markets with the same delivery, even if
   expect(await read()).toBeUndefined();
   rows[2].discoveryProcessed = addDays(snapshot, 1);
   expect(await read()).toEqual(saved);
+});
+
+test("suppressing an alert for missing Discovery preserves verified first downloads", async () => {
+  const saved = searchRows().map(r => ({
+    ...r, impressions: r.downloads * 25, pageViews: r.downloads * 5,
+    trafficBySource: { "App Store search": { impressions: r.downloads * 25, pageViews: r.downloads * 5 } },
+  }));
+  const withoutTraffic = saved.map((r, i) => i === 4 ? {
+    ...r, impressions: 0, pageViews: 0, discoveryReported: undefined, trafficBySource: undefined,
+  } : r);
+  const original = await readSnapshot(saved);
+  expect(original.apps["12"].funnel.leak).toBe("search_visibility");
+  const latest = await readSnapshot(withoutTraffic, saved);
+  expect(latest.apps["12"].funnel.comparison).toBeUndefined();
+  expect(weekdayImpact(latest)).toEqual(weekdayImpact(original));
+  expect(weekdayImpact(latest)).toMatchObject({ pairs: 7, prior: 28, current: 14 });
 });

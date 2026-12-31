@@ -21,7 +21,8 @@ export function WeekdayImpact({ insights }: { insights: Insights }) {
       </p>
       <p className="text-[var(--ink-2)]">
         {view.apps} of {apps(total)} · {view.pairs} matched {view.pairs === 1 ? "pair" : "pairs"}.
-        Each pair compares the same app seven days apart. Missing dates stay out of both weeks.
+        Each pair compares the same app seven days apart. Missing download dates stay out of both weeks.
+        A traffic report isn’t required.
       </p>
       <div className="num my-2 flex flex-wrap items-baseline gap-x-6 gap-y-1">
         <p className="text-lg font-semibold">{counts(view)} <span className="text-sm font-normal">all sources</span></p>

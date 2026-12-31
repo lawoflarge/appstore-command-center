@@ -30,16 +30,21 @@ export function weekdayImpact({ generatedAt, apps }: Insights) {
   const dates = dayRange(addDays(through, -6), through);
   const groups: WeekdayPair[][] = [];
   for (const app of Object.values(apps)) {
-    const state = weeklyCoverage(app.funnel);
-    if (state === "waiting") continue;
-    const c = app.funnel.comparison, rows = app.weekdayPairs;
+    const waiting = weeklyCoverage(app.funnel) === "waiting";
+    if (app.downloadWindow && app.funnel.comparison) return;
+    if (waiting && !app.downloadWindow) {
+      if (app.weekdayPairs?.length) return;
+      continue;
+    }
+    const c = waiting ? app.downloadWindow : app.funnel.comparison, rows = app.weekdayPairs;
     if (!c?.coverage || c.through !== through || !Array.isArray(rows) || rows.length > 7 ||
-        rows.some(r => !r || !dates.includes(r.day) || !valid(r.prior) || !valid(r.current)) ||
+        rows.some(r => !r || !dates.includes(r.day) ||
+          (app.countFrom && addDays(r.day, -7) < app.countFrom) || !valid(r.prior) || !valid(r.current)) ||
         new Set(rows.map(r => r.day)).size !== rows.length) return;
     const { prior, current } = c.coverage;
     if (!valid(prior) || !valid(current) || prior > 7 || current > 7 ||
         rows.length < prior + current - 7 || rows.length > Math.min(prior, current)) return;
-    const expected = state === "complete"
+    const expected = prior === 7 && current === 7
       ? { days: 7, prior: c.baselineDownloads, current: c.downloads } : c.matched;
     const observed = counts(rows);
     if (!valid(c.baselineDownloads) || !valid(c.downloads) ||

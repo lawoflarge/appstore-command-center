@@ -1,5 +1,5 @@
 import { detectAnomalies, type Anomaly } from "./anomaly";
-import { diagnoseFunnel, funnelThrough, type FunnelStage, type FunnelDiagnosis, type WeekdayPair } from "./funnel";
+import { diagnoseFunnel, funnelThrough, type FunnelStage, type FunnelDiagnosis, type DownloadWindow, type WeekdayPair } from "./funnel";
 import { keywordOpportunities, type Opportunity } from "./keywords";
 import { forecastMonth, type Forecast } from "./forecast";
 import type { ReportedMonth } from "./previous-month";
@@ -14,6 +14,7 @@ export interface AppInput {
   previousMonth?: ReportedMonth | null;
   /** One earlier month when the download report lags. Null means the read failed. */
   anomalyHistory?: Point[] | null;
+  downloadWindow?: DownloadWindow;
   weekdayPairs?: WeekdayPair[];
   searchMarkets?: SearchMarkets;
   funnelToday: FunnelStage | null; funnelBaseline: FunnelStage | null;
@@ -26,6 +27,7 @@ export interface AppInsight {
   anomaly: Anomaly | null;
   /** Added only after the alert date and count reconcile with stored analytics. */
   dailySources?: string;
+  downloadWindow?: DownloadWindow;
   weekdayPairs?: WeekdayPair[];
   searchMarkets?: SearchMarkets;
   funnel: FunnelDiagnosis;
@@ -53,6 +55,7 @@ export async function runIntelligence(input: {
         appId: a.appId, metric: "downloads", series, day: reportedDay, releases: a.releases,
       }),
       weekdayPairs: a.weekdayPairs,
+      downloadWindow: a.downloadWindow,
       previousMonth: a.previousMonth,
       searchMarkets: a.searchMarkets,
       funnel: diagnoseFunnel(a.funnelToday, a.funnelBaseline, funnelThrough(input.day)),

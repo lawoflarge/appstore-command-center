@@ -139,17 +139,49 @@ function matchedDownloads(prior: FunnelDay[], current: FunnelDay[]): MatchedDown
   return matched;
 }
 
-export function funnelWeeks(rows: FunnelDay[], day: string) {
+/** Download evidence when the separate two-week Discovery window is incomplete. */
+export type DownloadWindow = Pick<NonNullable<FunnelDiagnosis["comparison"]>,
+  "through" | "downloads" | "baselineDownloads" | "coverage" | "matched">;
+
+export function funnelWeeks(rows: FunnelDay[], day: string): {
+  funnelToday: FunnelStage | null;
+  funnelBaseline: FunnelStage | null;
+  weekdayPairs?: WeekdayPair[];
+  downloadWindow?: DownloadWindow;
+} {
   const end = funnelThrough(day);
   const days = dayRange(addDays(end, -13), end);
   const window = rows.filter(r => r.day >= days[0] && r.day <= end)
     .sort((a, b) => a.day.localeCompare(b.day));
-  // A missing Downloads file leaves usable traffic and an unmatched weekday.
-  // A disputed delivery (dated or positive) still blocks the comparison.
-  if (window.length !== days.length || window.some((r, i) => r.day !== days[i] || !hasDiscoveryCoverage(r) ||
+  const pending = { funnelToday: null, funnelBaseline: null };
+  const calendar = new Map(window.map(row => [row.day, row]));
+  if (calendar.size !== window.length || window.some(r => !days.includes(r.day) ||
       (r.downloadsPending && (r.downloads !== 0 || r.downloadsProcessed !== undefined)) ||
-      !deliveredBy(r.day, r.discoveryProcessed, day) || !deliveredBy(r.day, r.downloadsProcessed, day))) {
-    return { funnelToday: null, funnelBaseline: null };
+      !deliveredBy(r.day, r.downloadsProcessed, day))) return pending;
+
+  // Match by date before checking Discovery. A missing row must never shift
+  // later dates, and a missing traffic file cannot erase two download reports.
+  const earlier: FunnelDay[] = [], later: FunnelDay[] = [];
+  for (let i = 0; i < 7; i++) {
+    const a = calendar.get(days[i]), b = calendar.get(days[i + 7]);
+    if (a && b && reportedDownloads(a, day) && reportedDownloads(b, day)) {
+      earlier.push(a);
+      later.push(b);
+    }
+  }
+  const weekdayPairs = later.map((row, i) => weekdayPair(earlier[i], row));
+  if (window.length !== days.length || window.some(row => !reportedDiscovery(row, day))) {
+    if (!weekdayPairs.length) return pending;
+    const reported = window.filter(r => reportedDownloads(r, day));
+    const prior = reported.filter(r => r.day < days[7]);
+    const current = reported.filter(r => r.day >= days[7]);
+    const total = (rows: FunnelDay[]) => rows.reduce((n, r) => n + r.downloads, 0);
+    const downloadWindow: DownloadWindow = {
+      through: end, baselineDownloads: total(prior), downloads: total(current),
+      coverage: { prior: prior.length, current: current.length },
+      matched: { days: later.length, prior: total(earlier), current: total(later) },
+    };
+    return { ...pending, weekdayPairs, downloadWindow };
   }
   function sum(week: FunnelDay[]): FunnelStage {
     const totals: FunnelStage = week.reduce((t, r) => ({
@@ -172,18 +204,9 @@ export function funnelWeeks(rows: FunnelDay[], day: string) {
   }
   const prior = window.slice(0, 7), current = window.slice(7);
   const funnelToday = sum(current), funnelBaseline = sum(prior);
-  // Only a validated 14-day window can pair the same weekdays. Keep dated
-  // zeros, but never let a missing report create a zero in a matched pair.
-  const earlier: FunnelDay[] = [], later: FunnelDay[] = [];
-  for (const [i, row] of current.entries()) {
-    if (!reportedDownloads(row, day) || !reportedDownloads(prior[i], day)) continue;
-    earlier.push(prior[i]);
-    later.push(row);
-  }
   if (funnelToday.downloadDays !== 7 || funnelBaseline.downloadDays !== 7) {
     funnelToday.matched = matchedDownloads(earlier, later);
   }
-  const weekdayPairs = later.map((row, i) => weekdayPair(earlier[i], row));
   return { funnelToday, funnelBaseline, weekdayPairs };
 }
 
