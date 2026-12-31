@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { berlinDay, berlinTime } from "@/lib/dates";
-import { fold, key } from "@/lib/keyword-lab/engine";
-import { fullLists, topTenOutcome, topTenSummary } from "@/lib/keyword-lab/position-summary";
+import { key } from "@/lib/keyword-lab/engine";
+import { fullLists, matchingPositions, topTenOutcome, topTenSummary } from "@/lib/keyword-lab/position-summary";
 import type { PositionReport } from "@/lib/keyword-lab/release-positions";
 import { exportCSV, Limit, market, message, num, request } from "./common";
 import s from "./lab.module.css";
@@ -103,12 +103,12 @@ function Visibility({ rows }: { rows: Row[] }) {
 
 function Matches({ appId, report }: { appId: string; report: PositionReport }) {
   const [query, search] = useState("");
+  const [exact, setExact] = useState(false);
   const [country, select] = useState("");
   const [status, filter] = useState("");
   const [shown, show] = useState(10);
   const stores = [...new Set(report.rows.map((r) => r.country))].sort();
-  const term = fold(query);
-  const rows = report.rows.filter((r) => (!country || r.country === country) && fold(r.term).includes(term));
+  const rows = matchingPositions(report.rows, country, { term: query, exact });
   function matches(r: Row, value: string) {
     if (value === "tenEntry") return fullLists(r) && topTenOutcome(r) === "Entry";
     if (value === "tenExit") return fullLists(r) && topTenOutcome(r) === "Exit";
@@ -116,6 +116,7 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
   }
   const matching = status ? rows.filter((r) => matches(r, status)) : rows;
   const count = (value: string) => rows.filter((r) => matches(r, value)).length;
+  const compared = count("up") + count("down") + count("same") + count("entered") + count("left");
   return (
     <>
       <div className={s.row}>
@@ -131,6 +132,13 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
           <input type="search" dir="auto" value={query} onChange={(e) => { search(e.target.value); show(10); }} />
         </label>
         <label>
+          Query match
+          <select value={exact ? "exact" : "contains"} onChange={(e) => { setExact(e.target.value === "exact"); show(10); }}>
+            <option value="contains">Contains</option>
+            <option value="exact">Exact phrase</option>
+          </select>
+        </label>
+        <label>
           Position change
           <select value={status} onChange={(e) => { filter(e.target.value); show(10); }}>
             <option value="">All ({num(rows.length)})</option>
@@ -141,6 +149,14 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
           </select>
         </label>
       </div>
+      {rows.length > 0 && (
+        <div className={s.note}>
+          <strong>
+            {num(compared)} of {num(rows.length)} {rows.length === 1 ? "search" : "searches"} with a measurable position
+          </strong>
+          <p>{num(count("up"))} rose · {num(count("down"))} fell · {num(count("same"))} held · {num(count("entered"))} entered · {num(count("left"))} left</p>
+        </div>
+      )}
       <Visibility rows={rows} />
       <div className={s.spread}>
         <p role="status">{matching.length
@@ -181,8 +197,6 @@ function Comparison({ appId, version, baseline, release, days }: Anchor & { days
     </div>
   );
   if (!report) return <p role="status">Loading saved searches…</p>;
-  const count = (status: Row["status"]) => report.rows.filter((r) => r.status === status).length;
-  const compared = count("up") + count("down") + count("same") + count("entered") + count("left");
   return (
     <>
       <div className={s.stack}>
@@ -198,12 +212,6 @@ function Comparison({ appId, version, baseline, release, days }: Anchor & { days
       </div>
       {report.rows.length ? (
         <>
-          <div className={s.note}>
-            <strong>
-              {num(compared)} of {num(report.rows.length)} {report.rows.length === 1 ? "search" : "searches"} with a measurable position across all storefronts
-            </strong>
-            <p>{num(count("up"))} rose · {num(count("down"))} fell · {num(count("same"))} held · {num(count("entered"))} entered · {num(count("left"))} left</p>
-          </div>
           <details className={s.muted}>
             <summary>How to read these positions</summary>
             Each row compares the latest iPhone catalog check on either side of release for the same query and store.

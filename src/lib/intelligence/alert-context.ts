@@ -23,7 +23,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   const start = addDays(through, -13);
   const days = rows.filter(r => r.day >= start && r.day <= through)
     .sort((a, b) => a.day.localeCompare(b.day));
-  const { funnelToday: now, funnelBaseline: prior } = funnelWeeks(days, snapshotDay);
+  const { funnelToday: now, funnelBaseline: prior, weekdayPairs } = funnelWeeks(days, snapshotDay);
   if (!now || !prior || days.some(row =>
     !deliveredBy(row.day, row.downloadsProcessed, snapshotDay) ||
     !deliveredBy(row.day, row.discoveryProcessed, snapshotDay))) return;
@@ -41,7 +41,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   if (now.downloads !== saved.comparison.downloads || prior.downloads !== saved.comparison.baselineDownloads) return;
   // Pre-coverage snapshots may have counted undated zeros as actual losses.
   if (!saved.comparison.coverage && weeklyCoverage(check) === "partial") {
-    return { diagnosis: check, text: "", nextCheck: undefined };
+    return { diagnosis: check, weekdayPairs, text: "", nextCheck: undefined };
   }
   if (check.leak !== saved.leak || (Object.keys(check.rates) as (keyof typeof check.rates)[]).some(k => check.rates[k] !== saved.rates[k])) return;
   if (saved.leak === "search_visibility") {
@@ -122,7 +122,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     nextCheck = { destination: "referrals", recommendation: "Check the last available referral week and look for changes in the referring apps or sites." };
   else if (lead === "Browse")
     nextCheck = { destination: "app", recommendation: "Review Browse traffic and featured placements before changing keywords." };
-  return { diagnosis: check, text: text.join(" "), nextCheck };
+  return { diagnosis: check, weekdayPairs, text: text.join(" "), nextCheck };
 }
 
 export function sourceNote(rows: AnalyticsDay[], snapshotDay: string, saved: AppInsight["funnel"]) {
@@ -202,12 +202,16 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
   if (insight.anomaly) insight.dailySources = dailySources(analytics, insight.anomaly, day, files.every(Boolean));
   if (funnel) {
     const note = sourceEvidence(analytics, day, insight.funnel);
-    if (note) insight.funnel = {
-      ...note.diagnosis,
-      message: [note.diagnosis.message, note.text].filter(Boolean).join(" "),
-      nextCheck: note.nextCheck,
-    };
-    else if (insight.funnel.leak === "search_visibility" && analytics.length) {
+    if (note) {
+      // Apple may revise a source without changing the total. Show the same
+      // validated delivery in the weekly alert and the shared weekday table.
+      insight.weekdayPairs = note.weekdayPairs;
+      insight.funnel = {
+        ...note.diagnosis,
+        message: [note.diagnosis.message, note.text].filter(Boolean).join(" "),
+        nextCheck: note.nextCheck,
+      };
+    } else if (insight.funnel.leak === "search_visibility" && analytics.length) {
       // Only a verified Search breakdown justifies a visibility alert.
       insight.funnel = pendingFunnel();
     }

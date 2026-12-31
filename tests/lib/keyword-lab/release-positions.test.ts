@@ -93,6 +93,28 @@ function checked(term: string, country: string, from: number | null, to: number 
   ];
 }
 
+test("exact phrases count only the normalized query across selected stores before paging", () => {
+  const report = pairs([
+    ...checked("cut list", "US", 43, 32, 60),
+    ...checked("ＣＵＴ   List", "GB", 4, 17),
+    ...checked("plywood cut list", "US", 18, 9),
+    ...checked("panel", "US", 5, 6),
+  ]);
+  const term = " CuT  list ";
+  const contains = positionPage(report, "US", 0, 1, { term });
+  expect(contains.total).toBe(2);
+  expect(contains.topTen.fullLists?.entries).toBe(1);
+  const exact = { term, exact: true };
+  const page = positionPage(report, undefined, 1, 1, exact);
+  expect(page.total).toBe(2);
+  expect(page.counts).toEqual({ down: 1, up: 1 });
+  expect(page.topTen.fullLists).toEqual({ pairs: 2, before: 1, after: 0, entries: 0, exits: 1 });
+  expect(page.rows.map((r) => r.term)).toEqual(["cut list"]);
+  const scoped = positionPage(report, "US", 0, 1, exact);
+  expect(scoped.topTen.fullLists).toEqual({ pairs: 1, before: 0, after: 0, entries: 0, exits: 0 });
+  expect(positionPage(report, "US", 0, 1, { term: "cut", exact: true }).topTen.observed).toBeNull();
+});
+
 test("top ten counts keep short observed lists separate and include absence from both lists", () => {
   const report = pairs([
     ...checked("one", "GB", null, 2, 4),

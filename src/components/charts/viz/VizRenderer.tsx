@@ -12,6 +12,7 @@ const placeholders = {
   pending: ["Waiting for matching traffic and downloads", "Apple has only provided part of the reports for this selection."],
   missing: ["No data yet", "No report is available for this selection. Try another date range."],
   zero: ["All reported values are zero", "Periods without a report are excluded."],
+  partialZero: ["All matched values are zero", "We excluded apps and dates with incomplete reports."],
   unranked: ["No ranked results", "These keyword checks found no matching app in the sampled search results."],
 };
 
@@ -34,6 +35,7 @@ function chartState(d: SeriesData): keyof typeof placeholders | "ready" {
     case "funnel":
       // An empty window produces three synthetic zero stages.
       if (d.stages.some(s => s.value !== 0)) return "ready";
+      if (d.matchedRows) return d.pendingDays ? "partialZero" : "zero";
       return d.pendingDays ? "pending" : "missing";
   }
 }

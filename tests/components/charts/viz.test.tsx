@@ -31,6 +31,34 @@ it("shows a pending state when no day has matching traffic and downloads", () =>
   expect(queryByText("No data yet")).toBeNull();
 });
 
+it("distinguishes confirmed zero funnels from missing or incomplete app reports", () => {
+  const day = "2026-06-25";
+  const row = {
+    day, impressions: 0, pageViews: 0, downloads: 0, sessions: 0, activeDevices: 0, deletions: 0, crashes: 0,
+    bySource: {}, discoveryReported: true as const, discoveryProcessed: day, downloadsProcessed: day,
+  };
+  const raw: RawBundle = {
+    apps: { "1": { name: "Alpha" }, "2": { name: "Beta" } }, reviews: {}, ratings: {}, sales: {},
+    keywords: {}, today: day, analytics: { "1": [{ ...row, day: "2026-06-18" }] },
+  };
+  const chart = () => buildSeries({
+    id: "c", title: "Downloads", metric: "downloads", appIds: "all", viz: "funnel",
+    range: "7d", bucket: "day", breakdown: "none", compare: "none",
+  }, raw);
+  const ui = render(<VizRenderer data={chart()} />);
+  expect(ui.getByText("No data yet")).not.toBeNull();
+  raw.analytics["1"].push({ ...row, downloadsProcessed: "2026-06-26" });
+  ui.rerender(<VizRenderer data={chart()} />);
+  expect(ui.getByText("Waiting for matching traffic and downloads")).not.toBeNull();
+  raw.analytics["1"] = [row];
+  ui.rerender(<VizRenderer data={chart()} />);
+  expect(ui.getByText("All reported values are zero")).not.toBeNull();
+  raw.analytics["2"] = [{ ...row, impressions: 10, downloadsPending: true }];
+  ui.rerender(<VizRenderer data={chart()} />);
+  expect(ui.getByText("All matched values are zero")).not.toBeNull();
+  expect(ui.getByText(/incomplete reports/i)).not.toBeNull();
+});
+
 it("describes confirmed zeros separately from missing periods and empty funnel placeholders", () => {
   const points = [{ day: "2026-06-25", value: 0 }];
   const ui = render(<VizRenderer data={{ kind: "bar", points, compare: points }} />);
