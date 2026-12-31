@@ -1,5 +1,5 @@
 import { isCalendarDay } from "@/lib/countFrom";
-import { reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
+import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
 import type { AnalyticsDay } from "@/lib/store/paths";
 import { addDays, dayRange } from "@/lib/dates";
 
@@ -8,7 +8,15 @@ export interface SearchWeek {
   downloads: number;
 }
 
-type MatchedDownloads = { days: number; prior: number; current: number };
+type Counts = { prior: number; current: number };
+type MatchedDownloads = Counts & {
+  days: number;
+  search?: {
+    impressions?: Counts;
+    downloads?: Counts;
+    pages?: { list: Counts; product: Counts; other: Counts };
+  };
+};
 
 export type FunnelStage = {
   impressions: number; pageViews: number; downloads: number;
@@ -46,7 +54,7 @@ export interface FunnelDiagnosis {
 export const funnelThrough = (day: string) => addDays(day, -3);
 
 type FunnelDay = FunnelStage & { day: string; downloadsPending?: boolean; discoveryReported?: boolean } &
-  Partial<Pick<AnalyticsDay, "downloadsProcessed" | "discoveryProcessed" | "trafficBySource" | "bySource">>;
+  Partial<Pick<AnalyticsDay, "downloadsProcessed" | "discoveryProcessed" | "trafficBySource" | "bySource" | "searchDownloadPages">>;
 
 // Older rows did not record processing dates. Explicit markers must agree
 // with both the event date and the dashboard date before we add detail.
@@ -75,6 +83,40 @@ export function weeklyCoverage(funnel: FunnelDiagnosis) {
   const counts = funnel.comparison?.coverage;
   if (!counts) return "waiting";
   return counts.prior === 7 && counts.current === 7 ? "complete" : "partial";
+}
+
+// Each breakdown must cover every paired weekday. Discovery and Downloads
+// arrive independently, so a missing split can only suppress its own metric.
+function matchedDownloads(prior: FunnelDay[], current: FunnelDay[]): MatchedDownloads | undefined {
+  const days = prior.length;
+  const rows = [...prior, ...current];
+  const sum = (values: number[]) => values.reduce((n, value) => n + value, 0);
+  const counts = (values: number[]) => ({ prior: sum(values.slice(0, days)), current: sum(values.slice(days)) });
+  const safe = (pair: Counts) => Number.isSafeInteger(pair.prior) && Number.isSafeInteger(pair.current);
+  const matched: MatchedDownloads = { days, ...counts(rows.map(r => r.downloads)) };
+  if (!safe(matched)) return;
+  if (!days) return matched;
+
+  const traffic = rows.map(reconciledTraffic);
+  if (traffic.every(t => t !== undefined)) {
+    const impressions = counts(traffic.map(t => t["App Store search"]?.impressions ?? 0));
+    if (safe(impressions)) matched.search = { impressions };
+  }
+
+  // A legacy positive counts toward the total but cannot verify the source.
+  const dated = rows.flatMap(({ downloadsProcessed, downloads, bySource, searchDownloadPages }) =>
+    downloadsProcessed && bySource ? [{ downloads, bySource, searchDownloadPages }] : []);
+  if (dated.length !== rows.length) return matched;
+  const first = sourceTotals(dated.slice(0, days)), last = sourceTotals(dated.slice(days));
+  if (!first || !last) return matched;
+  // Each reconciled source and page count is bounded by the safe total above.
+  matched.search ??= {};
+  matched.search.downloads = { prior: first.get("App Store search") ?? 0, current: last.get("App Store search") ?? 0 };
+  const pages = dated.map(reconciledSearchPages);
+  if (pages.every(p => p !== undefined)) matched.search.pages = {
+    list: counts(pages.map(p => p.list)), product: counts(pages.map(p => p.product)), other: counts(pages.map(p => p.other)),
+  };
+  return matched;
 }
 
 export function funnelWeeks(rows: FunnelDay[], day: string) {
@@ -113,14 +155,13 @@ export function funnelWeeks(rows: FunnelDay[], day: string) {
   // Only a validated 14-day window can pair the same weekdays. Keep dated
   // zeros, but never let a missing report create a zero in a matched pair.
   if (funnelToday.downloadDays !== 7 || funnelBaseline.downloadDays !== 7) {
-    const matched = { days: 0, prior: 0, current: 0 };
+    const earlier: FunnelDay[] = [], later: FunnelDay[] = [];
     for (const [i, row] of current.entries()) {
       if (!reportedDownloads(row, day) || !reportedDownloads(prior[i], day)) continue;
-      matched.days++;
-      matched.prior += prior[i].downloads;
-      matched.current += row.downloads;
+      earlier.push(prior[i]);
+      later.push(row);
     }
-    funnelToday.matched = matched;
+    funnelToday.matched = matchedDownloads(earlier, later);
   }
   return { funnelToday, funnelBaseline };
 }

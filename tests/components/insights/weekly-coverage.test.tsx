@@ -62,3 +62,54 @@ test("an independent daily spike on a partial week leads to daily details", () =
   expect(actions).toHaveLength(1);
   expect(actions[0]).toMatchObject({ kind: "anomaly_spike", destination: "app" });
 });
+
+test("partial weeks distinguish full traffic from Search on the same reported weekdays", () => {
+  const app = example("Same Search total", 110);
+  Object.assign(app.funnel.comparison!, {
+    matched: {
+      days: 2, prior: 4, current: 3,
+      search: {
+        impressions: { prior: 62, current: 95 },
+        downloads: { prior: 3, current: 3 },
+        pages: {
+          list: { prior: 2, current: 0 },
+          product: { prior: 1, current: 2 },
+          other: { prior: 0, current: 1 },
+        },
+      },
+    },
+  });
+  const { getByText, getByRole } = render(<WeeklyCoverage entries={[["12", app]]} />);
+  getByText(/1 app has complete traffic/).click();
+  expect(getByRole("link", { name: /Search markets for Same Search total.*full weeks/i })).toBeTruthy();
+  expect(getByText("Search impressions 250 → 110")).toBeTruthy();
+  const matched = getByRole("group", { name: /shared weekdays for Same Search total/i });
+  expect(matched.textContent).toContain("2 shared weekdays · 4 → 3 first downloads");
+  expect(matched.textContent).toContain("Search impressions 62 → 95");
+  expect(matched.textContent).toContain("Search first downloads 3 → 3");
+  expect(matched.textContent).toContain("Results list 2 → 0 · Product page 1 → 2 · Other 0 → 1");
+  expect(matched.textContent).not.toContain("250");
+});
+
+test("incomplete Search detail never creates a zero or an inferred page count", () => {
+  const views = example("Traffic only", 110);
+  const downloads = example("Downloads only", 120);
+  Object.assign(views.funnel.comparison!, { matched: {
+    days: 1, prior: 3, current: 0, search: { impressions: { prior: 18, current: 0 } },
+  } });
+  Object.assign(downloads.funnel.comparison!, { matched: {
+    days: 1, prior: 2, current: 1, search: { downloads: { prior: 2, current: 0 } },
+  } });
+  const { getByText, getByRole, queryByText } = render(<WeeklyCoverage entries={[
+    ["1", views], ["2", downloads],
+  ]} />);
+  getByText(/2 apps have complete traffic/).click();
+  const first = getByRole("group", { name: /shared weekdays for Traffic only/i });
+  expect(first.textContent).toContain("Search impressions 18 → 0");
+  expect(first.textContent).not.toContain("Search first downloads");
+  const second = getByRole("group", { name: /shared weekdays for Downloads only/i });
+  expect(second.textContent).toContain("Search first downloads 2 → 0");
+  expect(second.textContent).not.toContain("Search impressions");
+  expect(second.textContent).toContain("Search page breakdown unavailable");
+  expect(queryByText(/Results list/)).toBeNull();
+});

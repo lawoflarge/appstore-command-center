@@ -27,7 +27,8 @@ export function sourceTotals(week: Pick<AnalyticsDay, "downloads" | "downloadsPe
 
 // Keep only a complete partition of this day's Search firsts. A missing Page
 // Type or a Discovery-only date cannot establish a zero for either category.
-export function reconciledSearchPages(row: AnalyticsDay): AnalyticsDay["searchDownloadPages"] {
+export function reconciledSearchPages(row: Pick<AnalyticsDay,
+  "downloads" | "downloadsPending" | "bySource" | "searchDownloadPages">): AnalyticsDay["searchDownloadPages"] {
   const pages = row.searchDownloadPages;
   if (!pages || typeof pages !== "object" || Array.isArray(pages)) return;
   const { list, product, other } = pages;

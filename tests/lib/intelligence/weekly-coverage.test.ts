@@ -22,7 +22,7 @@ function days() {
     };
   });
 }
-function inspect(rows: ReturnType<typeof days>) {
+function inspect(rows: Parameters<typeof funnelWeeks>[0]) {
   const split = funnelWeeks(rows, day);
   return diagnoseFunnel(split.funnelToday, split.funnelBaseline, through);
 }
@@ -53,7 +53,10 @@ test("compares only matching weekdays even across the year boundary", () => {
   rows[8].downloads = 2;
   rows[8].bySource["App Store search"] = 2;
   const partial = inspect(rows.reverse());
-  expect(partial.comparison?.matched).toEqual({ days: 2, prior: 3, current: 2 });
+  expect(partial.comparison?.matched).toEqual({
+    days: 2, prior: 3, current: 2,
+    search: { impressions: { prior: 70, current: 24 } },
+  });
   expect(partial.comparison?.coverage).toEqual({ prior: 5, current: 3 });
   expect(partial.rates.pvd).toBeNull();
   expect(partial.leak).toBe("none");
@@ -64,13 +67,101 @@ test("compares only matching weekdays even across the year boundary", () => {
 test("one complete week uses only the days present in the other", () => {
   const rows = days();
   for (const r of rows.slice(7)) r.downloadsProcessed = r.day;
-  expect(inspect(rows).comparison?.matched).toEqual({ days: 5, prior: 6, current: 0 });
+  expect(inspect(rows).comparison?.matched).toEqual({
+    days: 5, prior: 6, current: 0,
+    search: { impressions: { prior: 175, current: 60 }, downloads: { prior: 6, current: 0 } },
+  });
   for (const r of rows.slice(0, 7)) {
     r.downloads = 0;
     r.bySource["App Store search"] = 0;
     r.downloadsProcessed = undefined;
   }
   expect(inspect(rows).comparison?.matched).toEqual({ days: 0, prior: 0, current: 0 });
+});
+
+// Two matched weekdays, including one dated zero. Two Search firsts move
+// from results to the product page while the number on other pages holds.
+function paired(): Parameters<typeof funnelWeeks>[0] {
+  const rows = days();
+  rows[7].downloadsProcessed = rows[7].day;
+  rows[8].downloadsProcessed = rows[8].day;
+  rows[8].downloads = 3;
+  rows[8].bySource["App Store search"] = 3;
+  return rows.map((row, i) => ({
+    ...row, searchDownloadPages: {
+      list: i === 0 ? 2 : 0, product: i === 8 ? 2 : 0, other: i === 1 || i === 8 ? 1 : 0,
+    },
+  }));
+}
+
+test("Search uses the exact matched dates and shows page shifts even with equal firsts", () => {
+  const rows = paired();
+  rows[0].downloads = 6;
+  rows[0].bySource = { "App Store search": 2, "App Store browse": 4 };
+  rows[7].bySource = {};
+  rows[7].trafficBySource = { "App Store browse": { impressions: 12, pageViews: 5 } };
+  rows[12].downloads = 99;
+  rows[12].bySource = { "App Store search": 99 };
+  rows[12].impressions = 900;
+  rows[12].trafficBySource = { "App Store search": { impressions: 900, pageViews: 5 } };
+  const funnel = inspect(rows.reverse());
+  expect(funnel.comparison?.matched).toEqual({
+    days: 2, prior: 7, current: 3,
+    search: {
+      impressions: { prior: 70, current: 12 }, downloads: { prior: 3, current: 3 },
+      pages: {
+        list: { prior: 2, current: 0 }, product: { prior: 0, current: 2 }, other: { prior: 1, current: 1 },
+      },
+    },
+  });
+  expect(funnel.comparison?.downloads).toBe(102);
+  expect(funnel.comparison?.traffic?.impressions).toBe(972);
+  expect(funnel.comparison?.traffic?.search).toEqual({ prior: 245, current: 960 });
+  expect(funnel.leak).toBe("none");
+  expect(funnel.rates.pvd).toBeNull();
+});
+
+test("a missing or invalid page split on any matched date suppresses only pages", () => {
+  for (const pages of [undefined, { list: 1, product: 0, other: 0 }, { list: -1, product: 1, other: 0 }]) {
+    const rows = paired();
+    rows[7].searchDownloadPages = pages;
+    expect(inspect(rows).comparison?.matched?.search).toEqual({
+      impressions: { prior: 70, current: 24 }, downloads: { prior: 3, current: 3 },
+    });
+  }
+});
+
+test("unavailable Search breakdowns never shrink the matched dates or imply zero", () => {
+  const rows = paired();
+  delete rows[0].trafficBySource;
+  const search = inspect(rows).comparison?.matched?.search;
+  expect(search?.impressions).toBeUndefined();
+  expect(search?.downloads).toEqual({ prior: 3, current: 3 });
+  expect(search?.pages?.product).toEqual({ prior: 0, current: 2 });
+  delete rows[7].bySource;
+  expect(inspect(rows).comparison?.matched).toEqual({ days: 2, prior: 3, current: 3 });
+});
+
+test("unreconciled or undated Search firsts leave verified impressions intact", () => {
+  for (const value of [-1, 0.5, 1, Number.MAX_SAFE_INTEGER + 1]) {
+    const rows = paired();
+    rows[0].bySource = { "App Store search": value };
+    expect(inspect(rows).comparison?.matched?.search).toEqual({ impressions: { prior: 70, current: 24 } });
+  }
+  const legacy = paired();
+  delete legacy[1].downloadsProcessed;
+  expect(inspect(legacy).comparison?.matched?.search).toEqual({ impressions: { prior: 70, current: 24 } });
+});
+
+test("matched sums never expose an unsafe count", () => {
+  const rows = paired();
+  rows[1].impressions = Number.MAX_SAFE_INTEGER;
+  rows[1].trafficBySource = { "App Store search": { impressions: rows[1].impressions, pageViews: 5 } };
+  const search = inspect(rows).comparison?.matched?.search;
+  expect(search?.impressions).toBeUndefined();
+  expect(search?.downloads).toEqual({ prior: 3, current: 3 });
+  rows[1].downloads = Number.MAX_SAFE_INTEGER;
+  expect(inspect(rows).comparison?.matched).toBeUndefined();
 });
 
 test("dated zero counts, an undated positive counts, and a bad date cannot prove a zero", () => {
@@ -121,14 +212,17 @@ test("an older loss needs evidence, and archived or hidden apps cause no reads",
 });
 
 test("coverage is preserved across snapshots without extra per-app reads", async () => {
-  const partial = inspect(days());
+  const partial = inspect(paired());
+  const legacy = inspect(paired());
+  delete legacy.comparison!.matched!.search;
   let reads = 0;
   const result = await readInsights({
     readJson: async <T>() => {
       reads++;
-      return { generatedAt: day, apps: { "12": example(partial) } } as T;
+      return { generatedAt: day, apps: { "12": example(partial), "13": example(legacy) } } as T;
     },
   }, { apps: {} });
   expect(reads).toBe(1);
   expect(result.apps["12"].funnel).toEqual(partial);
+  expect(result.apps["13"].funnel.comparison?.matched).toEqual({ days: 2, prior: 3, current: 3 });
 });

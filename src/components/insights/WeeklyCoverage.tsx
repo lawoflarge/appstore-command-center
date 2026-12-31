@@ -15,6 +15,10 @@ function observed(count: number, days: number) {
   return days ? `${count.toLocaleString("en-US")} on ${days} of 7 days` : "No dates reported";
 }
 
+function counts(pair: { prior: number; current: number }) {
+  return `${pair.prior.toLocaleString("en-US")} → ${pair.current.toLocaleString("en-US")}`;
+}
+
 export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
   const waiting = entries.filter(([, a]) => weeklyCoverage(a.funnel) === "waiting");
   const partial = entries.filter(([, a]) => weeklyCoverage(a.funnel) === "partial")
@@ -30,7 +34,7 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
           <p className="mb-2 text-[var(--ink-2)]">
             Traffic compares the prior week with the latest week, sorted by change in Search impressions.
             Page views include all page types. First downloads cover reported dates only. Missing dates can change the totals.
-            Shared weekdays compare only days that Apple reported in both weeks.
+            Shared weekdays compare only dates Apple reported in both weeks. The Search markets link covers full weeks.
           </p>
           <ul className="divide-y divide-[var(--chart-grid)]">
             {partial.map(([id, app]) => {
@@ -38,6 +42,8 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
               if (!c?.coverage || !c.traffic) return null;
               const { search, priorViews, views } = c.traffic;
               const matched = c.matched;
+              const sameDays = matched?.search;
+              const pages = sameDays?.pages;
               return (
                 <li key={id} className="grid gap-1 py-3 md:grid-cols-3 md:gap-4">
                   <div className="min-w-0 break-words">
@@ -45,8 +51,8 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
                     {/^[0-9]{1,12}$/.test(id) && (
                       <Link href={search ? marketsHref(id, { through: c.through, metric: "impressions" }) : `/app/${id}`}
                         prefetch={false} className="inline-block py-1 underline"
-                        aria-label={`${search ? "Search markets" : "App details"} for ${app.name}`}>
-                        {search ? "Search markets" : "App details"}
+                        aria-label={search ? `Search markets for ${app.name}, full weeks` : `App details for ${app.name}`}>
+                        {search ? "Search markets · full weeks" : "App details"}
                       </Link>
                     )}
                   </div>
@@ -60,13 +66,28 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
                     <p className="font-medium">First downloads by week ending</p>
                     <p>{addDays(c.through, -7)} · {observed(c.baselineDownloads, c.coverage.prior)}</p>
                     <p>{c.through} · {observed(c.downloads, c.coverage.current)}</p>
-                    {matched && (
-                      <p className="mt-1 font-medium text-[var(--ink)]">
-                        {matched.days === 0 ? "No weekdays reported in both weeks" :
-                          `${matched.days} shared ${matched.days === 1 ? "weekday" : "weekdays"} · ${matched.prior.toLocaleString("en-US")} → ${matched.current.toLocaleString("en-US")} first downloads`}
-                      </p>
-                    )}
                   </div>
+                  {matched && (
+                    <div role="group" aria-label={`Shared weekdays for ${app.name}`}
+                      className="num mt-1 border-l-2 border-[var(--chart-grid)] pl-3 md:col-span-2 md:col-start-2 md:mt-0">
+                      <p className="font-medium">
+                        {matched.days === 0 ? "No weekdays reported in both weeks" :
+                          `${matched.days} shared ${matched.days === 1 ? "weekday" : "weekdays"} · ${counts(matched)} first downloads`}
+                      </p>
+                      {matched.days > 0 && sameDays && (
+                        <div className="text-[var(--ink-2)]">
+                          <div className="flex flex-wrap gap-x-4">
+                            {sameDays.impressions && <p>Search impressions {counts(sameDays.impressions)}</p>}
+                            {sameDays.downloads && <p>Search first downloads {counts(sameDays.downloads)}</p>}
+                          </div>
+                          {sameDays.downloads && (pages ? (
+                            <p>Results list {counts(pages.list)} · Product page {counts(pages.product)}
+                              {pages.other.prior || pages.other.current ? ` · Other ${counts(pages.other)}` : ""}</p>
+                          ) : <p>Search page breakdown unavailable</p>)}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </li>
               );
             })}
