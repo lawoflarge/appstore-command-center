@@ -3,6 +3,18 @@ import type { PositionReport } from "./release-positions";
 
 type Row = PositionReport["rows"][number];
 
+export type PositionQuery = { term?: string; exact?: boolean };
+
+export function matchingPositions(rows: Row[], country: string | undefined, { term, exact }: PositionQuery) {
+  const query = fold(term ?? "");
+  return rows.filter((row) => {
+    if (country && row.country !== country) return false;
+    if (!query) return true;
+    const phrase = fold(row.term);
+    return exact ? phrase === query : phrase.includes(query);
+  });
+}
+
 export function topTenOutcome({ before, after, status }: Row) {
   // Keep the denominator identical to the usable movement rows, including
   // two nonempty samples that both omit the app.

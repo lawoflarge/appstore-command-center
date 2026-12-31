@@ -306,7 +306,7 @@ function funnelSeries(card: ChartCard, raw: RawBundle): Extract<SeriesData, { ki
   const apps = appIdsFor(card, raw);
   const window = rangeWindow(card.range, raw.today);
   const pending = new Set<string>();
-  let impressions = 0, pageViews = 0, downloads = 0;
+  let impressions = 0, pageViews = 0, downloads = 0, matchedRows = 0;
   for (const appId of apps) {
     for (const r of raw.analytics[appId] ?? []) {
       if (!inWindow(r.day, window)) continue;
@@ -314,6 +314,7 @@ function funnelSeries(card: ChartCard, raw: RawBundle): Extract<SeriesData, { ki
         pending.add(r.day);
         continue;
       }
+      matchedRows++;
       impressions += r.impressions;
       pageViews   += r.pageViews;
       downloads   += r.downloads;
@@ -322,6 +323,7 @@ function funnelSeries(card: ChartCard, raw: RawBundle): Extract<SeriesData, { ki
   const rate = (a: number, b: number) => (b > 0 ? a / b : undefined);
   return {
     kind: "funnel",
+    matchedRows,
     pendingDays: pending.size,
     stages: [
       { label: "Impressions", value: impressions },

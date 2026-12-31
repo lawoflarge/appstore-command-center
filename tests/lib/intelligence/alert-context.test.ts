@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { addDays } from "@/lib/dates";
 import { currentInsights, readInsights } from "@/lib/intelligence/current";
 import { buildActionItems } from "@/lib/intelligence/actions";
+import { weekdayImpact } from "@/lib/intelligence/weekday-impact";
 import { sourceNote } from "@/lib/intelligence/alert-context";
 import { diagnoseFunnel, funnelWeeks } from "@/lib/intelligence/funnel";
 import type { Insights } from "@/lib/intelligence/engine";
@@ -133,13 +134,13 @@ function searchRows() {
   });
 }
 function readSnapshot(rows: AnalyticsDay[], saved = rows) {
-  const { funnelToday, funnelBaseline } = funnelWeeks(saved, snapshot);
+  const { funnelToday, funnelBaseline, weekdayPairs } = funnelWeeks(saved, snapshot);
   const funnel = diagnoseFunnel(funnelToday, funnelBaseline, "2026-07-04");
   const data = { generatedAt: snapshot, apps: { "12": {
     name: "Example", opportunities: [], forecast: { soFar: 42, projected: 60 },
     anomaly: { appId: "12", day: "2026-07-04", value: 2, baseline: 1, metric: "downloads",
       direction: "spike", z: 4, nearRelease: false, cause: "No release nearby" },
-    funnel,
+    funnel, weekdayPairs,
   } } };
   const reader = { readJson: async <T>(key: string, fallback: T) =>
     (key === "data/insights.json" ? data : key.includes("/analytics/") ? rows : fallback) as T };
@@ -300,4 +301,29 @@ test("a revised source split suppresses a contradicted visibility alert", async 
   expect((await snapshotFor(corrected, rows)).some(t => t.kind === "search_visibility")).toBe(false);
   rows[12].discoveryProcessed = "2026-07-08";
   expect((await snapshotFor(rows)).some(t => t.kind === "search_visibility")).toBe(false);
+});
+
+test("same-day source corrections update the alert and matched weekday evidence together", async () => {
+  const prior = searchRows();
+  const revised: AnalyticsDay[] = [...prior];
+  revised[13] = { ...revised[13], bySource: { "App Store browse": 2 }, searchDownloadPages: undefined };
+  const result = await readSnapshot(revised, prior);
+  expect(buildActionItems(result)[0].detail).toContain("Search 28 → 12");
+  const totals = weekdayImpact(result);
+  expect(totals).toMatchObject({
+    prior: 28, current: 14, search: { prior: 28, current: 12 }, browse: { prior: 0, current: 2 },
+  });
+  expect(totals?.days[6].search).toEqual({ prior: 4, current: 0 });
+  expect(totals?.days[6].browse).toEqual({ prior: 0, current: 2 });
+  expect(totals?.days[5].search).toEqual({ prior: 4, current: 2 });
+});
+
+test("a later delivery cannot replace the saved weekday breakdown", async () => {
+  const prior = searchRows();
+  const revised: AnalyticsDay[] = [...prior];
+  revised[13] = { ...revised[13], downloadsProcessed: addDays(snapshot, 1),
+    bySource: { "App Store browse": 2 }, searchDownloadPages: undefined };
+  const result = await readSnapshot(revised, prior);
+  expect(buildActionItems(result)[0].detail).not.toContain("Search 28 → 12");
+  expect(weekdayImpact(result)?.search).toEqual({ prior: 28, current: 14 });
 });

@@ -275,6 +275,30 @@ test("load a draft on demand without changing outcomes, including a same-version
   expect(screen.queryByText("Zuschnitt")).toBeNull();
 });
 
+test("exact phrase mode separates longer searches in top ten counts and CSV", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  const rows = [
+    { ...positions[3], term: "café" },
+    { ...positions[0], country: "US", term: "café au lait" },
+  ];
+  published(async () => Response.json({ data: { ...compared, rows } }));
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  const query = await screen.findByLabelText("Filter queries");
+  fireEvent.change(query, { target: { value: "  CAFE\u0301  " } });
+  expect(screen.getByText(/2 → 1 across 2 comparable pairs/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Query match"), { target: { value: "exact" } });
+  expect(screen.getByText(/1 → 0 across 1 comparable pair/)).toBeTruthy();
+  expect(screen.getByText(/1 of 1 search with a measurable position/)).toBeTruthy();
+  expect(screen.getByText(/0 rose · 0 fell · 0 held · 0 entered · 1 left/)).toBeTruthy();
+  expect(screen.queryByText("café au lait")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Export 1 search" }));
+  const [, [header, ...exported]] = csv.mock.calls[0];
+  expect(exported.map((r: unknown[]) => r[header.indexOf("Query")])).toEqual(["café"]);
+  fireEvent.change(query, { target: { value: " " } });
+  expect(screen.getByText(/2 → 1 across 2 comparable pairs/)).toBeTruthy();
+});
+
 test("top ten evidence follows the storefront and term, while the result filter controls the export", async () => {
   const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
   const rows = [

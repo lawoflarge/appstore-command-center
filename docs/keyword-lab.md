@@ -32,6 +32,8 @@ The 7- and 28-day comparisons exclude the UTC release day, partial days, duplica
 
 In **Outcomes**, select **Compare keyword positions** on a published iOS version. Choose 7 or 28 days on each side. The report reads the saved searches for an active portfolio app. Filtering by storefront, phrase or change is local. The CSV includes all matches for those filters, including rows beyond the current display limit. It records both source types, UTC timestamps, depths, observed day counts, the release window and any overlapping version.
 
+Enter a term in **Filter queries**. With **Contains**, searching for `cut list` also finds `plywood cut list`. Choose **Exact phrase** under **Query match** to isolate `cut list`. Both modes normalize Unicode, capitalization and spacing. Clear the field to see all phrases in the selected storefront. Position counts and top ten visibility use this selection before filtering by position change.
+
 Each query uses the same normalized term and storefront. The report compares the last check before release to the latest one after release. Checks are grouped by their actual UTC date before displaying Berlin times. The release day is excluded. The app’s reporting cutoff can shorten the baseline. The window stays open through the last UTC day, and the available checks can change during that time.
 
 A position-only record in the validated app partition is independent evidence for a release comparison, even if a later full sample is outside the window. A full sample takes precedence on the same UTC day. Within each source, the latest timestamp wins. Conflicting observations at that timestamp exclude that query for the day. Untimed checks cannot establish whether a query ran before or after release.
@@ -40,7 +42,7 @@ A positive change means the app moved closer to first place. Entry and exit requ
 
 Top ten visibility counts comparable query and storefront pairs, including searches where both lists omit the app. A pair with a missing reading, an empty list or an inconclusive entry or exit is excluded. The first count uses every qualifying pair. The second requires ten or more products on each date. Short lists can make an appearance look like a top ten gain even when the query returned few products.
 
-In `release_positions`, `topTen.observed` and `topTen.fullLists` report pair counts, prior and current top ten appearances, entries and exits. Null means no eligible pairs. A measured zero is kept. `largestRepeatedLoss` identifies the largest net drop for a normalized phrase across at least two full-list storefronts or returns null when there is no such decline. Summaries respect the storefront filter and cover all result pages. Count them once. In the dashboard the query filter also applies before the position-change filter. Exporting uses every matching row, including those beyond the first visible page.
+In `release_positions`, `topTen.observed` and `topTen.fullLists` report pair counts, prior and current top ten appearances, entries and exits. Null means no eligible pairs. A measured zero is kept. `largestRepeatedLoss` identifies the largest net drop for a normalized phrase across at least two full-list storefronts or returns null when there is no such decline. Summaries respect the storefront and query filters and cover all result pages. Count them once.
 
 ## Interpretation and limits
 
@@ -65,7 +67,7 @@ From the repository root with dependencies installed and the existing private da
 | `discover` | Find public app IDs in a market |
 | `workspace` | Inspect version text, watchlists, drafts, saved samples and history |
 | `outcomes` | Compare saved and released iOS keywords with worldwide app-wide Search results |
-| `release_positions` | Use `appId`, a `version` with `canComparePositions` in outcomes and `days` of 7 or 28. Optional `country` filters before counting and paging. The default `offset` is 0 and `limit` is 50, up to 200. `allStorefrontConflicts` covers the entire report. Reads stored data without performing new Apple searches. |
+| `release_positions` | Use `appId`, a `version` with `canComparePositions` in outcomes and `days` of 7 or 28. Optional `country` and `term` filter before counting and paging. By default any query containing the term matches. Supply `term` with `exact` set to true for a whole phrase. The default `offset` is 0 and `limit` is 50, up to 200. `allStorefrontConflicts` covers the entire report. Reads stored data without performing new Apple searches. |
 | `proposals` | Read a private iOS proposal, its original indexed fields and dated storefront samples |
 | `traffic` | Inspect weekly Search totals and first downloads by page type through `listDownloads`, `productDownloads`, and `otherDownloads` |
 | `search` | Measure a specific term, inspect top results and calculate scores |
