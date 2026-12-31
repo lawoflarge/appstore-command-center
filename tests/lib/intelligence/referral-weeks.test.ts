@@ -43,3 +43,13 @@ describe("Apple reporting weeks", () => {
     }
   });
 });
+
+it("requires a real zero in each reported referral week", () => {
+  const remaining = sample().slice(8);
+  const placeholder = { ...sample()[7], downloads: 0, bySource: {} };
+  const week = (downloadsProcessed?: string) =>
+    referralWeeks([{ ...placeholder, downloadsProcessed }, ...remaining], today)[0];
+  expect(week()).toMatchObject({ apps: null, web: null });
+  expect(week("2024-04-13")).toMatchObject({ apps: null, web: null });
+  expect(week("2024-04-02")).toMatchObject({ apps: 12, web: 6 });
+});

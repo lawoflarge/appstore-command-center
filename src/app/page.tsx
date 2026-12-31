@@ -44,7 +44,7 @@ export default async function Glance() {
   const status = await store.readJson<RunStatus | null>(runStatusPath(), null);
   const ids = await visibleAppIds(store);
   const today = berlinDay();
-  const g = await buildGlance(store, ids, today.slice(0, 7));
+  const g = await buildGlance(store, ids, today.slice(0, 7), today);
   const dashboards = await store.readJson<DashboardsFile>(dashboardsPath(), { byId: {} });
   const glanceSlice = migrateSlice(dashboards.byId["glance"] ?? defaultsFor("glance"));
   const raw = await loadRawBundle(store, ids, today);
@@ -56,7 +56,7 @@ export default async function Glance() {
   const rating = g.blendedRating;
   const active = new Set(status?.activeAppIds ?? ids);
   const visibleActive = ids.filter((id) => active.has(id));
-  const { shared, latest, pending, unreported } = downloadCoverage(raw.analytics, visibleActive);
+  const { shared, latest, pending, unreported } = downloadCoverage(raw.analytics, visibleActive, today);
   const daily = shared ?? latest;
   const dayLabel = shared ? "Downloads" : "Partial downloads";
   const appName = (id: string) => raw.apps[id]?.name ?? id;
@@ -89,6 +89,7 @@ export default async function Glance() {
             <p className="mt-1">Missing download reports for {pending.map(appName).join(", ")}.</p>
           </details>
         )}
+        {latest && !shared && <p>The latest subtotal includes only apps with a download report for that date. Missing reports stay unknown.</p>}
         {latest && shared?.total28 == null && <p>The average needs 28 days of complete download reports.</p>}
         {unreported.length > 0 && (
           <details>

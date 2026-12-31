@@ -1,4 +1,5 @@
 import { addDays } from "@/lib/dates";
+import { reportedDownloads } from "./funnel";
 import { sourceTotals } from "@/lib/sources/analytics";
 import type { AnalyticsDay } from "@/lib/store/paths";
 
@@ -14,7 +15,7 @@ export function referralWeeks(rows: AnalyticsDay[], today: string) {
   return referralMondays(today).map(start => {
     const end = addDays(start, 6);
     const week = rows.filter(r => r.day >= start && r.day <= end).sort((a, b) => a.day.localeCompare(b.day));
-    const complete = week.length === 7 && week.every((r, i) => r.day === addDays(start, i));
+    const complete = week.length === 7 && week.every((r, i) => r.day === addDays(start, i) && reportedDownloads(r, today));
     const sources = complete ? sourceTotals(week) : undefined;
     return {
       start, end,

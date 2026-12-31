@@ -1,21 +1,16 @@
 import type { SalesDay, AnalyticsDay } from "@/lib/store/paths";
 import type { Point } from "@/lib/intelligence/baseline";
-import { addDays, dayRange } from "@/lib/dates";
+import { addDays, berlinDay, dayRange } from "@/lib/dates";
+import { reportedDownloads } from "@/lib/intelligence/funnel";
 
-// Choose a single download source per app. Discovery alone cannot displace
-// the Sales and Trends fallback, but a confirmed analytics zero can.
-export function hasReportedDownloads(rows: AnalyticsDay[]) {
-  return rows.some(row => !row.downloadsPending);
-}
-
-type DownloadRows = Record<string, Pick<AnalyticsDay, "day" | "downloads" | "downloadsPending">[]>;
+type DownloadRows = Record<string, Pick<AnalyticsDay, "day" | "downloads" | "downloadsPending" | "downloadsProcessed">[]>;
 
 // Keep a newer, incomplete day separate from the comparable portfolio figures.
 // An app with no first report yet cannot hold up the apps with download history.
-export function downloadCoverage(analytics: DownloadRows, ids: string[]) {
+export function downloadCoverage(analytics: DownloadRows, ids: string[], snapshot = berlinDay()) {
   const unreported: string[] = [];
   const apps = ids.flatMap(id => {
-    const byDay = new Map((analytics[id] ?? []).filter(r => !r.downloadsPending).map(r => [r.day, r.downloads]));
+    const byDay = new Map((analytics[id] ?? []).filter(r => reportedDownloads(r, snapshot)).map(r => [r.day, r.downloads]));
     if (!byDay.size) {
       unreported.push(id);
       return [];
@@ -74,13 +69,13 @@ export function totals(sales: SalesDay[], day: string) {
 // AnalyticsDay.downloads matches ASC "Analytics → Overview". Sales TSV is the
 // finance report; for free apps it's commonly empty and always lags ~24h, so
 // callers should prefer analytics whenever it has rows.
-export function analyticsDownloadsSeries(rows: AnalyticsDay[]): Point[] {
-  return rows.filter(r => !r.downloadsPending).sort((a, b) => a.day.localeCompare(b.day))
+export function analyticsDownloadsSeries(rows: AnalyticsDay[], snapshot = berlinDay()): Point[] {
+  return rows.filter(r => reportedDownloads(r, snapshot)).sort((a, b) => a.day.localeCompare(b.day))
     .map((r) => ({ day: r.day, value: r.downloads }));
 }
 
-export function analyticsTotals(rows: AnalyticsDay[], day: string) {
-  const sorted = rows.filter(r => !r.downloadsPending).sort((a, b) => a.day.localeCompare(b.day));
+export function analyticsTotals(rows: AnalyticsDay[], day: string, snapshot = berlinDay()) {
+  const sorted = rows.filter(r => reportedDownloads(r, snapshot)).sort((a, b) => a.day.localeCompare(b.day));
   const total = sorted.reduce((s, d) => s + d.downloads, 0);
   const idx = sorted.findIndex((r) => r.day === day);
   // null (not 0) when the app has no report for `day` — see totals() above.
