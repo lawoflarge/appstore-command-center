@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import type { Outcome } from "@/lib/keyword-lab/outcomes";
 import { language, message, num, request } from "./common";
 import Proposals from "./Proposals";
+import ReleasePositions from "./ReleasePositions";
 import s from "./lab.module.css";
 
 function Comparison({ label, before, after }: { label: string; before: number | null; after: number | null }) {
@@ -46,7 +47,7 @@ function Keywords({ text, other, added, locale }: { text: string; other: string;
   );
 }
 
-function Release({ row }: { row: Outcome }) {
+function Release({ row, appId }: { row: Outcome; appId: string }) {
   return (
     <article className={`glass ${s.panel} ${s.stack}`}>
       <header className={s.spread}>
@@ -83,6 +84,9 @@ function Release({ row }: { row: Outcome }) {
           )}
         </dl>
       ))}
+      {row.canComparePositions && row.release && (
+        <ReleasePositions appId={appId} version={row.version} release={row.release} baseline={row.baseline} />
+      )}
       {row.caveats.length > 0 && (
         <ul className={s.note}>
           {row.caveats.map((text) => (
@@ -156,8 +160,8 @@ export default function Outcomes({ appId, locale }: { appId: string; locale: str
             Small samples, seasonality and other changes can shift these totals. They cannot isolate
             the effect of a keyword or language.
           </p>
-          {rows.map((row) => (
-            <Release key={row.version} row={row} />
+          {rows.map((row, i) => (
+            <Release key={[appId, row.version, row.release, row.baseline, i].join("/")} appId={appId} row={row} />
           ))}
         </>
       )}

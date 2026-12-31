@@ -34,6 +34,7 @@ const outcome: Outcome = {
   version: "1.1",
   baseline: "1.0",
   status: "READY_FOR_SALE",
+  canComparePositions: false,
   release: "2026-03-08",
   changes: [{ locale: "en-US", before: "wood,saw", after: "wood,panels", reason: "Test panel planning." }],
   windows: [
@@ -54,6 +55,91 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const compared = {
+  baseline: "1.0", version: "1.1", days: 7, release: "2026-03-08",
+  from: "2026-03-01", through: "2026-03-15", asOf: "2026-03-13T21:15:00.000Z",
+  open: true, overlap: true, conflicts: 1,
+};
+const earlier = {
+  rank: 7, returned: 22, checkedAt: "2026-03-07T23:15:00.000Z", source: "catalog-position", observedDays: 2,
+};
+const later = { rank: 3, returned: 31, checkedAt: "2026-03-12T08:13:00.000Z", source: "sample", observedDays: 1 };
+const positions = [
+  { term: "板取り 計算", country: "JP", before: earlier, after: later, change: 4, status: "up" },
+  { term: "saw", country: "US", before: null, after: later, change: null, status: "missingBefore" },
+  { term: "panels", country: "US", before: earlier, after: { ...later, rank: null, returned: 0 }, change: null, status: "empty" },
+  { term: "wood", country: "US", before: earlier, after: { ...later, rank: null }, change: null, status: "left" },
+];
+function published(handler: (init: RequestInit) => Promise<Response>) {
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    const { action } = JSON.parse(String(init.body));
+    if (action === "workspace") return Response.json({ data: workspace });
+    if (action === "outcomes") return Response.json({ data: [{ ...outcome, status: "LIVE", canComparePositions: true }] });
+    return handler(init);
+  });
+  render(<Lab apps={[app]} />);
+}
+
+test("compares the same iPhone queries on demand and exports only matching storefronts with provenance", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  const calls: unknown[] = [];
+  published(async (init) => {
+    calls.push(JSON.parse(String(init.body)));
+    return Response.json({ data: { ...compared, rows: positions } });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  const open = await screen.findByRole("button", { name: "Compare keyword positions" });
+  expect(calls).toHaveLength(0);
+  fireEvent.click(open);
+  expect(await screen.findByText("板取り 計算")).toBeTruthy();
+  expect(calls).toEqual([{ action: "releasePositions", input: { appId: app.id, version: "1.1", days: 7 } }]);
+  expect(screen.getByText("Up 4")).toBeTruthy();
+  expect(screen.getAllByText("2026-03-07 UTC")).toHaveLength(3);
+  expect(screen.queryByText("2026-03-12 UTC")).toBeNull();
+  expect(screen.getByText("Outside first 31")).toBeTruthy();
+  expect(screen.getByText("No results")).toBeTruthy();
+  expect(screen.getByText("No check")).toBeTruthy();
+  expect(screen.getByText(/Window still open/)).toBeTruthy();
+  expect(screen.getByText(/Conflicting observations/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Position change"), { target: { value: "up" } });
+  expect(screen.queryByText("Outside first 31")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Storefront for positions"), { target: { value: "US" } });
+  expect(screen.getByText("No matching searches.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Storefront for positions"), { target: { value: "JP" } });
+  fireEvent.click(screen.getByRole("button", { name: "Export 1 search" }));
+  const [name, [header, data]] = csv.mock.calls[0];
+  expect(name).toBe("positions-42-1.1-7");
+  expect(data).toHaveLength(header.length);
+  for (const [field, expected] of Object.entries({
+    Storefront: "JP", Query: positions[0].term, "Before checked UTC": earlier.checkedAt, "Before source": earlier.source,
+    "Before days": 2, "After depth": 31, "Places gained": 4, "Window open": "yes", "Release overlap": "yes",
+  })) expect(data[header.indexOf(field)]).toBe(expected);
+  fireEvent.change(screen.getByLabelText("Filter queries"), { target: { value: "absent" } });
+  expect(screen.getByText("No matching searches.")).toBeTruthy();
+  fireEvent.click(open);
+  expect(screen.queryByLabelText("Filter queries")).toBeNull();
+});
+
+test("rejects a stale release date, retries, and aborts a comparison when the window changes", async () => {
+  const signals: AbortSignal[] = [];
+  published(async (init) => {
+    signals.push(init.signal!);
+    if (signals.length === 1) return Response.json({ data: { ...compared, release: "2026-03-09", rows: positions } });
+    if (signals.length === 2) return new Promise(() => {});
+    return Response.json({ data: { ...compared, days: 28, through: "2026-04-05", rows: [] } });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  expect(await screen.findByText(/Refresh outcomes to see the current release/)).toBeTruthy();
+  expect(screen.queryByText("板取り 計算")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry comparison" }));
+  await waitFor(() => expect(signals[1]?.aborted).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "28 days" }));
+  expect(signals[1].aborted).toBe(true);
+  expect(await screen.findByText(/No dated searches/)).toBeTruthy();
+  expect(screen.queryByLabelText("Filter queries")).toBeNull();
+});
+
 test("loads global outcomes on demand, distinguishes unknown from zero and highlights changed terms", async () => {
   const calls: unknown[] = [];
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
@@ -70,6 +156,7 @@ test("loads global outcomes on demand, distinguishes unknown from zero and highl
   expect(screen.getByText("—")).toBeTruthy();
   expect(screen.getByText(/overlaps/)).toBeTruthy();
   expect(screen.getByText("Another change shipped.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Compare keyword positions" })).toBeNull();
   fireEvent.click(screen.getByText(/Keyword changes/));
   expect(screen.getByText("saw").tagName).toBe("DEL");
   expect(screen.getByText("panels").tagName).toBe("INS");

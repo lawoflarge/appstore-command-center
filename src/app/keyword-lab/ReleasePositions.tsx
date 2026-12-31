@@ -1,0 +1,199 @@
+import { useEffect, useState } from "react";
+import { berlinDay, berlinTime } from "@/lib/dates";
+import { fold, key } from "@/lib/keyword-lab/engine";
+import type { PositionReport } from "@/lib/keyword-lab/release-positions";
+import { exportCSV, Limit, market, message, num, request } from "./common";
+import s from "./lab.module.css";
+
+type Anchor = { appId: string; version: string; baseline: string; release: string };
+type Row = PositionReport["rows"][number];
+
+const labels = {
+  left: "Left results", down: "Down", entered: "Entered results", up: "Up", same: "Unchanged",
+  shorter: "Inconclusive depth", empty: "Empty results", outside: "Outside both samples",
+  missingBefore: "Missing before", missingAfter: "Missing after",
+} satisfies Record<Row["status"], string>;
+
+function exportPositions(appId: string, report: PositionReport, rows: Row[]) {
+  const { baseline, version, days, release, from, through, open, overlap, asOf } = report;
+  const fields = ["rank", "depth", "days", "checked UTC", "source"];
+  const values = (p: Row["before"]) =>
+    p ? [p.rank, p.returned, p.observedDays, p.checkedAt, p.source] : fields.map(() => null);
+  exportCSV("positions-" + appId + "-" + version + "-" + days, [
+    [
+      "App ID", "Baseline", "Version", "Release UTC", "Window days", "From UTC", "Through UTC", "Window open",
+      "Release overlap", "As of UTC", "Storefront", "Query", "Outcome", "Places gained",
+      ...fields.map((f) => "Before " + f), ...fields.map((f) => "After " + f),
+    ],
+    ...rows.map((r) => [
+      appId, baseline, version, release, days, from, through, open ? "yes" : "no", overlap ? "yes" : "no", asOf,
+      r.country, r.term, labels[r.status], r.change, ...values(r.before), ...values(r.after),
+    ]),
+  ]);
+}
+
+function Reading({ label, item }: { label: string; item: Row["before"] }) {
+  const utc = item?.checkedAt.slice(0, 10);
+  return (
+    <div>
+      <dt className={s.muted}>{label}</dt>
+      {!item ? <dd>No check</dd> : (
+        <>
+          <dd><strong>
+            {item.rank !== null ? num(item.rank) + " of " + num(item.returned)
+              : item.returned ? "Outside first " + num(item.returned) : "No results"}
+          </strong></dd>
+          <dd><small><time dateTime={item.checkedAt}>{berlinTime(item.checkedAt)}</time></small></dd>
+          {berlinDay(new Date(item.checkedAt)) !== utc && <dd><small>{utc} UTC</small></dd>}
+          <dd><small>
+            {item.observedDays === 1 ? "1 day checked" : num(item.observedDays) + " days checked"}
+            {item.source === "catalog-position" && " · Imported position only"}
+          </small></dd>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Movement({ row }: { row: Row }) {
+  const { status, change } = row;
+  const tone = status === "up" || status === "entered" ? s.up : status === "down" || status === "left" ? s.down : s.muted;
+  return (
+    <dl className={s.window}>
+      <div>
+        <dt><strong><bdi dir="auto">{row.term}</bdi></strong> · {row.country}</dt>
+        <dd className={tone}>{labels[status]}{change ? " " + num(Math.abs(change)) : ""}</dd>
+      </div>
+      <Reading label="Before" item={row.before} />
+      <Reading label="After" item={row.after} />
+    </dl>
+  );
+}
+
+function Matches({ appId, report }: { appId: string; report: PositionReport }) {
+  const [query, search] = useState("");
+  const [country, select] = useState("");
+  const [status, filter] = useState("");
+  const [shown, show] = useState(10);
+  const stores = [...new Set(report.rows.map((r) => r.country))].sort();
+  const term = fold(query);
+  const rows = report.rows.filter((r) => (!country || r.country === country) && fold(r.term).includes(term));
+  const matching = status ? rows.filter((r) => r.status === status) : rows;
+  const count = (value: string) => rows.filter((r) => r.status === value).length;
+  return (
+    <>
+      <div className={s.row}>
+        <label>
+          Storefront for positions
+          <select value={country} onChange={(e) => { select(e.target.value); show(10); }}>
+            <option value="">All storefronts</option>
+            {stores.map((c) => <option key={c} value={c}>{c} · {market(c).name}</option>)}
+          </select>
+        </label>
+        <label>
+          Filter queries
+          <input type="search" dir="auto" value={query} onChange={(e) => { search(e.target.value); show(10); }} />
+        </label>
+        <label>
+          Position change
+          <select value={status} onChange={(e) => { filter(e.target.value); show(10); }}>
+            <option value="">All ({num(rows.length)})</option>
+            {Object.entries(labels).map(([id, name]) =>
+              <option key={id} value={id}>{name} ({num(count(id))})</option>)}
+          </select>
+        </label>
+      </div>
+      <div className={s.spread}>
+        <p role="status">{matching.length
+          ? num(Math.min(shown, matching.length)) + " of " + num(matching.length) + " shown"
+          : "No matching searches."}</p>
+        <button className={s.btn} disabled={!matching.length} onClick={() => exportPositions(appId, report, matching)}>
+          Export {num(matching.length)} {matching.length === 1 ? "search" : "searches"}
+        </button>
+      </div>
+      <Limit total={matching.length} shown={shown} more={() => show((n) => n + 20)}>
+        {matching.slice(0, shown).map((r) => <Movement row={r} key={key(r)} />)}
+      </Limit>
+    </>
+  );
+}
+
+function Comparison({ appId, version, baseline, release, days }: Anchor & { days: 7 | 28 }) {
+  const [report, setReport] = useState<PositionReport>();
+  const [error, setError] = useState("");
+  const [retry, refresh] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    request("releasePositions", { appId, version, days }, signal)
+      .then((result) => {
+        if (signal.aborted) return;
+        if (result.days !== days || result.version !== version || result.baseline !== baseline || result.release !== release)
+          throw Error("Release changed. Refresh outcomes to see the current release.");
+        setReport(result);
+      })
+      .catch((e) => { if (!signal.aborted) setError(message(e)); });
+    return () => controller.abort();
+  }, [appId, version, baseline, release, days, retry]);
+  if (error) return (
+    <div className={s.row}>
+      <p className={s.alert} role="alert">{error}</p>
+      <button className={s.btn} onClick={() => { setError(""); refresh((n) => n + 1); }}>Retry comparison</button>
+    </div>
+  );
+  if (!report) return <p role="status">Loading saved searches…</p>;
+  const count = (status: Row["status"]) => report.rows.filter((r) => r.status === status).length;
+  const compared = count("up") + count("down") + count("same") + count("entered") + count("left");
+  return (
+    <>
+      <div className={s.stack}>
+        <p className={s.muted}>
+          {report.from} through {report.through} UTC · Excludes {release}. Times shown in Berlin.
+          {report.open && " Window still open."}
+          {report.overlap && " Another release falls in this window."}
+        </p>
+        {report.conflicts > 0 && <p className={s.alert}>
+          Conflicting observations excluded for {num(report.conflicts)} {report.conflicts === 1
+            ? "query on one date" : "query and date combinations"} across all storefronts.
+        </p>}
+      </div>
+      {report.rows.length ? (
+        <>
+          <div className={s.note}>
+            <strong>
+              {num(compared)} of {num(report.rows.length)} {report.rows.length === 1 ? "search" : "searches"} comparable across all storefronts
+            </strong>
+            <p>{num(count("up"))} rose · {num(count("down"))} fell · {num(count("same"))} held · {num(count("entered"))} entered · {num(count("left"))} left</p>
+          </div>
+          <details className={s.muted}>
+            <summary>How to read these positions</summary>
+            Each row compares the latest iPhone catalog check on either side of release for the same query and store.
+            To confirm an entry or exit, the other list must reach the observed position.
+            When Berlin and UTC dates differ, both appear. These checks cannot identify which keywords drove downloads.
+          </details>
+          <Matches appId={appId} report={report} />
+        </>
+      ) : <p className={s.note}>No dated searches for this release window.</p>}
+    </>
+  );
+}
+
+export default function ReleasePositions(anchor: Anchor) {
+  const [open, toggle] = useState(false);
+  const [days, choose] = useState<7 | 28>(7);
+  return (
+    <section className={s.stack} aria-label={"Keyword positions for " + anchor.version}>
+      <div className={s.spread}>
+        <button className={s.btn} aria-expanded={open} onClick={() => toggle(!open)}>
+          {open ? "Hide keyword positions" : "Compare keyword positions"}
+        </button>
+        {open && <div className={s.row} role="group" aria-label="Days on each side of the release">
+          {([7, 28] as const).map((n) => (
+            <button key={n} className={s.chip} aria-pressed={days === n} onClick={() => choose(n)}>{n} days</button>
+          ))}
+        </div>}
+      </div>
+      {open && <Comparison key={days} {...anchor} days={days} />}
+    </section>
+  );
+}

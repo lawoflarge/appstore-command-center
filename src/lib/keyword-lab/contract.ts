@@ -74,6 +74,11 @@ export const actions = {
   discover: z.object({ country, term, platform }),
   search: z.object({ appId, country, term, platform }),
   outcomes: z.object({ appId }).strict(),
+  releasePositions: z.strictObject({
+    appId,
+    version: z.string().max(40).regex(/^\d+(?:\.\d+){0,2}$/),
+    days: z.union([z.literal(7), z.literal(28)]),
+  }),
   proposals: z.strictObject({ appId, revision: revision.optional() }),
   traffic: z.object({ appId }),
   watch: z.object({ appId, country, term, enabled: z.boolean() }),
@@ -88,6 +93,7 @@ export type Results = {
   discover: Sample;
   search: Sample;
   outcomes: import("./outcomes").Outcome[];
+  releasePositions: import("./release-positions").PositionReport;
   proposals: Awaited<ReturnType<typeof import("./proposals").proposals>>;
   traffic: TrafficRow[];
   watch: Workspace["watches"];
