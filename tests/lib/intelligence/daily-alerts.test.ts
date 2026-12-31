@@ -152,3 +152,86 @@ test("a failed November read leaves December evidence and stale Search alert pro
   expect(items[0].detail).toContain("Search 6");
   expect(items[0].detail).not.toContain(" → ");
 });
+
+function quietDay(): AnalyticsDay[] {
+  const prior = ["11-03", "11-17", "12-01", "12-08", "12-22"].map((date, index) =>
+    row("2026-" + date, [2, 3, 2, 2, 1][index]));
+  return [...prior, {
+    ...row("2026-12-29", 0), impressions: 159, pageViews: 5, discoveryProcessed: "2026-12-30",
+    discoveryReported: true,
+    trafficBySource: {
+      "App Store search": { impressions: 151, pageViews: 2 },
+      "App Store browse": { impressions: 8, pageViews: 3 },
+    },
+    searchDiscoveryByCountry: {
+      US: { impressions: 92, pageViews: 1, productViews: 0 },
+      GB: { impressions: 59, pageViews: 1, productViews: 1 },
+    },
+  } satisfies AnalyticsDay];
+}
+
+const drop = { value: 0, weekdayCount: 5, baseline: 2, direction: "drop", z: -Math.sqrt(10) } as const;
+
+test("the largest Search market shows product views and confirmed firsts independently", async () => {
+  const rows = quietDay();
+  const s = await detail(rows, drop);
+  expect(s).toContain("5 earlier Tuesdays with reports was 2");
+  expect(s).toContain("US led Search with 92 of 151 impressions · 0 product page views · 0 first downloads");
+  expect(s).toContain("5 page views across all pages");
+  const last = rows[5];
+  rows[5] = { ...last, downloads: 2, bySource: { "App Store search": 2 } };
+  const withoutSplit = await detail(rows, { ...drop, value: 2 });
+  expect(withoutSplit).toContain("US led Search with 92 of 151 impressions · 0 product page views.");
+  rows[5].searchDownloadsByCountry = { US: 1, GB: 1 };
+  expect(await detail(rows, { ...drop, value: 2 })).toContain("0 product page views · 1 first download.");
+  rows[5].searchDownloadsByCountry = { US: 1 };
+  expect(await detail(rows, { ...drop, value: 2 })).not.toContain("0 product page views ·");
+});
+
+test("omit a leader for tied, unreconciled, undated or later Search reporting", async () => {
+  const rows = quietDay(), d = rows[5];
+  const check = (changed: Partial<AnalyticsDay>) => detail([...rows.slice(0, -1), { ...d, ...changed }], drop);
+  const tie = {
+    US: { impressions: 75, pageViews: 1, productViews: 0 },
+    GB: { impressions: 75, pageViews: 1, productViews: 1 },
+    CA: { impressions: 1, pageViews: 0, productViews: 0 },
+  };
+  expect(await check({ searchDiscoveryByCountry: tie })).not.toContain("led Search");
+  expect(await check({ searchDiscoveryByCountry: { US: tie.US } })).not.toContain("led Search");
+  expect(await check({ discoveryProcessed: undefined })).not.toContain("led Search");
+  expect(await check({ discoveryProcessed: "2027-01-01" })).not.toContain("led Search");
+});
+
+test("show sensitivity to one first download only when the original weekday alert reproduces", async () => {
+  const rows = quietDay();
+  expect(await detail(rows, drop)).toContain("One more first download would have cleared this alert");
+  rows[5] = row(rows[5].day, 4);
+  const spike = { ...drop, direction: "spike", z: Math.sqrt(10), value: 4 } as const;
+  expect(await detail(rows, spike)).toContain("One fewer first download would have cleared this alert");
+  for (const change of [{ baseline: 1 }, { weekdayCount: 6 }, { z: 7 }, { z: NaN }]) {
+    expect(await detail(rows, { ...spike, ...change })).not.toContain("cleared this alert");
+  }
+  expect(await detail([...rows, rows[1]], spike)).not.toContain("cleared this alert");
+  expect(await detail(series())).not.toContain("cleared this alert");
+});
+
+test("an alert that survives a change of one download gets no sensitivity note", async () => {
+  const prior = quietDay().slice(0, -1).map(d => row(d.day, 5));
+  const day = row("2026-12-29", 1);
+  const s = await detail([...prior, day], { ...drop, value: 1, baseline: 5, z: -4 });
+  expect(s).toContain("1 first download.");
+  expect(s).not.toContain("cleared this alert");
+});
+
+test("undated country downloads cannot supply a count or an inferred zero alongside verified traffic", async () => {
+  for (const country of ["US", "GB"]) {
+    const rows = quietDay();
+    rows[5] = {
+      ...rows[5], downloads: 1, downloadsProcessed: undefined, bySource: { "App Store search": 1 },
+      searchDownloadsByCountry: { [country]: 1 },
+    };
+    const s = await detail(rows, { ...drop, value: 1 });
+    expect(s).toContain("US led Search with 92 of 151 impressions · 0 product page views.");
+    expect(s).not.toContain("0 product page views ·");
+  }
+});

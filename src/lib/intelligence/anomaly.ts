@@ -27,12 +27,15 @@ export function releaseContext(day: string, releases: Release[], countFrom?: str
 }
 
 export function anomalyDetail(a: Anomaly) {
+  const weekday = isCalendarDay(a.day)
+    ? new Date(a.day + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })
+    : "matching weekday";
   const days = a.weekdayCount
-    ? `the previous ${a.weekdayCount} matching weekdays`
-    : "matching weekdays";
+    ? `${a.weekdayCount} earlier ${weekday}s with reports`
+    : "matching weekdays with reports";
   const baseline = a.baseline.toLocaleString("en-US", { maximumFractionDigits: 1 });
   const context = releaseContext(a.day, a.release ? [a.release] : []);
-  return `${a.day} had ${a.value.toLocaleString("en-US")} first downloads. The average for ${days} was ${baseline}. ${context.cause}.`;
+  return `${a.day} had ${a.value.toLocaleString("en-US")} first ${a.value === 1 ? "download" : "downloads"}. The average across ${days} was ${baseline}. ${context.cause}.`;
 }
 
 export function detectAnomalies(input: {
