@@ -82,7 +82,10 @@ export function funnelWeeks(rows: FunnelDay[], day: string) {
   const days = dayRange(addDays(end, -13), end);
   const window = rows.filter(r => r.day >= days[0] && r.day <= end)
     .sort((a, b) => a.day.localeCompare(b.day));
-  if (window.length !== days.length || window.some((r, i) => r.day !== days[i] || !hasFunnelCoverage(r) ||
+  // A missing Downloads file leaves usable traffic and an unmatched weekday.
+  // A disputed delivery (dated or positive) still blocks the comparison.
+  if (window.length !== days.length || window.some((r, i) => r.day !== days[i] || !hasDiscoveryCoverage(r) ||
+      (r.downloadsPending && (r.downloads !== 0 || r.downloadsProcessed !== undefined)) ||
       !deliveredBy(r.day, r.discoveryProcessed, day) || !deliveredBy(r.day, r.downloadsProcessed, day))) {
     return { funnelToday: null, funnelBaseline: null };
   }

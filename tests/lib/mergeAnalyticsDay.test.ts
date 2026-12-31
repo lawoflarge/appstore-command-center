@@ -71,9 +71,10 @@ test("keeps a recorded positive when the re-fetched day reports 0 downloads", ()
 
 test("a Discovery-only refresh keeps previously reported zeroes and resolves pending days", () => {
   const pending = day({ downloadsPending: true, impressions: 12 });
-  expect(mergeAnalyticsDay(day(), pending).downloadsPending).toBeFalsy();
+  const reported = day({ downloadsProcessed: "2026-06-03" });
+  expect(mergeAnalyticsDay(reported, pending).downloadsPending).toBeFalsy();
   expect(mergeAnalyticsDay(pending, pending).downloadsPending).toBe(true);
-  expect(mergeAnalyticsDay(pending, day()).downloadsPending).toBeFalsy();
+  expect(mergeAnalyticsDay(pending, reported).downloadsPending).toBeFalsy();
 });
 
 test("a reported zero survives separate Discovery and download deliveries in either order", () => {

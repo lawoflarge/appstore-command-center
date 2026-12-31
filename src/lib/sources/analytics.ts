@@ -131,11 +131,10 @@ export function mergeDiscovery(prev: AnalyticsDay, inc: AnalyticsDay, today = be
   };
 }
 
-// A dispute can arise in one batch or between two refreshes. Neither
-// establishes an empty download day without evidence from Downloads.
+// Discovery alone cannot confirm a zero, even when a later date has a
+// Downloads report. Apply the same rule to a day merged across refreshes.
 export function guardDisputedDay(row: AnalyticsDay) {
-  if (row.discoveryProcessed && !row.discoveryReported && !row.downloadsProcessed && !row.downloads)
-    row.downloadsPending = true;
+  if (!row.downloadsProcessed && !row.downloads) row.downloadsPending = true;
   return row;
 }
 
@@ -177,6 +176,7 @@ export function parseAnalyticsCsv(text: string): Record<string, AnalyticsDay> {
 export interface AnalyticsCsvGroup { report: string; processingDate: string; segments: string[] }
 
 const DOWNLOADS = "App Downloads Standard";
+const DOWNLOAD_TYPES = new Set(["First-time download", "Redownload", "Manual update", "Auto-update", "Restore"]);
 const DISCOVERY = "App Store Discovery and Engagement Standard";
 
 // One ONGOING DAILY report produces many instances, each restating a rolling window of recent
@@ -185,7 +185,7 @@ const DISCOVERY = "App Store Discovery and Engagement Standard";
 // NEWEST instance only; segments WITHIN an instance are non-overlapping partitions and are
 // still summed. The two report shapes write disjoint fields (downloads/bySource vs
 // impressions/pageViews), so merging per date across reports stays correct.
-export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string, AnalyticsDay> {
+export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[], appId?: string): Record<string, AnalyticsDay> {
   const byReport = new Map<string, AnalyticsCsvGroup[]>();
   const today = berlinDay();
   for (const g of groups) {
@@ -194,17 +194,16 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
     if (list) list.push(g); else byReport.set(g.report, [g]);
   }
   const acc: Record<string, AnalyticsDay> = {};
-  const downloadCoverage = new Map<string, boolean>();
-  let downloadsThrough = "";
+  let invalid = false;
   for (const [report, insts] of byReport) {
     const newestFirst = [...insts].sort((a, b) => b.processingDate.localeCompare(a.processingDate));
     for (const inst of newestFirst) {
-      const { downloads, traffic } = parseInstance(inst.segments, report);
+      const delivery = parseInstance(inst.segments, report, appId);
+      invalid ||= !!delivery.invalid;
+      const { downloads, traffic } = delivery;
       for (const [day, row] of Object.entries(report === DOWNLOADS ? downloads : traffic)) {
-        if (report === DOWNLOADS && !downloadCoverage.get(day)) downloadCoverage.set(day, row !== null);
         if (!row || day > inst.processingDate) continue;
         if (report === DOWNLOADS) {
-          if (day > downloadsThrough) downloadsThrough = day;
           row.downloadsProcessed = inst.processingDate;
           const current = acc[day] ??= emptyDay(day);
           Object.assign(current, mergeDownloads(current, row, today));
@@ -217,15 +216,10 @@ export function parseAnalyticsGroups(groups: AnalyticsCsvGroup[]): Record<string
       }
     }
   }
-  // The independent Discovery report may arrive first. Its most recent
-  // impressions are real, but can't establish a day with zero downloads.
-  for (const row of Object.values(acc)) {
-    // A later report date cannot confirm a zero on a known damaged day.
-    guardDisputedDay(row);
-    if (!row.downloads && (row.day > downloadsThrough || downloadCoverage.get(row.day) === false)) {
-      row.downloadsPending = true;
-    }
-  }
+  // A structurally invalid response for the requested app is a sync error.
+  // Valid header-only reports and genuine publication lag remain empty.
+  if (appId && invalid && Object.keys(acc).length === 0) throw Error("No valid daily analytics deliveries");
+  for (const row of Object.values(acc)) guardDisputedDay(row);
   return reconcileDays(acc);
 }
 
@@ -249,23 +243,28 @@ function trafficBucket(day: AnalyticsDay, source: string) {
 // Null invalidates a date across all segments of just this report delivery.
 type ReportDays = Record<string, AnalyticsDay | null>;
 
-function parseInstance(chunks: string[], report?: string): { downloads: ReportDays; traffic: ReportDays } {
+function parseInstance(chunks: string[], report?: string, appId?: string): {
+  downloads: ReportDays; traffic: ReportDays; invalid?: boolean;
+} {
   const downloads: ReportDays = {}, traffic: ReportDays = {};
   for (const text of chunks) {
     // Without a date we cannot isolate the damage to one part of the report.
-    if (mergeChunkInto(downloads, traffic, text, report) === "undated") return { downloads: {}, traffic: {} };
+    if (mergeChunkInto(downloads, traffic, text, report, appId) === "undated")
+      return { downloads: {}, traffic: {}, invalid: true };
   }
-  return { downloads, traffic };
+  return { downloads, traffic, invalid: Object.values(downloads).includes(null) || Object.values(traffic).includes(null) };
 }
 
 function mergeChunkInto(
-  downloads: ReportDays, traffic: ReportDays, text: string, report?: string,
+  downloads: ReportDays, traffic: ReportDays, text: string, report?: string, appId?: string,
 ): "undated" | void {
   if (!text || !text.trim()) return report ? "undated" : undefined;
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
   const delim = lines[0].includes("\t") ? "\t" : ",";
   const { cells: header, valid: validHeader } = parseLine(lines[0], delim);
   const idx = (name: string) => header.indexOf(name);
+  const iApp = idx("App Apple Identifier");
+  if (appId !== undefined && iApp < 0) return "undated";
   const iDate = idx("Date");
   const iCounts = idx("Counts");
   const iDownloadType = idx("Download Type");
@@ -281,6 +280,7 @@ function mergeChunkInto(
   if (report && lines.length === 1 && (!validColumns || iDate < 0)) return "undated";
   for (let i = 1; i < lines.length; i++) {
     const { cells, valid } = parseLine(lines[i], delim);
+    if (appId !== undefined && cells[iApp] !== appId) return "undated";
     const day = cells[iDate];
     if (!isCalendarDay(day)) {
       if (report) return "undated";
@@ -288,7 +288,8 @@ function mergeChunkInto(
     }
     if (days[day] === null) continue;
     const type = cells[iType]?.trim();
-    if (!validColumns || !valid || cells.length !== header.length || !type) {
+    if (!validColumns || !valid || cells.length !== header.length || !type ||
+        (kind === DOWNLOADS && !DOWNLOAD_TYPES.has(type))) {
       days[day] = null;
       continue;
     }

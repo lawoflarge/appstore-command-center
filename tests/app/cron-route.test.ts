@@ -20,7 +20,11 @@ test("cron logs contain counts only and reject invalid overrides before collecti
   });
   expect((await GET(req("?batch=nan"))).status).toBe(400);
   expect(planCronBatch).not.toHaveBeenCalled();
-  vi.mocked(planCronBatch).mockResolvedValue({ batch: ["1"], batchOf: 2 });
+  const discovery = { day: "2026-12-15", apps: [{
+    appId: "1", name: "Private listing", bundleId: "com.example.one", sku: "1",
+    firstSeen: "2026-12-15", hidden: false, archived: false, releases: [],
+  }] };
+  vi.mocked(planCronBatch).mockResolvedValue({ batch: ["1"], batchOf: 2, discovery });
   vi.mocked(runCronBatch).mockResolvedValue({
     status: { lastRun: "", lastSuccess: "", perApp: {
       "1": { reviews: { ok: false, at: "", error: "internal details" } },
@@ -30,6 +34,7 @@ test("cron logs contain counts only and reject invalid overrides before collecti
   });
   const res = await GET(req());
   expect(planCronBatch).toHaveBeenCalledWith(4, null);
+  expect(runCronBatch).toHaveBeenCalledWith(["1"], discovery);
   expect(await res.json()).toEqual({
     ok: true, batchSize: 1, batchOf: 2, failedApps: 1, admobOk: false, subscriptionsOk: true,
   });

@@ -136,15 +136,14 @@ export async function runDailyCollection(input: {
     };
   };
 
-  // Each app's meta lives at a distinct path, so read+write them in parallel rather
-  // than 2×N sequential GitHub round-trips — a serial loop here eats into the 60s
-  // Hobby cap and was a contributor to the FUNCTION_INVOCATION_TIMEOUT runs. Guarded
-  // per-app so one transient Contents API error doesn't reject the whole collection.
+  // Merge against the store's own read so a 409 retry preserves concurrent metadata edits.
   await Promise.all(apps.map(async (a) => {
     try {
-      const prev = await store.readJson<AppMeta | null>(appMetaPath(a.appId), null);
-      const merged: AppMeta = prev ? { ...a, firstSeen: prev.firstSeen, hidden: prev.hidden, archived: prev.archived, releases: prev.releases } : a;
-      await store.writeJson(appMetaPath(a.appId), merged, `chore(data): meta ${a.appId}`);
+      await store.writeJson(appMetaPath(a.appId), a, `chore(data): meta ${a.appId}`, (prev, incoming) =>
+        prev ? {
+          ...incoming, firstSeen: prev.firstSeen, hidden: prev.hidden,
+          archived: prev.archived, releases: prev.releases,
+        } : incoming);
       // Success mark, or a stale meta failure (e.g. a transient 409) survives the status
       // merge forever and keeps lastSuccess permanently empty.
       mark(a.appId, "meta", true);
