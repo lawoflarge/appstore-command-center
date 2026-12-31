@@ -1,9 +1,9 @@
 import { isCalendarDay } from "@/lib/countFrom";
 import { addDays, rowsInMonth } from "@/lib/dates";
-import { reconciledSearchPages, reportedTraffic, sourceTotals } from "@/lib/sources/analytics";
+import { reconciledSearchPages, reportedSearchDownloads, reportedSearchMarkets, reportedTraffic, sourceTotals } from "@/lib/sources/analytics";
 import { analyticsPath, ratingsPath, type AnalyticsDay, type RatingPoint } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
-import { releaseContext } from "./anomaly";
+import { detectAnomalies, releaseContext } from "./anomaly";
 import { priorWeekdays } from "./baseline";
 import type { AppInsight } from "./engine";
 import { compareSearchMarkets } from "./search-markets";
@@ -130,6 +130,37 @@ export function sourceNote(rows: AnalyticsDay[], snapshotDay: string, saved: App
   return sourceEvidence(rows, snapshotDay, saved)?.text;
 }
 
+function leadingMarket(row: AnalyticsDay) {
+  if (!row.discoveryProcessed) return;
+  const markets = reportedSearchMarkets(row);
+  if (!markets) return;
+  const ordered = Object.entries(markets).sort((a, b) => b[1].impressions - a[1].impressions);
+  if (!ordered.length || !ordered[0][1].impressions || ordered[0][1].impressions === ordered[1]?.[1].impressions) return;
+  const [country, { impressions, productViews }] = ordered[0];
+  const total = ordered.reduce((sum, [, m]) => sum + m.impressions, 0);
+  const downloads = row.downloadsProcessed ? reportedSearchDownloads(row) : undefined;
+  const firsts = downloads?.[country] ?? 0;
+  return `${country} led Search with ${format(impressions)} of ${format(total)} impressions · ` +
+    `${format(productViews)} product page ${productViews === 1 ? "view" : "views"}` +
+    (downloads ? ` · ${format(firsts)} first ${firsts === 1 ? "download" : "downloads"}.` : ".");
+}
+
+// A revision may leave the mean unchanged. Also verify the alert's original
+// direction and score before moving the observed count by one.
+function oneDownloadNote(prior: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>) {
+  const { appId, metric, day, value, direction } = alert;
+  const series = prior.map(r => ({ day: r.day, value: r.downloads }));
+  const replay = (count: number) => detectAnomalies({
+    appId, metric, day, releases: [], series: [...series, { day, value: count }],
+  });
+  const result = replay(value);
+  if (!result || !Number.isFinite(alert.z) || result.direction !== direction || Math.abs(result.z - alert.z) > 1e-9) return;
+  const drop = direction === "drop";
+  const adjusted = value + (drop ? 1 : -1);
+  if (adjusted >= 0 && Number.isSafeInteger(adjusted) && !replay(adjusted))
+    return `One ${drop ? "more" : "fewer"} first download would have cleared this alert.`;
+}
+
 function dailySources(rows: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>, snapshotDay: string, complete: boolean) {
   const match = rows.filter(r => r.day === alert.day);
   if (alert.metric !== "downloads" || match.length !== 1 || match[0].downloads !== alert.value) return;
@@ -142,10 +173,12 @@ function dailySources(rows: AnalyticsDay[], alert: NonNullable<AppInsight["anoma
     // batch may have backfilled an older day without changing today's value.
     const prior = priorWeekdays(rows, alert.day).filter(r => reportedDownloads(r, snapshotDay));
     const total = prior.reduce((sum, r) => sum + r.downloads, 0);
-    const previous = complete && prior.length >= 3 && prior.length === alert.weekdayCount &&
+    const matches = complete && prior.length >= 3 && prior.length === alert.weekdayCount &&
       new Set(prior.map(r => r.day)).size === prior.length &&
-      Number.isSafeInteger(total) && total / prior.length === alert.baseline
-      ? sourceTotals(prior) : undefined;
+      Number.isSafeInteger(total) && total / prior.length === alert.baseline;
+    const note = matches && oneDownloadNote(prior, alert);
+    if (note) text.push(note);
+    const previous = matches ? sourceTotals(prior) : undefined;
     const parts = channels.flatMap(([name, label]) => {
       const current = sources.get(name) ?? 0, before = previous?.get(name) ?? 0;
       if (!current && !before) return [];
@@ -164,6 +197,8 @@ function dailySources(rows: AnalyticsDay[], alert: NonNullable<AppInsight["anoma
       [row.impressions, row.pageViews].every(n => Number.isSafeInteger(n) && n >= 0)) {
     text.push(`${format(row.impressions)} ${row.impressions === 1 ? "impression" : "impressions"} · ` +
       `${format(row.pageViews)} ${row.pageViews === 1 ? "page view" : "page views"} across all pages.`);
+    const market = leadingMarket(row);
+    if (market) text.push(market);
   } else {
     text.push("Discovery data pending or unavailable.");
   }
