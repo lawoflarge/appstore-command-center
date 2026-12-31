@@ -6,7 +6,7 @@ import {
 } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import type { AppInput } from "@/lib/intelligence/engine";
-import { keywordWatches } from "@/lib/intelligence/keywords";
+import { keywordWatches, latestRank } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
 import { guardDisputedDay, mergeDownloads, mergeDiscovery } from "@/lib/sources/analytics";
 import { funnelWeeks, reportedDownloads } from "@/lib/intelligence/funnel";
@@ -238,10 +238,20 @@ export async function runDailyCollection(input: {
     try {
       const { rows, error } = await deps.collectKeywords(id, day);
       const kr = onOrAfter(rows, from);
-      if (kr.length) await store.upsertKeyedArray(
-        keywordsPath(id, day), kr, (r) => JSON.stringify([r.day, r.country, r.term]),
-        `data: keywords ${id} ${day}`,
-      );
+      // Several searches in one batch can straddle Berlin midnight.
+      const partitions = new Map<string, KeywordRank[]>();
+      for (const row of kr) {
+        const file = keywordsPath(id, row.day);
+        const partition = partitions.get(file);
+        if (partition) partition.push(row);
+        else partitions.set(file, [row]);
+      }
+      for (const [file, observed] of partitions) {
+        await store.upsertKeyedArray(
+          file, observed, r => JSON.stringify([r.day, r.country, r.term]),
+          `data: keywords ${id} ${observed[0].day}`, latestRank,
+        );
+      }
       mark(id, "keywords", !error, { rows: kr.length, error });
     } catch (e: any) { mark(id, "keywords", false, { error: String(e?.message ?? e) }); }
   });

@@ -142,12 +142,17 @@ export function makeStore(gh: GhBackend, opts: { cacheReads?: boolean } = {}) {
     /** Merge rows into an array file keyed by a composite key, replacing dupes. */
     async upsertKeyedArray<T>(
       path: string, rows: T[], keyOf: (r: T) => string, message: string,
+      merge?: (previous: T, incoming: T) => T,
     ): Promise<void> {
       await retryOn409(async () => {
         const existing = await gh.get<T[]>(path);
         const map = new Map<string, T>();
         for (const r of existing?.value ?? []) map.set(keyOf(r), r);
-        for (const r of rows) map.set(keyOf(r), r);
+        for (const row of rows) {
+          const key = keyOf(row);
+          const previous = map.get(key);
+          map.set(key, previous !== undefined && merge ? merge(previous, row) : row);
+        }
         const merged = [...map.values()].sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
         await putIfChanged(path, merged, existing, message);
       });

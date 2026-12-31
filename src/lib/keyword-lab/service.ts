@@ -15,7 +15,7 @@ import {
 } from "@/lib/store/paths";
 import { addDays, berlinDay, dayRange, monthsBetween, rowsInMonth, ymd } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
-import { keywordWatches } from "@/lib/intelligence/keywords";
+import { keywordWatches, latestRank } from "@/lib/intelligence/keywords";
 import { fold, key, latest, markets, type Sample } from "./engine";
 import { actions, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
@@ -143,7 +143,9 @@ async function storedRanks(db: Store, id: string, platform: string, from: string
     if ("checkedAt" in row && typeof row.checkedAt === "string" && Number.isFinite(Date.parse(row.checkedAt))) {
       point.checkedAt = row.checkedAt;
     }
-    positions.set(day + key(row), point);
+    const id = day + key(row);
+    const previous = positions.get(id);
+    positions.set(id, previous ? latestRank(previous, point) : point);
   }
   return { current, history: [...positions.values(), ...priorPositions(earlier, id, current, positions, from)] };
 }

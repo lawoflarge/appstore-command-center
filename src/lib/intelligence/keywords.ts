@@ -1,3 +1,5 @@
+import { isCalendarDay } from "@/lib/countFrom";
+import { berlinDay } from "@/lib/dates";
 import type { AppConfig, KeywordRank } from "@/lib/store/paths";
 
 type Watch = AppConfig["keywords"][number];
@@ -12,22 +14,45 @@ export function keywordWatches(value: unknown): Watch[] {
 
 export interface Opportunity {
   term: string; country: string; rank: number;
-  trend: "improving" | "declining" | "flat";
+  trend: "improving" | "declining" | "flat" | "baseline";
+  day?: string;
+  previous?: { day: string; rank: number };
+}
+
+// On a tie, the caller passes the preferred observation second.
+export function latestRank<T extends KeywordRank>(previous: T, incoming: T): T {
+  const a = Date.parse(previous.checkedAt ?? "");
+  const b = Date.parse(incoming.checkedAt ?? "");
+  return Number.isFinite(a) && (!Number.isFinite(b) || a > b) ? previous : incoming;
+}
+
+function ranked(row: KeywordRank): row is KeywordRank & { rank: number } {
+  if (!isCalendarDay(row.day)) return false;
+  if (row.checkedAt !== undefined) {
+    if (typeof row.checkedAt !== "string") return false;
+    const at = new Date(row.checkedAt);
+    if (!Number.isFinite(at.getTime()) || berlinDay(at) !== row.day) return false;
+  }
+  const depth = row.returned === undefined ? 200 : row.returned;
+  return Number.isInteger(depth) && depth <= 200 &&
+    row.rank != null && Number.isInteger(row.rank) && row.rank >= 1 && row.rank <= depth;
 }
 
 export function keywordOpportunities(hist: KeywordRank[], day: string): Opportunity[] {
-  const today = hist.filter((h) => h.day === day && h.rank != null && h.rank >= 8 && h.rank <= 25);
-  return today
-    .map((t) => {
+  return hist.filter(ranked)
+    .filter(h => h.day === day && h.rank >= 8 && h.rank <= 25)
+    .map<Opportunity>((t) => {
+      // A check outside the results interrupts a trend, even if an older check ranked.
       const prev = hist
-        .filter((h) => h.term === t.term && h.country === t.country && h.day < day && h.rank != null)
+        .filter(h => h.term === t.term && h.country === t.country && h.day < day)
         .sort((a, b) => b.day.localeCompare(a.day))[0];
-      let trend: Opportunity["trend"] = "flat";
-      if (prev && prev.rank != null) {
-        if (t.rank! < prev.rank - 1) trend = "improving";
-        else if (t.rank! > prev.rank + 1) trend = "declining";
-      }
-      return { term: t.term, country: t.country, rank: t.rank!, trend };
+      const current = { term: t.term, country: t.country, rank: t.rank, day };
+      if (!prev || !ranked(prev)) return { ...current, trend: "baseline" };
+      const change = prev.rank - t.rank;
+      return {
+        ...current, previous: { day: prev.day, rank: prev.rank },
+        trend: change > 1 ? "improving" : change < -1 ? "declining" : "flat",
+      };
     })
     .sort((a, b) => a.rank - b.rank);
 }

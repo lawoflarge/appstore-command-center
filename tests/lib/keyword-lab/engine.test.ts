@@ -319,7 +319,7 @@ test("scheduled rank collection reuses top ten without an extra fetch", async ()
     Response.json({ resultCount: 1, results: [{ trackId: 123, trackName: "Test", userRatingCount: 1 }] }),
   );
   vi.stubGlobal("fetch", api);
-  const rows = await collectKeywordRanks("123", [{ country: "us", term: "test" }], s.day);
+  const rows = await collectKeywordRanks("123", [{ country: "us", term: "test" }]);
   expect(rows.rows[0]).toMatchObject({ rank: 1, returned: 1, top: [{ id: "123", ratings: 1 }] });
   expect(api).toHaveBeenCalledTimes(1);
 });

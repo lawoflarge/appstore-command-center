@@ -93,6 +93,7 @@ test("keyword items are capped at 3 per app, highest-ranked first", () => {
   expect(items).toHaveLength(3);
   expect(items.map((i) => i.detail).every((d) => typeof d === "string")).toBe(true);
   expect(items[0].detail).toContain("#9");
+  expect(items[0].title).not.toMatch(/moved|climbing|slipping/);
 });
 
 test("drop anomaly with no nearby release produces availability/seasonality recommendation", () => {
@@ -126,4 +127,23 @@ test("flat keyword trends are not surfaced", () => {
     },
   };
   expect(buildActionItems(insights)).toEqual([]);
+});
+
+test("shows dated keyword evidence and leaves first observations out of alerts", () => {
+  const items = buildActionItems({
+    generatedAt: "2027-01-01",
+    apps: { "1": {
+      name: "Example", anomaly: null, funnel: emptyFunnel(), forecast: emptyForecast(),
+      opportunities: [
+        { term: "new", country: "de", rank: 11, trend: "baseline" },
+        { term: "steady", country: "de", rank: 12, trend: "flat" },
+        { term: "meter", country: "de", rank: 12, trend: "improving",
+          day: "2027-01-01", previous: { day: "2026-12-30", rank: 18 } },
+      ],
+    } },
+  });
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({
+    storefront: "de", detail: "DE · #18 on 2026-12-30 → #12 on 2027-01-01.",
+  });
 });

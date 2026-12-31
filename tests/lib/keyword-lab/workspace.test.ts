@@ -63,3 +63,24 @@ test("reloading a workspace keeps daily result counts and omits old competitor d
   expect(workspace.samples).toEqual([samples[1]]);
   expect(workspace.history).toEqual([legacy, ...samples.map(({ day, checkedAt }) => ({ ...query, day, checkedAt, returned: 0 }))]);
 });
+
+test.each([
+  ["07:00", 3],
+  ["08:00", 3],
+  ["09:00", 12],
+])("uses the freshest position and only full samples for scores (scheduled at %s)", async (time, rank) => {
+  const day = berlinDay();
+  const base = { country: "US", term: "panel cuts", day, returned: 150 };
+  const full = { ...base, rank: 3, checkedAt: day + "T08:00:00.000Z", top: [] };
+  const scheduled = { ...base, country: "us", rank: 12, checkedAt: day + "T" + time + ":00.000Z" };
+  const files = new Map<string, unknown>([
+    [configPath(), { apps: { "42": {} } }],
+    [runStatusPath(), { activeAppIds: ["42"] }],
+    [keywordsPath("42", day), [scheduled]],
+    ["data/42/keyword-lab/IOS-" + day.slice(0, 7) + ".json", [full]],
+  ]);
+  db.readJson.mockImplementation((p: string, fallback: unknown) => files.get(p) ?? fallback);
+  const workspace = await run("workspace", { appId: "42", country: "US", platform: "IOS" });
+  expect(workspace.samples).toEqual([full]);
+  expect(workspace.history).toMatchObject([{ rank, checkedAt: rank === 12 ? scheduled.checkedAt : full.checkedAt }]);
+});

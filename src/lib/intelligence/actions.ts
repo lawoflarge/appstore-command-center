@@ -89,10 +89,12 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
         appId, appName: a.name,
         kind: declining ? "keyword_declining" : "keyword_opportunity",
         severity: "opportunity",
-        title: declining ? `Keyword "${o.term}" is slipping` : `Keyword "${o.term}" is climbing`,
-        detail: declining
-          ? `${o.term} (${o.country}) is now #${o.rank}.`
-          : `${o.term} (${o.country}) is #${o.rank} and climbing.`,
+        title: o.previous && o.day
+          ? `Keyword "${o.term}" moved ${declining ? "down" : "up"}`
+          : `Keyword "${o.term}" ranking`,
+        detail: o.previous && o.day
+          ? `${o.country.toUpperCase()} · #${o.previous.rank} on ${o.previous.day} → #${o.rank} on ${o.day}.`
+          : `${o.term} (${o.country.toUpperCase()}) reached #${o.rank}.`,
         destination: "rankings", storefront: o.country,
         recommendation: declining
           ? "Check the same storefront again. Compare competing listings and confirm Search demand before replacing a keyword."
