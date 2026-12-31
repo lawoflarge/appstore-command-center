@@ -4,7 +4,7 @@ import { act, cleanup, render, screen, fireEvent, within, waitFor } from "@testi
 import Lab from "@/app/keyword-lab/Lab";
 import { Markets, Portfolio } from "@/app/keyword-lab/Overview";
 import * as common from "@/app/keyword-lab/common";
-import type { Workspace } from "@/lib/keyword-lab/contract";
+import type { TrafficRow, Workspace } from "@/lib/keyword-lab/contract";
 vi.mock("@/app/keyword-lab/lab.module.css", () => ({ default: {} }));
 
 const app = {
@@ -322,8 +322,11 @@ test("public competitor lookup uses the selected result country", async () => {
 });
 
 // Search traffic is weekly and can include one metric without the other.
-function trafficRow(day: string, country: string, impressions: number | null, downloads: number | null) {
-  return { day, country, impressions, downloads, productViews: null, listDownloads: null };
+function trafficRow(day: string, country: string, impressions: number | null, downloads: number | null): TrafficRow {
+  return {
+    day, country, impressions, downloads, productViews: null, listDownloads: null,
+    discoverySource: impressions === null ? null : "weekly", downloadSource: downloads === null ? null : "weekly",
+  };
 }
 
 test("a Monday alert selects the prior complete week and exports all filtered markets with numeric deltas", () => {
@@ -344,13 +347,32 @@ test("a Monday alert selects the prior complete week and exports all filtered ma
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   const rows = output.mock.calls[0][1];
   expect(rows.length).toBeGreaterThan(26);
-  expect(rows[1].slice(3)).toEqual(["2026-12-21", 0, null, 7, null, 7, "2026-12-14", 96, -96, 0, "2026-12-28"]);
-  expect(rows[3].slice(-4)).toEqual([null, null, -1, "2026-12-28"]);
+  expect(rows[1].slice(3, 14)).toEqual(["2026-12-21", 0, null, 7, null, 7, "2026-12-14", 96, -96, 0, "2026-12-28"]);
+  expect(rows[3].slice(10, 14)).toEqual([null, null, -1, "2026-12-28"]);
   fireEvent.change(screen.getByLabelText("Market order"), { target: { value: "downloads" } });
   expect(order()).toEqual(["United Kingdom", "Germany", "United States"]);
   fireEvent.change(screen.getByLabelText("Filter markets"), { target: { value: "Germany" } });
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   expect(output.mock.calls[1][1].slice(1).map(row => row[1])).toEqual(["DE"]);
+});
+
+test("the market comparison and export identify both metrics' sources for each week", () => {
+  const report: TrafficRow[] = [
+    { ...trafficRow("2026-12-21", "US", 56, null), discoverySource: "daily" },
+    { ...trafficRow("2026-12-14", "US", 39, 2), downloadSource: "daily" },
+  ];
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  render(<Markets data={w} busy={false} country="US" traffic={report} changeCountry={vi.fn()} load={vi.fn()} />);
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("Selected week · Discovery 7-day sum · Downloads unavailable");
+  expect(status).toHaveTextContent("Previous week · Discovery weekly report · Downloads 7-day sum");
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  const rows = output.mock.calls[0][1];
+  expect(rows[0].slice(-4)).toEqual([
+    "Discovery source", "Download source", "Previous week Discovery source", "Previous week download source",
+  ]);
+  expect(rows.find((row) => row[1] === "US")?.slice(-4)).toEqual(["daily", null, "weekly", "daily"]);
 });
 
 test("no newer or skipped week substitutes for the requested or prior week", () => {

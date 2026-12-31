@@ -254,7 +254,7 @@ server.registerTool(
   "traffic",
   {
     description:
-      "Read weekly aggregate search impressions, product views and first downloads by country for an owned app. Missing data is unknown. No term attribution.",
+      "Read weekly Search impressions, product views and first downloads by country for an owned app. Each row gives discoverySource and downloadSource independently. weekly means Apple's weekly report, daily sums seven verified dates, null means unknown. Daily Discovery fallback covers only the latest completed week. No term attribution.",
     inputSchema: actions.traffic.extend({ country: country.optional() }).strict(),
     annotations,
   },

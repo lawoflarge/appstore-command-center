@@ -28,6 +28,7 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
       "workspace",
     ]);
     expect(tools.every((t) => t.annotations?.readOnlyHint && !t.annotations.destructiveHint)).toBe(true);
+    expect(tools.find((t) => t.name === "traffic")?.description).toMatch(/discoverySource.*downloadSource.*seven/i);
     const result = await client.callTool({ name: "markets", arguments: { country: "de", locale: "de-DE" } });
     expect(result.structuredContent).toMatchObject({ markets: [{ code: "DE", territory: "DEU" }] });
     const invalid = await client.callTool({ name: "markets", arguments: { country: "ZZ" } });
