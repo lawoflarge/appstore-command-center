@@ -222,7 +222,8 @@ export function csv(rows: (string | number | null)[][]) {
       row
         .map((v) => {
           const s = String(v ?? "");
-          const prefix = /^[\s\uFEFF]*[=+@-]/.test(s.normalize("NFKC")) ? "'" : "";
+          const numeric = typeof v === "number" && Number.isFinite(v);
+          const prefix = !numeric && /^[\s\uFEFF]*[=+@-]/.test(s.normalize("NFKC")) ? "'" : "";
           return '"' + prefix + s.replace(/"/g, '""') + '"';
         })
         .join(","),

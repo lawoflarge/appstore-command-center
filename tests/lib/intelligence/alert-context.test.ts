@@ -156,6 +156,7 @@ test("complete Search acquisition separates list, product page and daily firsts"
   expect(items[0].detail).toContain("Product page 7 → 7");
   expect(items[0].recommendation).toMatch(/results list/i);
   expect(items[0].destination).toBe("markets");
+  expect(items[0].period).toEqual({ through: "2026-07-04", metric: "downloads" });
   expect(items[1].detail).toContain("Search 2");
   expect(items[1].detail).not.toContain("28 → 14");
 });
@@ -183,6 +184,7 @@ test("eligibility of Search visibility alerts needs both weeks of dated evidence
   });
   const result = await snapshotFor(rows);
   expect(result[0].kind).toBe("search_visibility");
+  expect(result[0].period).toEqual({ through: "2026-07-04", metric: "impressions" });
   expect(result[0].detail).toContain("Search impressions 700 → 350");
   expect(result[0].recommendation).toMatch(/storefront/i);
   const partial: AnalyticsDay[] = [...rows];

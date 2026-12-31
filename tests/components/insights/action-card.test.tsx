@@ -57,3 +57,13 @@ test.each(["full", "compact"] as const)("links from %s Search alerts to this app
   rerender(<ActionCard item={{ ...item, destination: "markets", appId: "3&view=other" }} variant={variant} />);
   expect(queryByRole("link")).toBeNull();
 });
+
+test.each(["full", "compact"] as const)("validates the market period on %s links", variant => {
+  const update = { ...item, destination: "markets" as const, period: { through: "2026-12-28", metric: "impressions" as const } };
+  const { getByRole, rerender } = render(<ActionCard item={update} variant={variant} />);
+  expect(getByRole("link").getAttribute("href")).toBe(
+    "/keyword-lab?appId=1&view=markets&through=2026-12-28&metric=impressions",
+  );
+  rerender(<ActionCard item={{ ...update, period: { ...update.period, through: "2026-12-28&view=other" } }} variant={variant} />);
+  expect(getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=1&view=markets");
+});

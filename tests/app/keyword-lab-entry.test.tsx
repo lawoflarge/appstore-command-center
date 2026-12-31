@@ -211,3 +211,54 @@ test("an empty portfolio never auto-opens a public app", async () => {
     Object.assign(modal, { showModal, close });
   }
 });
+
+test("accepted market dates stay attached to the visible app and update without a fetch", async () => {
+  const route = { appId: "51", view: "markets", through: "2026-12-28" };
+  const { rerender } = render(await page(route));
+  expect(await screen.findByText(/Insights period/)).toHaveTextContent("2026-12-22 – 2026-12-28");
+  expect(screen.getByText(/dates differ/)).toHaveTextContent("2026-12-21 – 2026-12-27");
+  rerender(await page({ ...route, through: "2026-12-27" }));
+  expect(screen.getByText(/Insights period/)).toHaveTextContent("2026-12-21 – 2026-12-27");
+  expect(screen.queryByText(/dates differ/)).toBeNull();
+  const invalid: Record<string, string | string[]>[] = [
+    { through: "2026-02-29" }, { through: [route.through, route.through] },
+    { metric: ["downloads", "impressions"] }, { metric: "elsewhere" },
+  ];
+  for (const bad of invalid) {
+    rerender(await page({ ...route, ...bad }));
+    expect(screen.queryByText(/Insights period/)).toBeNull();
+  }
+  expect(opened).toEqual(["workspace/51/visible"]);
+  rerender(await page({ ...route, appId: "63" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Markets" }));
+  expect(screen.queryByText(/Insights period/)).toBeNull();
+  expect(opened).toEqual(["workspace/51/visible", "workspace/42/visible"]);
+});
+
+test("a draft discard belongs only to the confirmed period and metric", async () => {
+  const prior = location.href;
+  history.replaceState(null, "", "/keyword-lab?appId=51");
+  const link = document.createElement("a");
+  link.href = "/keyword-lab?appId=51&view=markets&through=2026-12-28&metric=downloads";
+  link.onclick = e => e.preventDefault();
+  document.body.append(link);
+  const allow = vi.spyOn(window, "confirm").mockReturnValue(true);
+  try {
+    const { rerender } = render(await page({ appId: "51" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Optimize" }));
+    fireEvent.change(screen.getByLabelText(/Keywords ·/), { target: { value: "tiles,grid" } });
+    fireEvent.click(link);
+    const route = { appId: "51", view: "markets", through: "2026-12-28", metric: "downloads" };
+    rerender(await page({ ...route, metric: "impressions" }));
+    expect(screen.getByLabelText(/Keywords ·/)).toHaveValue("tiles,grid");
+    rerender(await page({ ...route, through: "2026-12-27" }));
+    expect(screen.getByLabelText(/Keywords ·/)).toHaveValue("tiles,grid");
+    rerender(await page(route));
+    expect(await screen.findByText(/Insights period/)).toHaveTextContent("2026-12-22 – 2026-12-28");
+    expect(opened).toEqual(["workspace/51/visible"]);
+  } finally {
+    allow.mockRestore();
+    link.remove();
+    history.replaceState(null, "", prior);
+  }
+});

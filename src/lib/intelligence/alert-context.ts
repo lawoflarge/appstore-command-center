@@ -92,7 +92,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
 
   let nextCheck: NextCheck | undefined;
   if (lostReach && (lead === "Search" || saved.leak === "search_visibility"))
-    nextCheck = { destination: "markets", recommendation: "Compare Search impressions by storefront. Check local keyword ranks where visibility fell most." };
+    nextCheck = { destination: "markets", metric: "impressions", recommendation: "Compare Search impressions by storefront. Check local keyword ranks where visibility fell most." };
   else if (lead === "Search")
     nextCheck = { destination: "markets", recommendation: listLoss
       ? "Test one opening screenshot for the results list. Track first downloads that bypass the product page."
