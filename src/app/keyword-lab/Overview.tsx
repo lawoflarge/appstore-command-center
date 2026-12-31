@@ -33,6 +33,12 @@ function difference(current?: number | null, previous?: number | null) {
   return current == null || previous == null ? null : current - previous;
 }
 
+function reportSources(row?: TrafficRow) {
+  const label = (source?: TrafficRow["discoverySource"]) =>
+    source === "weekly" ? "weekly report" : source === "daily" ? "7-day sum" : "unavailable";
+  return `Discovery ${label(row?.discoverySource)} · Downloads ${label(row?.downloadSource)}`;
+}
+
 export function Markets({ traffic, busy, country, version, data, changeCountry, load, period }: MarketsProps) {
   const listings = version?.listings;
   const coverage = version && localePlan(version, data);
@@ -205,6 +211,10 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
                 "Search impression change",
                 "First download change",
                 "Insights week ending",
+                "Discovery source",
+                "Download source",
+                "Previous week Discovery source",
+                "Previous week download source",
               ],
               ...rows.map((m) => [
                 m.name,
@@ -221,6 +231,10 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
                 difference(m.current?.impressions, m.previous?.impressions),
                 difference(m.current?.downloads, m.previous?.downloads),
                 period?.through ?? null,
+                m.current?.discoverySource ?? null,
+                m.current?.downloadSource ?? null,
+                m.previous?.discoverySource ?? null,
+                m.previous?.downloadSource ?? null,
               ]),
             ])
           }
@@ -232,10 +246,15 @@ export function Markets({ traffic, busy, country, version, data, changeCountry, 
         <p className={s.muted} role="status">
           Showing {day} – {addDays(day, 6)} against {previous} – {addDays(previous, 6)}.
           {!dates.includes(previous) && " No report for the preceding week. Changes are unavailable."}
+          <br />
+          Selected week · {reportSources(traffic?.find((r) => r.day === day))}
+          {dates.includes(previous) && (
+            <><br />Previous week · {reportSources(traffic?.find((r) => r.day === previous))}</>
+          )}
         </p>
       )}
       <p className={s.muted}>
-        Changes are relative to the preceding week. No page is a subset of first downloads. Missing reports appear as dashes.
+        Discovery covers Search impressions and product page views. No page is a subset of first downloads. Missing reports appear as dashes.
         Apple does not identify individual organic keywords in these totals.
       </p>
       {!rows.length ? (
