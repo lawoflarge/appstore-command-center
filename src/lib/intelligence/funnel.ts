@@ -9,6 +9,21 @@ export interface SearchWeek {
 }
 
 type Counts = { prior: number; current: number };
+export type WeekdayPair = Counts & { day: string; search?: Counts; browse?: Counts };
+
+function weekdayPair(prior: FunnelDay, current: FunnelDay): WeekdayPair {
+  const pair: WeekdayPair = { day: current.day, prior: prior.downloads, current: current.downloads };
+  const split = (row: FunnelDay) => row.downloadsProcessed && row.bySource
+    ? sourceTotals([{ downloads: row.downloads, bySource: row.bySource }]) : undefined;
+  const before = split(prior), after = split(current);
+  if (before && after) {
+    const channel = (name: string) => ({ prior: before.get(name) ?? 0, current: after.get(name) ?? 0 });
+    pair.search = channel("App Store search");
+    pair.browse = channel("App Store browse");
+  }
+  return pair;
+}
+
 type MatchedDownloads = Counts & {
   days: number;
   search?: {
@@ -154,16 +169,17 @@ export function funnelWeeks(rows: FunnelDay[], day: string) {
   const funnelToday = sum(current), funnelBaseline = sum(prior);
   // Only a validated 14-day window can pair the same weekdays. Keep dated
   // zeros, but never let a missing report create a zero in a matched pair.
+  const earlier: FunnelDay[] = [], later: FunnelDay[] = [];
+  for (const [i, row] of current.entries()) {
+    if (!reportedDownloads(row, day) || !reportedDownloads(prior[i], day)) continue;
+    earlier.push(prior[i]);
+    later.push(row);
+  }
   if (funnelToday.downloadDays !== 7 || funnelBaseline.downloadDays !== 7) {
-    const earlier: FunnelDay[] = [], later: FunnelDay[] = [];
-    for (const [i, row] of current.entries()) {
-      if (!reportedDownloads(row, day) || !reportedDownloads(prior[i], day)) continue;
-      earlier.push(prior[i]);
-      later.push(row);
-    }
     funnelToday.matched = matchedDownloads(earlier, later);
   }
-  return { funnelToday, funnelBaseline };
+  const weekdayPairs = later.map((row, i) => weekdayPair(earlier[i], row));
+  return { funnelToday, funnelBaseline, weekdayPairs };
 }
 
 export function pendingFunnel(): FunnelDiagnosis {

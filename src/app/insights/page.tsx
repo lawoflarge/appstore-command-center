@@ -2,6 +2,7 @@ import { Nav } from "@/components/glass/Nav";
 import { isCalendarDay } from "@/lib/countFrom";
 import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
 import { Card } from "@/components/glass/Card";
+import { WeekdayImpact } from "@/components/insights/WeekdayImpact";
 import { WeeklyCoverage } from "@/components/insights/WeeklyCoverage";
 import { weeklyCoverage } from "@/lib/intelligence/funnel";
 import { ActionCard } from "@/components/insights/ActionCard";
@@ -137,6 +138,7 @@ export default async function InsightsPage() {
         <Card>No alerts in this snapshot.</Card>
       )}
 
+      <WeekdayImpact insights={insights} />
       {incomplete.length > 0 && <WeeklyCoverage entries={incomplete} />}
 
       {(items.length > 0 || incomplete.length > 0) && allClear.length > 0 && (
