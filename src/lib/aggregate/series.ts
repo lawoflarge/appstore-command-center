@@ -2,8 +2,8 @@
 import type { ChartCard, Metric, SeriesData, Point } from "@/lib/dashboards/types";
 import { isBreakdownCompatible } from "@/lib/dashboards/compatibility";
 import { addDays, reviewDay } from "@/lib/dates";
-import { hasDiscoveryCoverage, hasFunnelCoverage } from "@/lib/intelligence/funnel";
-import { hasReportedDownloads } from "./downloads";
+import { isCalendarDay } from "@/lib/countFrom";
+import { hasFunnelCoverage, reportedDiscovery, reportedDownloads } from "@/lib/intelligence/funnel";
 import type {
   SalesDay, AnalyticsDay, RatingPoint, Review, KeywordRank, AppMeta, RedownloadHistory,
 } from "@/lib/store/paths";
@@ -150,7 +150,7 @@ function bucketRatios(metric: Metric, apps: string[], raw: RawBundle, key: Bucke
       continue;
     }
     for (const r of raw.analytics[appId] ?? []) {
-      if (installs ? !hasFunnelCoverage(r) : !hasDiscoveryCoverage(r)) continue;
+      if (installs ? !hasFunnelCoverage(r, raw.today) : !reportedDiscovery(r, raw.today)) continue;
       add(r.day, installs ? r.downloads : r.pageViews, installs ? r.pageViews : r.impressions);
     }
   }
@@ -176,11 +176,13 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
   // Downloads: analytics is the source of truth (matches ASC Overview); fall back to the
   // finance sales TSV only when analytics has no download reports for this app.
   if (card.metric === "downloads") {
-    const analytics = raw.analytics[appId] ?? [];
-    if (hasReportedDownloads(analytics)) {
-      for (const r of analytics) if (!r.downloadsPending) out.set(r.day, r.downloads);
+    const analytics = (raw.analytics[appId] ?? []).filter(r => reportedDownloads(r, raw.today));
+    if (analytics.length) {
+      for (const r of analytics) out.set(r.day, r.downloads);
     } else {
-      for (const r of raw.sales[appId] ?? []) if (r.total || r.reportAvailable) out.set(r.day, r.total);
+      for (const r of raw.sales[appId] ?? []) {
+        if (isCalendarDay(r.day) && r.day <= raw.today && (r.total || r.reportAvailable)) out.set(r.day, r.total);
+      }
     }
     return out;
   }
@@ -197,7 +199,7 @@ function appDayMap(card: ChartCard, appId: string, raw: RawBundle): Map<string, 
       // metrics. Only Discovery events establish coverage for its two counters.
       const value = metricValueFromRow(card.metric, "analytics", r);
       const discovery = card.metric === "impressions" || card.metric === "pageViews";
-      if (discovery ? hasDiscoveryCoverage(r) : value) out.set(r.day, value);
+      if (discovery ? reportedDiscovery(r, raw.today) : value) out.set(r.day, value);
     }
   } else if (src === "ratings") {
     // A lookup with no successful storefront results also returns count zero.
@@ -267,13 +269,12 @@ function breakdownBySource(card: ChartCard, raw: RawBundle): { key: string; labe
   const key = bucketKey(card, raw.today);
   const perSource = new Map<string, Map<string, number>>();
   for (const appId of apps) {
-    const analytics = raw.analytics[appId] ?? [];
+    const analytics = (raw.analytics[appId] ?? []).filter(r => reportedDownloads(r, raw.today));
     // The total falls back to Sales and Trends until the first analytics download report.
     // These records have no channel, even when the download count is known.
-    const rows = hasReportedDownloads(analytics) ? analytics : Array.from(appDayMap(card, appId, raw),
-      ([day, downloads]) => ({ day, downloads, downloadsPending: false, bySource: { Unattributed: downloads } }));
+    const rows = analytics.length ? analytics : Array.from(appDayMap(card, appId, raw),
+      ([day, downloads]) => ({ day, downloads, bySource: { Unattributed: downloads } }));
     for (const r of rows) {
-      if (r.downloadsPending) continue;
       const day = key(r.day);
       if (!day) continue;
       // Keep undisclosed sources in the chart without attributing them to a known channel.
@@ -309,7 +310,7 @@ function funnelSeries(card: ChartCard, raw: RawBundle): Extract<SeriesData, { ki
   for (const appId of apps) {
     for (const r of raw.analytics[appId] ?? []) {
       if (!inWindow(r.day, window)) continue;
-      if (!hasFunnelCoverage(r)) {
+      if (!hasFunnelCoverage(r, raw.today)) {
         pending.add(r.day);
         continue;
       }

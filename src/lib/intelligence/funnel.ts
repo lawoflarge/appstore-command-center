@@ -1,7 +1,7 @@
 import { isCalendarDay } from "@/lib/countFrom";
 import { reconciledSearchPages, reconciledTraffic, sourceTotals } from "@/lib/sources/analytics";
 import type { AnalyticsDay } from "@/lib/store/paths";
-import { addDays, dayRange } from "@/lib/dates";
+import { addDays, berlinDay, dayRange } from "@/lib/dates";
 
 export interface SearchWeek {
   impressions: number;
@@ -83,14 +83,19 @@ export function hasDiscoveryCoverage(row: FunnelDay) {
   return row.discoveryReported === true || row.impressions > 0 || row.pageViews > 0;
 }
 
-export function hasFunnelCoverage(row: FunnelDay) {
-  return !row.downloadsPending && hasDiscoveryCoverage(row);
+export function reportedDiscovery(row: FunnelDay, snapshot: string) {
+  return isCalendarDay(row.day) && row.day <= snapshot && hasDiscoveryCoverage(row) &&
+    deliveredBy(row.day, row.discoveryProcessed, snapshot);
+}
+
+export function hasFunnelCoverage(row: FunnelDay, snapshot = berlinDay()) {
+  return reportedDownloads(row, snapshot) && reportedDiscovery(row, snapshot);
 }
 
 // A Discovery row starts at zero downloads. An actual zero needs a dated
 // Downloads report. A positive count is evidence even on an older row.
 export function reportedDownloads(row: Pick<FunnelDay, "day" | "downloads" | "downloadsPending" | "downloadsProcessed">, day: string) {
-  return !row.downloadsPending && Number.isSafeInteger(row.downloads) && row.downloads >= 0 &&
+  return isCalendarDay(row.day) && row.day <= day && !row.downloadsPending && Number.isSafeInteger(row.downloads) && row.downloads >= 0 &&
     deliveredBy(row.day, row.downloadsProcessed, day) && (row.downloads > 0 || !!row.downloadsProcessed);
 }
 

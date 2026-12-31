@@ -259,6 +259,22 @@ describe("calendar buckets", () => {
     sessions: 0, activeDevices: 0, deletions: 0, crashes: 0,
   });
 
+  it("uses the Discovery processing date independently of the Downloads report", () => {
+    const raw = fakeBundle();
+    const row = { ...analytics("2026-05-21", 100), pageViews: 10, downloads: 7, discoveryProcessed: "2026-05-23" };
+    raw.analytics["1"] = [row];
+    const chart = (metric: ChartCard["metric"]) => buildSeries({ ...baseCard, metric }, raw);
+    expect(chart("downloads")).toMatchObject({ points: [{ day: row.day, value: 7 }] });
+    for (const metric of ["impressions", "pageViews", "convPageToInstall", "convImpressionToPage"] as const) {
+      expect(chart(metric)).toMatchObject({ points: [] });
+    }
+    raw.today = "2026-05-23";
+    expect(chart("impressions")).toMatchObject({ points: [{ day: row.day, value: 100 }] });
+    expect(chart("convImpressionToPage")).toMatchObject({ points: [{ day: row.day, value: 0.1 }] });
+    raw.analytics["1"] = [{ ...row, discoveryProcessed: "2026-05-19" }];
+    expect(chart("impressions")).toMatchObject({ points: [] });
+  });
+
   function calendarBundle(): RawBundle {
     const raw = fakeBundle();
     raw.today = "2026-07-01";
@@ -357,6 +373,7 @@ describe("calendar buckets", () => {
     const raw = calendarBundle();
     raw.analytics["1"][0].downloads = 9;
     raw.analytics["1"][1].downloads = 0;
+    raw.analytics["1"][1].downloadsProcessed = raw.today;
     raw.analytics["1"][2].downloadsPending = true;
     raw.analytics["2"] = [{ ...analytics("2026-07-01", 70), downloads: 1 }];
     const card = { ...baseCard, metric: "convPageToInstall", bucket: "week", appIds: "all" } as const;
@@ -416,6 +433,24 @@ describe("calendar buckets", () => {
     ] });
   });
 
+  it("ignores an undated zero for installs while retaining its independent page traffic", () => {
+    const raw = fakeBundle();
+    const card = { ...baseCard, bucket: "week" } as const;
+    const points = [{ day: "2026-05-18", value: 36 }];
+    const traffic = { ...analytics(raw.today, 100), pageViews: 10, downloads: 0, bySource: {} };
+    for (const row of [traffic, { ...traffic, downloads: 26, downloadsProcessed: "2026-05-23" }]) {
+      raw.analytics["1"] = [row];
+      expect(buildSeries(card, raw)).toEqual({ kind: "area", points });
+      expect(buildSeries({ ...card, viz: "stackedArea", breakdown: "source" }, raw)).toEqual({
+        kind: "stackedArea", series: [{ key: "Unattributed", label: "Unattributed", points }],
+      });
+      expect(buildSeries({ ...baseCard, metric: "convImpressionToPage" }, raw))
+        .toEqual({ kind: "area", points: [{ day: raw.today, value: 0.1 }] });
+      expect(buildSeries({ ...baseCard, metric: "convPageToInstall" }, raw)).toEqual({ kind: "area", points: [] });
+      expect(buildSeries({ ...baseCard, viz: "funnel" }, raw)).toMatchObject({ pendingDays: 1 });
+    }
+  });
+
   it("uses sales only until an app has its first confirmed analytics download row", () => {
     const raw = fakeBundle();
     raw.analytics["1"] = [{ ...analytics(raw.today, 0), discoveryReported: true, downloadsPending: true }];
@@ -426,7 +461,7 @@ describe("calendar buckets", () => {
     expect(buildSeries(bySource, raw)).toEqual({ kind: "stackedArea", series: [
       { key: "Unattributed", label: "Unattributed", points },
     ] });
-    raw.analytics["1"].push({ ...analytics("2026-05-20", 0), bySource: {} });
+    raw.analytics["1"].push({ ...analytics("2026-05-20", 0), downloadsProcessed: "2026-05-21", bySource: {} });
     expect(buildSeries(baseCard, raw)).toEqual({ kind: "area", points: [{ day: "2026-05-20", value: 0 }] });
     expect(buildSeries(bySource, raw)).toEqual({ kind: "stackedArea", series: [] });
   });
@@ -455,7 +490,7 @@ describe("calendar buckets", () => {
   it("distinguishes confirmed zero downloads from pending rows and missing reports", () => {
     const raw = calendarBundle();
     raw.analytics["1"] = [
-      { ...analytics("2026-06-30", 25), downloads: 0 },
+      { ...analytics("2026-06-30", 25), downloads: 0, downloadsProcessed: raw.today },
       { ...analytics(raw.today, 4), downloads: 0, downloadsPending: true },
     ];
     expect(buildSeries(baseCard, raw)).toEqual({ kind: "area", points: [{ day: "2026-06-30", value: 0 }] });

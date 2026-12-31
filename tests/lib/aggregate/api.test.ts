@@ -112,7 +112,11 @@ test("Glance keeps sales available until the first analytics download report, in
   });
   expect((await buildGlance(store, ["1"], "2026-07")).apps[0])
     .toMatchObject({ latestDay: "2026-07-13", today: 4, total: 4 });
-  rows.set("data/1/analytics/2026-07.json", [pending, { day: "2026-07-12", downloads: 0 }]);
+  const placeholder = { day: "2026-07-12", downloads: 0, impressions: 8 };
+  rows.set("data/1/analytics/2026-07.json", [pending, placeholder]);
+  expect((await buildGlance(store, ["1"], "2026-07")).apps[0])
+    .toMatchObject({ latestDay: "2026-07-13", today: 4, total: 4 });
+  rows.set("data/1/analytics/2026-07.json", [pending, { ...placeholder, downloadsProcessed: "2026-07-13" }]);
   expect((await buildGlance(store, ["1"], "2026-07")).apps[0])
     .toMatchObject({ latestDay: "2026-07-12", today: 0, total: 0 });
 });
@@ -254,4 +258,43 @@ test("buildGlance counts a countFrom app only from its cutoff and leaves other a
   expect(reads).not.toContain("data/1/analytics/2026-09.json");
   expect(reads).not.toContain("data/1/analytics/2026-10.json");
   expect(reads).toContain("data/2/analytics/2026-10.json");
+});
+
+test("Glance limits sales fallback and ratings to the snapshot date", async () => {
+  const values = new Map<string, unknown>([
+    ["data/1/meta.json", { appId: "1", name: "One", firstSeen: "2026-05-01" }],
+    ["data/1/analytics/2026-05.json", [{ day: "2026-05-22", downloads: 0, impressions: 9 }]],
+    ["data/1/sales/2026-05.json", [
+      { day: "2026-05-00", total: 99 }, { day: "2026-05-21", total: 3 }, { day: "2026-05-23", total: 20 },
+    ]],
+    ["data/1/ratings/2026-05.json", [
+      { day: "2026-05-21", avg: 4, count: 10 }, { day: "2026-05-23", avg: 5, count: 30 },
+    ]],
+  ]);
+  const store = makeStore({
+    get: async <T>(path: string) => values.has(path) ? { value: values.get(path) as T, sha: "test" } : null,
+    put: async () => {},
+  });
+  const result = await buildGlance(store, ["1"], "2026-05", "2026-05-22");
+  expect(result.latestDay).toBe("2026-05-21");
+  expect(result.apps[0]).toMatchObject({ today: 3, total: 3, rating: { avg: 4, count: 10 } });
+  expect(result.blendedRating).toEqual({ avg: 4, count: 10 });
+});
+
+test("Glance respects hidden and archived settings even for explicitly requested IDs", async () => {
+  const gets: string[] = [];
+  const values = new Map<string, unknown>([
+    ["data/config.json", { apps: { "1": { hidden: true }, "2": { archived: true } } }],
+    ...["1", "2", "3"].map(id => [`data/${id}/meta.json`, { appId: id, name: id, firstSeen: "2026-05-01" }] as const),
+  ]);
+  const store = makeStore({
+    get: async <T>(path: string) => {
+      gets.push(path);
+      return values.has(path) ? { value: values.get(path) as T, sha: "test" } : null;
+    },
+    put: async () => {},
+  });
+  const result = await buildGlance(store, ["1", "2", "3"], "2026-05", "2026-05-22");
+  expect(result.apps.map(app => app.name)).toEqual(["3"]);
+  expect(gets.some(path => /^data\/[12]\//.test(path))).toBe(false);
 });
