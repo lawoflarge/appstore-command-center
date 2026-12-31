@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { berlinDay, berlinTime } from "@/lib/dates";
 import { fold, key } from "@/lib/keyword-lab/engine";
+import { fullLists, topTenOutcome, topTenSummary } from "@/lib/keyword-lab/position-summary";
 import type { PositionReport } from "@/lib/keyword-lab/release-positions";
 import { exportCSV, Limit, market, message, num, request } from "./common";
 import s from "./lab.module.css";
@@ -24,10 +25,12 @@ function exportPositions(appId: string, report: PositionReport, rows: Row[]) {
       "App ID", "Baseline", "Version", "Release UTC", "Window days", "From UTC", "Through UTC", "Window open",
       "Release overlap", "As of UTC", "Storefront", "Query", "Outcome", "Places gained",
       ...fields.map((f) => "Before " + f), ...fields.map((f) => "After " + f),
+      "Top ten outcome", "At least ten products on both dates",
     ],
     ...rows.map((r) => [
       appId, baseline, version, release, days, from, through, open ? "yes" : "no", overlap ? "yes" : "no", asOf,
       r.country, r.term, labels[r.status], r.change, ...values(r.before), ...values(r.after),
+      topTenOutcome(r), r.before && r.after ? (fullLists(r) ? "yes" : "no") : null,
     ]),
   ]);
 }
@@ -70,6 +73,34 @@ function Movement({ row }: { row: Row }) {
   );
 }
 
+function Visibility({ rows }: { rows: Row[] }) {
+  const { observed, fullLists: full, largestRepeatedLoss: loss } = topTenSummary(rows);
+  if (!rows.length) return null;
+  return (
+    <div className={s.note}>
+      <strong>Top ten visibility</strong>
+      <p className={s.muted}>Uses the selected storefront and query before filtering by position change.</p>
+      {!observed ? <p>No comparable results on both dates.</p> : (
+        <>
+          <p>
+            {num(observed.before)} → {num(observed.after)} across {num(observed.pairs)} comparable {observed.pairs === 1 ? "pair" : "pairs"}, including short lists.
+          </p>
+          {full ? (
+            <p>
+              {num(full.before)} → {num(full.after)} across {num(full.pairs)} {full.pairs === 1 ? "pair" : "pairs"} with at least 10 products on both dates.
+              {" "}{num(full.entries)} entered · {num(full.exits)} left
+            </p>
+          ) : <p>No comparable pair has ten products on both dates.</p>}
+          {loss && <p>
+            Largest drop for a repeated phrase across full lists · <bdi dir="auto">{loss.term}</bdi>
+            {" "}· {num(loss.before)} → {num(loss.after)} in {num(loss.pairs)} storefronts
+          </p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Matches({ appId, report }: { appId: string; report: PositionReport }) {
   const [query, search] = useState("");
   const [country, select] = useState("");
@@ -78,8 +109,13 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
   const stores = [...new Set(report.rows.map((r) => r.country))].sort();
   const term = fold(query);
   const rows = report.rows.filter((r) => (!country || r.country === country) && fold(r.term).includes(term));
-  const matching = status ? rows.filter((r) => r.status === status) : rows;
-  const count = (value: string) => rows.filter((r) => r.status === value).length;
+  function matches(r: Row, value: string) {
+    if (value === "tenEntry") return fullLists(r) && topTenOutcome(r) === "Entry";
+    if (value === "tenExit") return fullLists(r) && topTenOutcome(r) === "Exit";
+    return r.status === value;
+  }
+  const matching = status ? rows.filter((r) => matches(r, status)) : rows;
+  const count = (value: string) => rows.filter((r) => matches(r, value)).length;
   return (
     <>
       <div className={s.row}>
@@ -98,11 +134,14 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
           Position change
           <select value={status} onChange={(e) => { filter(e.target.value); show(10); }}>
             <option value="">All ({num(rows.length)})</option>
+            <option value="tenExit">Left top ten · full lists ({num(count("tenExit"))})</option>
+            <option value="tenEntry">Entered top ten · full lists ({num(count("tenEntry"))})</option>
             {Object.entries(labels).map(([id, name]) =>
               <option key={id} value={id}>{name} ({num(count(id))})</option>)}
           </select>
         </label>
       </div>
+      <Visibility rows={rows} />
       <div className={s.spread}>
         <p role="status">{matching.length
           ? num(Math.min(shown, matching.length)) + " of " + num(matching.length) + " shown"
@@ -161,7 +200,7 @@ function Comparison({ appId, version, baseline, release, days }: Anchor & { days
         <>
           <div className={s.note}>
             <strong>
-              {num(compared)} of {num(report.rows.length)} {report.rows.length === 1 ? "search" : "searches"} comparable across all storefronts
+              {num(compared)} of {num(report.rows.length)} {report.rows.length === 1 ? "search" : "searches"} with a measurable position across all storefronts
             </strong>
             <p>{num(count("up"))} rose · {num(count("down"))} fell · {num(count("same"))} held · {num(count("entered"))} entered · {num(count("left"))} left</p>
           </div>
@@ -169,6 +208,9 @@ function Comparison({ appId, version, baseline, release, days }: Anchor & { days
             <summary>How to read these positions</summary>
             Each row compares the latest iPhone catalog check on either side of release for the same query and store.
             To confirm an entry or exit, the other list must reach the observed position.
+            Top ten visibility includes comparable searches where both lists omitted the app. It excludes missing,
+            empty and inconclusive results. Full lists contain at least ten products on each date.
+            The same phrase can move in several storefronts together.
             When Berlin and UTC dates differ, both appear. These checks cannot identify which keywords drove downloads.
           </details>
           <Matches appId={appId} report={report} />

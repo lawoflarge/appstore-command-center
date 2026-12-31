@@ -345,7 +345,7 @@ server.registerTool(
   "release_positions",
   {
     description:
-      "Compare stored iPhone catalog samples for an owned version with canComparePositions in outcomes. Use the same query and country within 7 or 28 days on either side of the UTC release day, which is excluded. No new searches. Positive change means a better position. entered and left require comparable depth. A missing observation or an empty result is not a rank. Check open windows and overlap. Positions cannot attribute downloads.",
+      "Compare stored iPhone catalog samples for an owned version with canComparePositions in outcomes. Use the same query and country within 7 or 28 days on either side of the UTC release day, which is excluded. No new searches. Positive change means a better position. entered and left require comparable depth. topTen summarizes comparable pairs before paging. Compare observed to fullLists (ten or more results on both dates). largestRepeatedLoss uses full lists in multiple storefronts. Null means no evidence or no repeated decline. A missing observation or an empty result is not a rank. Check open windows and overlap. Positions cannot attribute downloads.",
     inputSchema: actions.releasePositions.extend({
       country: country.optional(),
       offset: z.number().int().min(0).max(100000).default(0),
