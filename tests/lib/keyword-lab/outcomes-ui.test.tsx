@@ -274,3 +274,32 @@ test("load a draft on demand without changing outcomes, including a same-version
   fireEvent.click(screen.getByRole("button", { name: "Hide private proposals" }));
   expect(screen.queryByText("Zuschnitt")).toBeNull();
 });
+
+test("top ten evidence follows the storefront and term, while the result filter controls the export", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  const rows = [
+    { ...positions[3], term: "blade" },
+    { ...positions[3], term: "Blade", country: "GB" },
+    { ...positions[0], term: "blade", status: "entered", change: null, before: { ...earlier, rank: null, returned: 4 },
+      after: { ...later, rank: 2, returned: 5 } },
+    positions[2],
+  ];
+  published(async () => Response.json({ data: { ...compared, rows } }));
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  expect(await screen.findByText(/2 → 1 across 3 comparable pairs/)).toBeTruthy();
+  expect(screen.getByText(/2 → 0 across 2 pairs with at least 10 products/)).toBeTruthy();
+  expect(screen.getByText(/Largest drop for a repeated phrase/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Position change"), { target: { value: "tenExit" } });
+  fireEvent.click(screen.getByRole("button", { name: "Export 2 searches" }));
+  const [, [header, ...exported]] = csv.mock.calls[0];
+  expect(exported.map((r: unknown[]) => r[header.indexOf("Top ten outcome")])).toEqual(["Exit", "Exit"]);
+  expect(exported.map((r: unknown[]) => r[header.indexOf("At least ten products on both dates")])).toEqual(["yes", "yes"]);
+  fireEvent.change(screen.getByLabelText("Storefront for positions"), { target: { value: "JP" } });
+  expect(screen.getByText("No matching searches.")).toBeTruthy();
+  expect(screen.queryByText(/Largest drop for a repeated phrase/)).toBeNull();
+  expect(screen.getByText(/0 → 1 across 1 comparable pair/)).toBeTruthy();
+  expect(screen.getByText(/No comparable pair has ten products on both dates/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Filter queries"), { target: { value: "unseen" } });
+  expect(screen.queryByText("Top ten visibility", { selector: "strong" })).toBeNull();
+});

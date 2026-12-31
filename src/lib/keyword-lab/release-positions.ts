@@ -2,6 +2,7 @@ import { z } from "zod";
 import { berlinDay, ymd } from "@/lib/dates";
 import { country, term, type Workspace } from "./contract";
 import { key } from "./engine";
+import { topTenSummary } from "./position-summary";
 
 export type ReleaseWindow = {
   baseline: string;
@@ -99,6 +100,7 @@ export function positionPage(report: PositionReport, country: string | undefined
   for (const row of matching) counts[row.status] = (counts[row.status] ?? 0) + 1;
   return {
     ...window, allStorefrontConflicts: conflicts, country: country ?? null, counts, total: matching.length, offset,
+    topTen: topTenSummary(matching),
     rows: matching.slice(offset, offset + limit),
   };
 }

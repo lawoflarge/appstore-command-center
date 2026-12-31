@@ -38,6 +38,10 @@ A position-only record in the validated app partition is independent evidence fo
 
 A positive change means the app moved closer to first place. Entry and exit require the opposite sample to reach the observed position. An empty result, an absent check, an inconclusive short list and an app outside both samples stay separate. Regional availability, catalog changes and other releases can affect the result. Rankings cannot establish search volume, incremental downloads or proceeds.
 
+Top ten visibility counts comparable query and storefront pairs, including searches where both lists omit the app. A pair with a missing reading, an empty list or an inconclusive entry or exit is excluded. The first count uses every qualifying pair. The second requires ten or more products on each date. Short lists can make an appearance look like a top ten gain even when the query returned few products.
+
+In `release_positions`, `topTen.observed` and `topTen.fullLists` report pair counts, prior and current top ten appearances, entries and exits. Null means no eligible pairs. A measured zero is kept. `largestRepeatedLoss` identifies the largest net drop for a normalized phrase across at least two full-list storefronts or returns null when there is no such decline. Summaries respect the storefront filter and cover all result pages. Count them once. In the dashboard the query filter also applies before the position-change filter. Exporting uses every matching row, including those beyond the first visible page.
+
 ## Interpretation and limits
 
 Title rarity shows how many of the sampled titles omit the exact normalized sequence of words. A score of 80% with two matches in ten titles can signal an opening or a query few people use. This measure shares the title signal already used in difficulty, so it does not add another bonus to effectiveness. Empty samples stay unknown.

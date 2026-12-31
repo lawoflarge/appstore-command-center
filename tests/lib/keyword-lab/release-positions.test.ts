@@ -85,3 +85,67 @@ test("ignore invalid, undated and out-of-scope samples. Count one observation pe
   expect(result.rows[0]).toMatchObject({ status: "missingAfter", before: { observedDays: 1, rank: 1 }, after: null });
   expect(pairs(history.slice().reverse()).rows).toEqual(result.rows);
 });
+
+function checked(term: string, country: string, from: number | null, to: number | null, depth = 22) {
+  return [
+    point(term, "2026-12-26T14:00Z", from, depth, country),
+    point(term, "2026-12-29T14:00Z", to, depth, country),
+  ];
+}
+
+test("top ten counts keep short observed lists separate and include absence from both lists", () => {
+  const report = pairs([
+    ...checked("one", "GB", null, 2, 4),
+    ...checked("two", "GB", 11, 10),
+    ...checked("three", "GB", 10, 11),
+    ...checked("four", "GB", 10, 10, 10),
+    ...checked("five", "GB", null, null),
+    ...checked("six", "GB", 22, 14),
+    ...checked("seven", "GB", null, null, 0),
+    point("eight", "2026-12-29T14:00Z", 1),
+    point("nine", "2026-12-26T14:00Z", null, 3),
+    point("nine", "2026-12-29T14:00Z", 4, 20),
+    point("ten", "2026-12-26T14:00Z", 14, 30),
+    point("ten", "2026-12-29T14:00Z", null, 11),
+  ]);
+  const { topTen } = positionPage(report, undefined, 0, 1);
+  expect(topTen.observed).toEqual({ pairs: 6, before: 2, after: 3, entries: 2, exits: 1 });
+  expect(topTen.fullLists).toEqual({ pairs: 5, before: 2, after: 2, entries: 1, exits: 1 });
+  expect(topTen.largestRepeatedLoss).toBeNull();
+});
+
+test("top ten evidence is unavailable if no pairs qualify and zero when both lists omit the app", () => {
+  const report = pairs([...checked("tiny", "JP", null, null, 4), ...checked("empty", "US", null, null, 0)]);
+  const none = { observed: null, fullLists: null, largestRepeatedLoss: null };
+  expect(positionPage(report, "US", 0, 1).topTen).toEqual(none);
+  expect(positionPage(report, "DE", 0, 1).topTen).toEqual(none);
+  expect(positionPage(report, "JP", 0, 1).topTen).toEqual({
+    ...none, observed: { pairs: 1, before: 0, after: 0, entries: 0, exits: 0 },
+  });
+});
+
+test("repeated phrases use full lists, fold spelling, include gains and respect country before pagination", () => {
+  const report = pairs([
+    ...checked("saw guide", "US", 7, null),
+    ...checked("SAW   GUIDE", "GB", 3, 15),
+    ...checked("Saw Guide", "FR", 12, 4),
+    ...checked("saw guide", "IT", 4, null, 6),
+    ...checked("saw", "GB", 1, null),
+    ...checked("saw", "US", 18, 7),
+    ...checked("one time", "GB", 3, null),
+  ]);
+  const first = positionPage(report, undefined, 0, 2);
+  const last = positionPage(report, undefined, 7, 2);
+  expect(last.rows).toHaveLength(0);
+  expect(first.topTen).toEqual(last.topTen);
+  expect(first.topTen.largestRepeatedLoss).toMatchObject({ pairs: 3, entries: 1, exits: 2, before: 2, after: 1 });
+  expect(first.topTen.largestRepeatedLoss?.term.toLowerCase().replace(/\s+/g, " ")).toBe("saw guide");
+  const scoped = positionPage(report, "GB", 0, 1);
+  expect(scoped.topTen.fullLists).toEqual({ pairs: 3, before: 3, after: 0, entries: 0, exits: 3 });
+  expect(scoped.topTen.largestRepeatedLoss).toBeNull();
+});
+
+test("a repeated term without a net loss is not reported as a declining phrase", () => {
+  const report = pairs([...checked("panel", "GB", 7, 17), ...checked("panel", "US", 15, 1)]);
+  expect(positionPage(report, undefined, 0, 5).topTen.largestRepeatedLoss).toBeNull();
+});
