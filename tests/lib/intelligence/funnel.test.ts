@@ -51,12 +51,18 @@ test("a missing or pending day cannot pull an older weekday into either week", (
   expect(split.funnelToday).toEqual({ impressions: 700, pageViews: 70, downloads: 42, downloadDays: 7 });
   expect(split.funnelBaseline).toEqual({ impressions: 700, pageViews: 70, downloads: 91, downloadDays: 7 });
   const pending = { funnelToday: null, funnelBaseline: null };
-  expect(funnelWeeks(rows.filter((_, i) => i !== 5), day)).toEqual(pending);
+  expect(funnelWeeks(rows.filter((_, i) => i !== 5), day)).toMatchObject({
+    ...pending, downloadWindow: { matched: { days: 6 } },
+  });
   expect(funnelWeeks(rows.map((r, i) => i === 9 ? { ...r, downloadsPending: true } : r), day)).toEqual(pending);
   expect(funnelWeeks(rows.map((r, i) => i === 11 ? rows[10] : r), day)).toEqual(pending);
-  expect(funnelWeeks(rows.map((r, i) => i === 8 ? { ...r, impressions: 0, pageViews: 0 } : r), day)).toEqual(pending);
+  expect(funnelWeeks(rows.map((r, i) => i === 8 ? { ...r, impressions: 0, pageViews: 0 } : r), day)).toMatchObject({
+    ...pending, downloadWindow: { matched: { days: 7 } },
+  });
   const reported = rows.map((r, i) => i === 8 ? { ...r, impressions: 0, pageViews: 0, discoveryReported: true } : r);
   expect(funnelWeeks(reported, day).funnelToday).toEqual({ impressions: 600, pageViews: 60, downloads: 42, downloadDays: 7 });
-  expect(funnelWeeks(rows.slice(0, 14), day)).toEqual(pending);
+  expect(funnelWeeks(rows.slice(0, 14), day)).toMatchObject({
+    ...pending, downloadWindow: { matched: { days: 4 } },
+  });
   expect(diagnoseFunnel(null, null, through).message).toContain("Waiting");
 });
