@@ -367,8 +367,8 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
       <p className={s.muted}>
         {complete
           ? "Each app compares two consecutive weeks with complete Search impressions and first downloads. The end date can move back up to seven days while reports arrive."
-          : "Each app compares its latest seven download days with the prior seven. Apple may report impressions later."}
-        {" "}Dates can differ by app. A dash means data is incomplete.
+          : "Each comparison ends on the latest reported download date and covers seven calendar days against the prior seven. Apple may report impressions later."}
+        {" "}Dates can differ by app. A dash means incomplete data. A day with zero total first downloads needs a dated Downloads report.
       </p>
       <div className={s.row}>
         <input
