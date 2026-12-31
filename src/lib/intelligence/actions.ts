@@ -24,6 +24,7 @@ export interface ActionItem {
   destination?: NextCheck["destination"] | "rankings";
   storefront?: string;
   period?: MarketPeriod;
+  checkPageTest?: true;
   score: number;
 }
 
@@ -68,6 +69,7 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
       title: visibility ? "Fewer Search impressions and first downloads" :
         byView ? "Fewer downloads per 100 page views" : "Fewer page views per 100 impressions",
       detail: a.funnel.message,
+      checkPageTest: a.funnel.nextCheck?.checkPageTest,
       destination,
       period: destination === "markets"
         ? { through: comparison.through, metric: a.funnel.nextCheck?.metric ?? (visibility ? "impressions" : "downloads") }

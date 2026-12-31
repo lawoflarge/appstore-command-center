@@ -10,6 +10,7 @@ function authHeaders(key: AscKey) {
 
 export async function ascGetJson<T = unknown>(key: AscKey, url: string): Promise<T> {
   const res = await fetch(url.startsWith("http") ? url : BASE + url, {
+    redirect: "error", // Each page must come from the validated Apple endpoint.
     headers: authHeaders(key),
   });
   if (!res.ok) throw new Error(`ASC ${res.status} ${url}: ${await res.text()}`);
@@ -25,6 +26,7 @@ interface AscPage {
 export async function ascGetAllPages(key: AscKey, url: string, options: { requireTotal?: boolean } = {}): Promise<any[]> {
   let next: string | undefined = url.startsWith("http") ? url : BASE + url;
   const start = new URL(next);
+  const visited = new Set([start.href]);
   let total: number | undefined;
   const out: any[] = [];
   let pages = 0;
@@ -45,6 +47,13 @@ export async function ascGetAllPages(key: AscKey, url: string, options: { requir
       const target: URL = new URL(next, start);
       if (target.origin !== start.origin || (options.requireTotal && target.pathname !== start.pathname)) {
         throw new Error("Unexpected ASC pagination target");
+      }
+      if (options.requireTotal) {
+        target.hash = "";
+        if (visited.has(target.href) || (total !== undefined && out.length >= total)) {
+          throw new Error("Inconsistent ASC pagination");
+        }
+        visited.add(target.href);
       }
       next = target.href;
     }

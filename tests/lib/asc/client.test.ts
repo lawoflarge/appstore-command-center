@@ -54,6 +54,29 @@ test("parseTsv strips CRLF and handles header-only/empty", () => {
   expect(parseTsv("")).toEqual([]);
 });
 
+test("JSON pagination keeps redirects disabled on the first and subsequent pages", async () => {
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: [1], links: { next: "?cursor=2" }, meta: { paging: { total: 2 } } }))
+    .mockResolvedValueOnce(Response.json({ data: [2], meta: { paging: { total: 2 } } }));
+  vi.stubGlobal("fetch", request);
+  await expect(ascGetAllPages(key, "/v1/apps", { requireTotal: true })).resolves.toEqual([1, 2]);
+  expect(request.mock.calls.map(([, options]) => options.redirect)).toEqual(["error", "error"]);
+});
+
+test("strict pagination stops before revisiting a cursor or requesting past the declared total", async () => {
+  const page = (total: number, next: string) => Response.json({
+    data: [1], links: { next }, meta: { paging: { total } },
+  });
+  const strict = () => ascGetAllPages(key, "/v1/apps", { requireTotal: true });
+  const fetcher = vi.fn().mockResolvedValueOnce(page(3, "?cursor=2")).mockResolvedValueOnce(page(3, "?cursor=2"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(strict()).rejects.toThrow(/pagination/);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fetcher.mockReset().mockResolvedValueOnce(page(1, "?cursor=2"));
+  await expect(strict()).rejects.toThrow(/pagination/);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 test("complete snapshots check Apple's total, including empty results and multiple pages", async () => {
   const page = (total: number, data: unknown[], next?: string) =>
     ({ data, links: { next }, meta: { paging: { total } } });

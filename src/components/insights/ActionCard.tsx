@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { marketsHref } from "@/lib/keyword-lab/market-period";
+import { AppleTestStatus } from "./AppleTestStatus";
 import { Card } from "@/components/glass/Card";
 import type { ActionItem, Severity } from "@/lib/intelligence/actions";
 
@@ -56,7 +57,12 @@ export function ActionCard({ item, variant = "full" }: { item: ActionItem; varia
         <div className="mt-1 font-medium">{item.title}</div>
         <div className="mt-0.5 text-sm text-[var(--ink-2)]">{item.detail}</div>
         <div className="mt-2 text-sm" style={{ color }}><span aria-hidden>→ </span><span>{item.recommendation}</span></div>
-        {action}
+        <div className="flex flex-wrap items-start gap-x-5">
+          {action}
+          {item.checkPageTest && /^[1-9]\d{0,11}$/.test(item.appId) && (
+            <AppleTestStatus key={item.appId} appId={item.appId} appName={item.appName} />
+          )}
+        </div>
       </div>
     </Card>
   );

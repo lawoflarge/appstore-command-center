@@ -157,6 +157,8 @@ test("complete Search acquisition separates list, product page and daily firsts"
   expect(items[0].detail).toContain("Results list 21 → 7");
   expect(items[0].detail).toContain("Product page 7 → 7");
   expect(items[0].recommendation).toMatch(/results list/i);
+  expect(items[0].checkPageTest).toBe(true);
+  expect(items[1].checkPageTest).toBeUndefined();
   expect(items[0].destination).toBe("markets");
   expect(items[0].period).toEqual({ through: "2026-07-04", metric: "downloads" });
   expect(items[1].detail).toContain("Search 2");
@@ -225,6 +227,7 @@ test("incomplete or stale day and page data never imply a zero or a list outcome
   expect(partial.apps["12"].funnel.message).toContain("6 of 7");
   expect(partial.apps["12"].funnel.message).toContain("incomplete");
   expect(buildActionItems(partial).map(i => i.kind)).toEqual(["anomaly_spike"]);
+  expect(buildActionItems(partial).some((item) => item.checkPageTest)).toBe(false);
   rows[13].downloads = 3;
   const [funnel, spike] = await snapshotFor(rows, searchRows());
   expect(funnel.detail).not.toContain("Search impressions");

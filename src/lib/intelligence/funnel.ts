@@ -45,6 +45,7 @@ export interface NextCheck {
   destination: "referrals" | "markets" | "app";
   metric?: "impressions" | "downloads";
   recommendation: string;
+  checkPageTest?: true;
 }
 export interface FunnelDiagnosis {
   leak: "impression_to_pageView" | "pageView_to_install" | "search_visibility" | "none";
