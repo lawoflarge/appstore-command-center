@@ -205,13 +205,16 @@ test("intelligence reads each month once on a 31st after a shorter month", async
   const store = memStore();
   store.fs.set("data/1/analytics/2026-04.json", [{ day: "2026-04-30", downloads: 2 }]);
   store.fs.set("data/1/analytics/2026-05.json", [
+    { day: "2026-05-26", downloads: 0, discoveryReported: true },
+    { day: "2026-05-27", downloads: 0, downloadsProcessed: "2026-06-01" },
+    { day: "2026-05-28", downloads: 0, downloadsProcessed: "2026-05-29" },
     { day: "2026-05-30", downloads: 0, downloadsPending: true },
     { day: "2026-05-31", downloads: 3 },
   ]);
   const runIntelligence = vi.fn(async (input: { day: string; apps: { downloads: unknown[] }[] }) => ({ generatedAt: input.day, apps: {} }));
   await runDailyCollection({ day: "2026-05-31", store, deps: okDeps({ runIntelligence }) });
   expect(runIntelligence.mock.calls[0][0].apps[0].downloads).toEqual([
-    { day: "2026-04-30", value: 2 }, { day: "2026-05-31", value: 3 },
+    { day: "2026-04-30", value: 2 }, { day: "2026-05-28", value: 0 }, { day: "2026-05-31", value: 3 },
   ]);
 });
 

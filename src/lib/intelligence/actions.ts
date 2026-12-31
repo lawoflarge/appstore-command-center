@@ -1,4 +1,4 @@
-import type { NextCheck } from "./funnel";
+import { weeklyCoverage, type NextCheck } from "./funnel";
 import { anomalyDetail } from "./anomaly";
 import type { Insights, AppInsight } from "./engine";
 
@@ -38,7 +38,7 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
     if (a.anomaly.direction === "drop") {
       items.push({
         appId, appName: a.name, kind: "anomaly_drop", severity: "critical",
-        title: "Downloads dropped sharply",
+        title: "Downloads dropped sharply", destination: "app",
         detail,
         recommendation: "Check storefront availability and compare download sources. Verify when the decline began against the release date.",
         score: 1000 + z * 10,
@@ -46,7 +46,7 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
     } else {
       items.push({
         appId, appName: a.name, kind: "anomaly_spike", severity: "good",
-        title: "Downloads spiked",
+        title: "Downloads spiked", destination: "app",
         detail,
         recommendation: "Check which sources and countries gained downloads before repeating a campaign.",
         score: 100 + z,
@@ -57,7 +57,7 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
   // Count declines are leads to investigate. The reports cannot attribute a
   // download to a page view or a change to an individual creative.
   const { comparison, leak } = a.funnel;
-  if (comparison && leak !== "none") {
+  if (comparison && weeklyCoverage(a.funnel) === "complete" && leak !== "none") {
     const byView = leak === "pageView_to_install";
     const visibility = leak === "search_visibility";
     items.push({

@@ -53,7 +53,7 @@ test("funnel pvd leak outranks a keyword opportunity which outranks a spike", ()
       "leak": {
         name: "Leaker", anomaly: null,
         funnel: { leak: "pageView_to_install", message: "5 first downloads per 100 views.",
-          comparison: { through: "2026-05-29", downloads: 10, baselineDownloads: 20 },
+          comparison: { through: "2026-05-29", coverage: { prior: 7, current: 7 }, downloads: 10, baselineDownloads: 20 },
           rates: { ipv: 0.3, pvd: 0.05, baselineIpv: 0.3, baselinePvd: 0.1 } },
         opportunities: [], forecast: emptyForecast(),
       },

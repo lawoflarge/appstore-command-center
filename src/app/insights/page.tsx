@@ -1,6 +1,8 @@
 import { Nav } from "@/components/glass/Nav";
 import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
 import { Card } from "@/components/glass/Card";
+import { WeeklyCoverage } from "@/components/insights/WeeklyCoverage";
+import { weeklyCoverage } from "@/lib/intelligence/funnel";
 import { ActionCard } from "@/components/insights/ActionCard";
 import { makeStore, ghBackendFromEnv } from "@/lib/store/store";
 import { readInsights } from "@/lib/intelligence/current";
@@ -48,8 +50,8 @@ export default async function InsightsPage() {
 
   const appsWithItems = new Set(items.map((i) => i.appId));
   const withoutAlerts = entries.filter(([id]) => !appsWithItems.has(id));
-  const allClear = withoutAlerts.filter(([, a]) => a.funnel.comparison).map(([, a]) => a.name);
-  const waiting = withoutAlerts.filter(([, a]) => !a.funnel.comparison).map(([, a]) => a.name);
+  const allClear = withoutAlerts.filter(([, a]) => weeklyCoverage(a.funnel) === "complete").map(([, a]) => a.name);
+  const incomplete = entries.filter(([, a]) => weeklyCoverage(a.funnel) !== "complete");
 
   const byTier = (tier: Severity): ActionItem[] => items.filter((i) => i.severity === tier);
 
@@ -96,15 +98,13 @@ export default async function InsightsPage() {
         );
       })}
 
-      {items.length === 0 && entries.length > 0 && !waiting.length && (
+      {items.length === 0 && entries.length > 0 && !incomplete.length && (
         <Card>No alerts in this snapshot.</Card>
       )}
 
-      {waiting.length > 0 && (
-        <p className="mb-4 text-sm text-[var(--ink-2)]">Waiting for two complete weeks of traffic and downloads for {waiting.join(", ")}.</p>
-      )}
+      {incomplete.length > 0 && <WeeklyCoverage entries={incomplete} />}
 
-      {(items.length > 0 || waiting.length > 0) && allClear.length > 0 && (
+      {(items.length > 0 || incomplete.length > 0) && allClear.length > 0 && (
         <p className="mb-6 text-sm text-[var(--ink-2)]">No alerts for {allClear.join(", ")}.</p>
       )}
 
