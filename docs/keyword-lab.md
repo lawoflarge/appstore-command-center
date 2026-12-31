@@ -9,14 +9,34 @@ Use the separate **Keyword Lab** dashboard tab. Portfolio discovery uses the sam
 3. Import optional market-specific [Apple Ads popularity](https://ads.apple.com/app-store/help/recommendations/0055-review-recommendations) by pasting a keyword, a tab, and an integer from 1 through 5 per line. Save the list for that country. No ad campaign or paid API is started.
 4. Use Ideas for adjacent phrases, review vocabulary, metadata gaps and combinations. Competition compares top-ten appearances across the sampled queries. Inspect a rival directly in its storefront.
 5. In Optimize, inspect word coverage before and after a draft edit. A field exceeding the internal 100 UTF-8 byte budget needs review. Automated additions must appear in the app description, in a measured query with at least five rating counts, and in at least two rival titles or two reviews. Check for unsupported features, trademarks, awkward translations and valuable existing terms. Saving a draft never submits a version.
-6. In Markets, load up to four full Apple reporting weeks on demand. Search impressions, product page views, first downloads and the subset acquired without a page are independent observations. A replacement daily report containing only updates cannot erase earlier first downloads. Only seven verified daily dates can substitute for a missing weekly download report. Country totals include all platforms. Portfolio uses each app’s latest seven reported days and the prior seven. Incomplete windows stay unknown.
+6. In Markets, load up to four full Apple reporting weeks on demand. Search impressions, product page views, first downloads and the subset acquired without a page are independent observations. Apple’s weekly reports take precedence. Only seven verified daily dates can replace a missing weekly report, for the latest completed Discovery week or any of the four download weeks. An update-only revision cannot erase earlier first downloads. Markets and its CSV show each week’s sources separately. In MCP, `discoverySource` and `downloadSource` each return `weekly`, `daily` or `null` for unknown. Country totals include all platforms. Portfolio uses each app’s latest seven reported days and the prior seven. Incomplete windows stay unknown.
 7. Track selected iOS terms with the existing rotating collector. Its normal requests also supply competition data. Review changes over matched weekdays around a release and compare with unchanged markets. Do not equate aggregate Search changes with a particular keyword or promotion.
 
 8. Check Outcomes before changing another listing. The existing ratings collection checks the newest matching iOS release timestamp across its storefronts and captures all keyword fields from the matching live version. A missing or mismatched release is retried during the next collection. Outcomes uses the latest 20 comparisons per owned app. No additional scheduled job is required.
 
+## Position history
+
+Select a term in Rankings and choose **Export history CSV** to save the observed days for that app, platform, store, and term. Each row includes the position, the number of results Apple returned when available, and the observation source. The date uses Berlin time. The timestamp identifies the original check. An empty result, an app absent from the returned results, and a day without a check have different meanings. The CSV omits days without a check. After a new check, reopen the app in Keyword Lab to load any newly eligible earlier positions before exporting. For MCP, request the workspace with the country and term to see the same daily history.
+
+An owned iOS app can have a private `data/<appId>/keyword-lab/positions-IOS.json` file with `appId`, `platform` set to `IOS`, and a `positions` array. Each entry contains the term, two-letter storefront country, nullable rank, returned result count, and `checkedAt` as a UTC timestamp with milliseconds. The reader derives the Berlin calendar day. A malformed file or an owner mismatch excludes the file.
+
+In Rankings, imported positions fill earlier days only after a later full sample for the same store and normalized term. Existing daily observations take precedence. When a day has multiple imported observations, the latest timestamp wins. Conflicting results at that timestamp leave the day unfilled. The 90-day window and the app’s reporting cutoff still apply. The label “Imported position only” means the source file contains no competitor details. These imports cannot add watches or change competition scores. A change in position alone does not establish a change in downloads or keyword demand.
+
+## Release comparisons
+
 The private data file at `data/<appId>/keyword-lab/releases.json` holds complete locale snapshots. The release operator can seed a pending comparison from a verified version draft, with the original terms, planned terms, rationale and known concurrent experiments for every locale. Ordinary editor drafts stay separate. A confirmed release supersedes its pending row. Recording actual keywords also covers releases made outside Keyword Lab. Use a separate immutable record of each original proposal for audit and rollback planning.
 
 The 7- and 28-day comparisons exclude the UTC release day, partial days, duplicates and periods with missing reports. They flag other observed releases within either window. All-platform Search totals reflect many factors. They cannot establish keyword-level causation. The first public storefront timestamp observed for a version can differ from availability in a particular region.
+
+### Keyword positions before and after a release
+
+In **Outcomes**, select **Compare keyword positions** on a published iOS version. Choose 7 or 28 days on each side. The report reads the saved searches for an active portfolio app. Filtering by storefront, phrase or change is local. The CSV includes all matches for those filters, including rows beyond the current display limit. It records both source types, UTC timestamps, depths, observed day counts, the release window and any overlapping version.
+
+Each query uses the same normalized term and storefront. The report compares the last check before release to the latest one after release. Checks are grouped by their actual UTC date before displaying Berlin times. The release day is excluded. The app’s reporting cutoff can shorten the baseline. The window stays open through the last UTC day, and the available checks can change during that time.
+
+A position-only record in the validated app partition is independent evidence for a release comparison, even if a later full sample is outside the window. A full sample takes precedence on the same UTC day. Within each source, the latest timestamp wins. Conflicting observations at that timestamp exclude that query for the day. Untimed checks cannot establish whether a query ran before or after release.
+
+A positive change means the app moved closer to first place. Entry and exit require the opposite sample to reach the observed position. An empty result, an absent check, an inconclusive short list and an app outside both samples stay separate. Regional availability, catalog changes and other releases can affect the result. Rankings cannot establish search volume, incremental downloads or proceeds.
 
 ## Interpretation and limits
 
@@ -41,10 +61,12 @@ From the repository root with dependencies installed and the existing private da
 | `discover` | Find public app IDs in a market |
 | `workspace` | Inspect version text, watchlists, drafts, saved samples and history |
 | `outcomes` | Compare saved and released iOS keywords with worldwide app-wide Search results |
+| `release_positions` | Use `appId`, a `version` with `canComparePositions` in outcomes and `days` of 7 or 28. Optional `country` filters before counting and paging. The default `offset` is 0 and `limit` is 50, up to 200. `allStorefrontConflicts` covers the entire report. Reads stored data without performing new Apple searches. |
 | `proposals` | Read a private iOS proposal, its original indexed fields and dated storefront samples |
 | `traffic` | Inspect verified weekly country aggregates for an owned app |
 | `search` | Measure a specific term, inspect top results and calculate scores |
 | `audit` | Check one owned version across configured locales and mapped markets |
+| `compare_release` | Compare an owned live listing with the next Apple version using saved ranks in each storefront |
 | `optimize` | Generate a reviewable proposal with up to five additional live queries |
 | `optimize_locales` | Evaluate up to 50 proposed locales against one owned version, including languages that have no listing yet |
 
@@ -59,6 +81,8 @@ Use **Latest downloads** for the most recent download week. Apple can deliver Di
 The MCP `portfolio` response keeps the original fields and adds `completeWeeks`. Use the nested `through` date for both `search` (first downloads) and `impressions`. Compare them with `previous` and `previousImpressions` for the preceding seven days. A null `completeWeeks` means no pair qualified. Check end dates before comparing apps. The portfolio figures combine storefronts and cannot establish the effect of an individual keyword.
 
 Use Markets → Export all locale pairs to identify missing metadata for the selected version. The export includes every mapped market regardless of the visible filters. A saved country sample can come from any language. It does not show which language Apple displayed or confirm distribution in that country.
+
+Call `compare_release` with `appId` and `platform` to check Apple's current and next names, subtitles and hidden keywords. The same comparison appears above the Keyword Lab tabs. It excludes private drafts, terminal versions, fallback app information and any unverified locale pair. Apple may keep older releases available for download. Keyword Lab uses the most recent available version only when its creation time and numeric version both place it ahead of all older available versions. Ties, conflicting order or multiple upcoming versions on a platform suppress the comparison. The summary identifies missing language checks. New languages have no prior wording. Review missing terms even if another word took their place. A joined spelling can disappear while both parts remain. Each ranked country and query counts once, with separate affected languages in the CSV. “Still visible” means the wording appears in another next-version name or subtitle mapped to the same country. These are literal checks on stored samples. Apple may recognize inflections and does not identify which wording caused a rank.
 
 For a batch, call `optimize_locales` with an appId, platform, optional versionId and a proposals array. Supply one object per locale with locale, term, name, subtitle and keywords. Add an optional `alternatives` array with up to four distinct queries to compare local phrasing. The tool reads the workspace once. It reports input term coverage, field warnings and a separate cleanup suggestion. Compare the original with the proposed text before accepting changes.
 

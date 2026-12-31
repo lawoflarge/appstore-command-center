@@ -83,6 +83,7 @@ test("zero downloads cannot hide a change to both traffic totals", () => {
   const rows = traffic();
   for (const row of rows.slice(7)) {
     row.downloads = 0;
+    row.downloadsProcessed = row.day;
     row.bySource = {};
   }
   const { funnelToday, funnelBaseline } = funnelWeeks(rows, snapshot);
@@ -131,7 +132,7 @@ function searchRows() {
     };
   });
 }
-function snapshotFor(rows: AnalyticsDay[], saved = rows) {
+function readSnapshot(rows: AnalyticsDay[], saved = rows) {
   const { funnelToday, funnelBaseline } = funnelWeeks(saved, snapshot);
   const funnel = diagnoseFunnel(funnelToday, funnelBaseline, "2026-07-04");
   const data = { generatedAt: snapshot, apps: { "12": {
@@ -142,7 +143,10 @@ function snapshotFor(rows: AnalyticsDay[], saved = rows) {
   } } };
   const reader = { readJson: async <T>(key: string, fallback: T) =>
     (key === "data/insights.json" ? data : key.includes("/analytics/") ? rows : fallback) as T };
-  return readInsights(reader, { apps: {} }).then(buildActionItems);
+  return readInsights(reader, { apps: {} });
+}
+function snapshotFor(rows: AnalyticsDay[], saved = rows) {
+  return readSnapshot(rows, saved).then(buildActionItems);
 }
 
 test("complete Search acquisition separates list, product page and daily firsts", async () => {
@@ -154,6 +158,7 @@ test("complete Search acquisition separates list, product page and daily firsts"
   expect(items[0].checkPageTest).toBe(true);
   expect(items[1].checkPageTest).toBeUndefined();
   expect(items[0].destination).toBe("markets");
+  expect(items[0].period).toEqual({ through: "2026-07-04", metric: "downloads" });
   expect(items[1].detail).toContain("Search 2");
   expect(items[1].detail).not.toContain("28 → 14");
 });
@@ -163,10 +168,11 @@ test("incomplete or stale day and page data never imply a zero or a list outcome
   delete rows[0].searchDownloadPages;
   expect((await snapshotFor(rows))[0].detail).not.toContain("Results list");
   rows[0] = { ...rows[0], downloads: 0, downloadsProcessed: undefined, bySource: {} };
-  const [partial] = await snapshotFor(rows);
-  expect(partial.detail).toContain("6 of 7");
-  expect(partial.checkPageTest).toBeUndefined();
-  expect(partial.recommendation).toMatch(/coverage|missing/i);
+  const partial = await readSnapshot(rows);
+  expect(partial.apps["12"].funnel.message).toContain("6 of 7");
+  expect(partial.apps["12"].funnel.message).toContain("incomplete");
+  expect(buildActionItems(partial).map(i => i.kind)).toEqual(["anomaly_spike"]);
+  expect(buildActionItems(partial).some((item) => item.checkPageTest)).toBe(false);
   rows[13].downloads = 3;
   const [funnel, spike] = await snapshotFor(rows, searchRows());
   expect(funnel.detail).not.toContain("Search impressions");
@@ -181,6 +187,7 @@ test("eligibility of Search visibility alerts needs both weeks of dated evidence
   });
   const result = await snapshotFor(rows);
   expect(result[0].kind).toBe("search_visibility");
+  expect(result[0].period).toEqual({ through: "2026-07-04", metric: "impressions" });
   expect(result[0].detail).toContain("Search impressions 700 → 350");
   expect(result[0].recommendation).toMatch(/storefront/i);
   const partial: AnalyticsDay[] = [...rows];
@@ -225,10 +232,12 @@ test("no observed Downloads rows cannot create a zero by source", async () => {
     delete r.searchDownloadPages;
     delete r.downloadsProcessed;
   }
-  const [item] = await snapshotFor(rows);
-  expect(item.detail).toContain("0 of 7");
-  expect(item.detail).not.toContain("Search 28 → 0");
-  expect(item.recommendation).toMatch(/coverage/);
+  const result = await readSnapshot(rows);
+  const item = result.apps["12"].funnel;
+  expect(item.message).toContain("0 of 7");
+  expect(item.message).not.toContain("Search 28 → 0");
+  expect(item.message).toMatch(/incomplete/);
+  expect(buildActionItems(result).some(i => i.kind.startsWith("funnel"))).toBe(false);
 });
 
 test("a revised source split suppresses a contradicted visibility alert", async () => {

@@ -10,11 +10,14 @@ export interface SearchWeek {
 
 export type FunnelStage = {
   impressions: number; pageViews: number; downloads: number;
+  downloadDays?: number;
+  searchImpressions?: number;
   search?: SearchWeek;
 }
 
 export interface NextCheck {
   destination: "referrals" | "markets" | "app";
+  metric?: "impressions" | "downloads";
   recommendation: string;
   checkPageTest?: true;
 }
@@ -25,8 +28,13 @@ export interface FunnelDiagnosis {
   rates: { ipv: number | null; pvd: number | null; baselineIpv: number | null; baselinePvd: number | null };
   comparison?: {
     through: string; downloads: number; baselineDownloads: number;
+    /** Absent on snapshots from before the two reports were checked separately. */
+    coverage?: { prior: number; current: number };
     search?: { prior: SearchWeek; current: SearchWeek };
-    traffic?: { views: number; impressions: number; priorViews: number; priorImpressions: number };
+    traffic?: {
+      views: number; impressions: number; priorViews: number; priorImpressions: number;
+      search?: { prior: number; current: number };
+    };
   };
 }
 
@@ -53,32 +61,46 @@ export function hasFunnelCoverage(row: FunnelDay) {
   return !row.downloadsPending && hasDiscoveryCoverage(row);
 }
 
+// A Discovery row starts at zero downloads. An actual zero needs a dated
+// Downloads report. A positive count is evidence even on an older row.
+export function reportedDownloads(row: Pick<FunnelDay, "day" | "downloads" | "downloadsPending" | "downloadsProcessed">, day: string) {
+  return !row.downloadsPending && Number.isSafeInteger(row.downloads) && row.downloads >= 0 &&
+    deliveredBy(row.day, row.downloadsProcessed, day) && (row.downloads > 0 || !!row.downloadsProcessed);
+}
+
+export function weeklyCoverage(funnel: FunnelDiagnosis) {
+  const counts = funnel.comparison?.coverage;
+  if (!counts) return "waiting";
+  return counts.prior === 7 && counts.current === 7 ? "complete" : "partial";
+}
+
 export function funnelWeeks(rows: FunnelDay[], day: string) {
   const end = funnelThrough(day);
   const days = dayRange(addDays(end, -13), end);
   const window = rows.filter(r => r.day >= days[0] && r.day <= end)
     .sort((a, b) => a.day.localeCompare(b.day));
-  if (window.length !== days.length || window.some((r, i) => r.day !== days[i] || !hasFunnelCoverage(r))) {
+  if (window.length !== days.length || window.some((r, i) => r.day !== days[i] || !hasFunnelCoverage(r) ||
+      !deliveredBy(r.day, r.discoveryProcessed, day) || !deliveredBy(r.day, r.downloadsProcessed, day))) {
     return { funnelToday: null, funnelBaseline: null };
   }
   function sum(week: FunnelDay[]): FunnelStage {
-    const totals = week.reduce((t, r) => ({
+    const totals: FunnelStage = week.reduce((t, r) => ({
       impressions: t.impressions + r.impressions,
       pageViews: t.pageViews + r.pageViews,
       downloads: t.downloads + r.downloads,
     }), { impressions: 0, pageViews: 0, downloads: 0 });
-    const search = { impressions: 0, downloads: 0 };
-    for (const row of week) {
-      // A Discovery row in a quiet week is insufficient evidence of zero downloads.
-      if (!row.bySource || !row.downloadsProcessed ||
-          !deliveredBy(row.day, row.downloadsProcessed, day) || !deliveredBy(row.day, row.discoveryProcessed, day)) return totals;
-      const traffic = reconciledTraffic(row);
-      const sources = sourceTotals([{ downloads: row.downloads, bySource: row.bySource }]);
-      if (!traffic || !sources) return totals;
-      search.impressions += traffic["App Store search"]?.impressions ?? 0;
-      search.downloads += sources.get("App Store search") ?? 0;
-    }
-    return { ...totals, search };
+    totals.downloadDays = week.filter(row => reportedDownloads(row, day)).length;
+    const traffic = week.map(reconciledTraffic);
+    if (!traffic.every(t => t !== undefined)) return totals;
+    totals.searchImpressions = traffic.reduce((n, t) => n + (t["App Store search"]?.impressions ?? 0), 0);
+    // Search alerts additionally require a fully dated and reconciled split.
+    if (!week.every((row): row is FunnelDay & Pick<AnalyticsDay, "bySource"> =>
+        !!row.downloadsProcessed && !!row.bySource)) return totals;
+    const sources = sourceTotals(week.map(({ downloads, bySource }) => ({ downloads, bySource })));
+    if (sources) totals.search = {
+      impressions: totals.searchImpressions, downloads: sources.get("App Store search") ?? 0,
+    };
+    return totals;
   }
   return { funnelToday: sum(window.slice(7)), funnelBaseline: sum(window.slice(0, 7)) };
 }
@@ -109,11 +131,20 @@ export function diagnoseFunnel(
   const baselineIpv = ratio(baseline.pageViews, baseline.impressions);
   const baselinePvd = ratio(baseline.downloads, baseline.pageViews);
   const rates = { ipv, pvd, baselineIpv, baselinePvd };
+  const coverage = { prior: baseline.downloadDays ?? 7, current: today.downloadDays ?? 7 };
   const comparison = {
-    through, downloads: today.downloads, baselineDownloads: baseline.downloads,
+    coverage, through, downloads: today.downloads, baselineDownloads: baseline.downloads,
     traffic: { views: today.pageViews, impressions: today.impressions,
-      priorViews: baseline.pageViews, priorImpressions: baseline.impressions },
+      priorViews: baseline.pageViews, priorImpressions: baseline.impressions,
+      search: baseline.searchImpressions !== undefined && today.searchImpressions !== undefined
+        ? { prior: baseline.searchImpressions, current: today.searchImpressions } : undefined },
   };
+  if (coverage.prior < 7 || coverage.current < 7) {
+    return {
+      comparison, leak: "none", rates: { ...rates, pvd: null, baselinePvd: null },
+      message: `Week through ${through}. Apple reported downloads on ${coverage.prior} of 7 days in the prior week and ${coverage.current} of 7 days in the latest week. Compare traffic while downloads are incomplete.`,
+    };
+  }
   const summary = `Week through ${through}. First downloads went from ${baseline.downloads} to ${today.downloads}.`;
   if (today.downloads + 1 < baseline.downloads) {
     const viewsDrop = drop(today.pageViews, today.impressions, baseline.pageViews, baseline.impressions);

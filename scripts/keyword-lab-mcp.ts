@@ -1,6 +1,8 @@
 // Run from the repository root with Node's --env-file=.env.local --import tsx.
 // Only the SDK transport writes to stdout. Never forward Apple or GitHub errors.
 import { audit } from "@/lib/keyword-lab/audit";
+import { positionPage } from "@/lib/keyword-lab/release-positions";
+import { releaseCheck } from "@/lib/keyword-lab/release-check";
 import { localePlan } from "@/lib/keyword-lab/locales";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -19,7 +21,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -204,6 +206,27 @@ server.registerTool(
 );
 
 server.registerTool(
+  "compare_release",
+  {
+    description:
+      "Review ranked queries across an owned app’s live and next Apple listings. Covers names, subtitles and hidden keywords, grouped once per storefront and query. Uses saved catalog samples. No searches, draft edits or writes.",
+    inputSchema: actions.workspace.omit({ country: true }).strict(),
+    annotations,
+  },
+  (input) =>
+    reply(async () => {
+      const w = await run("workspace", { ...input, country: "US", scope: input.scope ?? "portfolio" });
+      if (w.external || w.metadataError) throw new MissingListing("Owned app metadata unavailable.");
+      const comparison = releaseCheck(w, input.platform);
+      if (!comparison) throw new MissingListing("No verified live and newer Apple versions to compare.");
+      return {
+        appId: w.id, platform: input.platform, ...comparison,
+        note: "Literal wording only. A country rank cannot identify the language or predict the effect of an edit.",
+      };
+    }),
+);
+
+server.registerTool(
   "optimize_locales",
   {
     description:
@@ -254,7 +277,7 @@ server.registerTool(
   "traffic",
   {
     description:
-      "Read weekly aggregate search impressions, product views and first downloads by country for an owned app. Missing data is unknown. No term attribution.",
+      "Read weekly Search impressions, product views and first downloads by country for an owned app. Each row gives discoverySource and downloadSource independently. weekly means Apple's weekly report, daily sums seven verified dates, null means unknown. Daily Discovery fallback covers only the latest completed week. No term attribution.",
     inputSchema: actions.traffic.extend({ country: country.optional() }).strict(),
     annotations,
   },
@@ -311,11 +334,30 @@ server.registerTool(
   "outcomes",
   {
     description:
-      "Read iOS keyword changes and global App Store Search totals across platforms for paired 7- and 28-day windows. Optional pages partitions first downloads by Apple Page Type into list (No page), product (Product page) and other. Null totals and missing pages mean incomplete data. Check overlapping releases. These counts cannot attribute downloads to keywords.",
+      "Read iOS keyword changes and global App Store Search totals across platforms for paired 7- and 28-day windows. Optional pages partitions first downloads by Apple Page Type into list (No page), product (Product page) and other. Null totals and missing pages mean incomplete data. Check overlapping releases. Use release_positions only when canComparePositions is true. These counts cannot attribute downloads to keywords.",
     inputSchema: actions.outcomes,
     annotations,
   },
   (input) => reply(async () => ({ records: await run("outcomes", input) })),
+);
+
+server.registerTool(
+  "release_positions",
+  {
+    description:
+      "Compare stored iPhone catalog samples for an owned version with canComparePositions in outcomes. Use the same query and country within 7 or 28 days on either side of the UTC release day, which is excluded. No new searches. Positive change means a better position. entered and left require comparable depth. A missing observation or an empty result is not a rank. Check open windows and overlap. Positions cannot attribute downloads.",
+    inputSchema: actions.releasePositions.extend({
+      country: country.optional(),
+      offset: z.number().int().min(0).max(100000).default(0),
+      limit: z.number().int().min(1).max(200).default(50),
+    }).strict(),
+    annotations,
+  },
+  ({ country, offset, limit, ...input }) =>
+    reply(async () => {
+      const report = await run("releasePositions", input);
+      return { appId: input.appId, ...positionPage(report, country, offset, limit) };
+    }),
 );
 
 server.registerTool(

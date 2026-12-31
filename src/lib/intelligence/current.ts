@@ -35,7 +35,11 @@ export async function readInsights(store: Pick<Store, "readJson">, config?: Conf
   const saved = await store.readJson<Insights>(insightsPath(), { generatedAt: "", apps: {} });
   const settings = config ?? await store.readJson<Config>(configPath(), { apps: {} });
   const current = currentInsights(saved, settings);
-  await Promise.all(Object.entries(current.apps).map(([id, insight]) =>
-    addAlertContext(store, id, current.generatedAt, insight)));
+  await Promise.all(Object.entries(current.apps).map(async ([id, insight]) => {
+    await addAlertContext(store, id, current.generatedAt, insight);
+    // Older unflagged snapshots have no download-date evidence. Reuse
+    // existing alert reads only, then let the next sync fill in the rest.
+    if (insight.funnel.comparison && !insight.funnel.comparison.coverage) insight.funnel = pendingFunnel();
+  }));
   return current;
 }

@@ -9,7 +9,7 @@ import type { AppInput } from "@/lib/intelligence/engine";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 import { mergeReviews } from "@/lib/sources/reviews";
 import { guardDisputedDay, mergeDownloads, mergeDiscovery } from "@/lib/sources/analytics";
-import { funnelWeeks } from "@/lib/intelligence/funnel";
+import { funnelWeeks, reportedDownloads } from "@/lib/intelligence/funnel";
 import { rowsInMonth } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter, type CountFromMap } from "@/lib/countFrom";
 
@@ -31,7 +31,7 @@ export function mergeAnalyticsDay(prev: AnalyticsDay, inc: AnalyticsDay): Analyt
 function buildAppInput(
   app: AppMeta, analytics: AnalyticsDay[], keywords: KeywordRank[], day: string,
 ): AppInput {
-  const sorted = analytics.filter(r => !r.downloadsPending).sort((a, b) => a.day.localeCompare(b.day));
+  const sorted = analytics.filter(r => reportedDownloads(r, day)).sort((a, b) => a.day.localeCompare(b.day));
   const downloads = sorted.map((r) => ({ day: r.day, value: r.downloads }));
   return {
     appId: app.appId, name: app.name,

@@ -21,7 +21,18 @@ export type App = {
     previous: number;
   } | null;
 };
-export type Version = { id: string; platform: string; state: string; version: string; listings: Listing[] };
+export type Version = {
+  id: string;
+  platform: string;
+  state: string;
+  version: string;
+  listings: Listing[];
+  createdDate?: string;
+  /** Apple returned conflicting release candidates for this platform. */
+  releaseConflict?: boolean;
+  /** Only locale pairs tied to a single App Info record in this exact state. */
+  verifiedLocales?: string[];
+};
 export type Draft = Copy & { locale: string; versionId: string; updated: string };
 export type Workspace = {
   id: string;
@@ -30,7 +41,7 @@ export type Workspace = {
   versions: Version[];
   metadataError: boolean;
   samples: Sample[];
-  history: (KeywordRank & { returned?: number })[];
+  history: (KeywordRank & { returned?: number; checkedAt?: string; source?: "catalog-position" })[];
   watches: { term: string; country: string }[];
   reviews: { territory: string; text: string; rating: number }[];
   releases: { date: string; version: string }[];
@@ -63,6 +74,11 @@ export const actions = {
   discover: z.object({ country, term, platform }),
   search: z.object({ appId, country, term, platform }),
   outcomes: z.object({ appId }).strict(),
+  releasePositions: z.strictObject({
+    appId,
+    version: z.string().max(40).regex(/^\d+(?:\.\d+){0,2}$/),
+    days: z.union([z.literal(7), z.literal(28)]),
+  }),
   proposals: z.strictObject({ appId, revision: revision.optional() }),
   traffic: z.object({ appId }),
   watch: z.object({ appId, country, term, enabled: z.boolean() }),
@@ -77,6 +93,7 @@ export type Results = {
   discover: Sample;
   search: Sample;
   outcomes: import("./outcomes").Outcome[];
+  releasePositions: import("./release-positions").PositionReport;
   proposals: Awaited<ReturnType<typeof import("./proposals").proposals>>;
   traffic: TrafficRow[];
   watch: Workspace["watches"];

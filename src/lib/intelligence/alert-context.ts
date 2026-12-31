@@ -5,7 +5,7 @@ import { analyticsPath, ratingsPath, type AnalyticsDay, type RatingPoint } from 
 import type { Store } from "@/lib/store/store";
 import { releaseContext } from "./anomaly";
 import type { AppInsight } from "./engine";
-import { deliveredBy, diagnoseFunnel, funnelThrough, funnelWeeks, pendingFunnel, type NextCheck } from "./funnel";
+import { deliveredBy, diagnoseFunnel, funnelThrough, funnelWeeks, pendingFunnel, weeklyCoverage, type NextCheck } from "./funnel";
 
 const channels = [
   ["App referrer", "App referrals"], ["App Store search", "Search"],
@@ -37,9 +37,12 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     // Older snapshots stored only rates. A zero numerator loses the denominator.
     return;
   }
-  if (check.leak !== saved.leak || now.downloads !== saved.comparison.downloads ||
-      prior.downloads !== saved.comparison.baselineDownloads ||
-      (Object.keys(check.rates) as (keyof typeof check.rates)[]).some(k => check.rates[k] !== saved.rates[k])) return;
+  if (now.downloads !== saved.comparison.downloads || prior.downloads !== saved.comparison.baselineDownloads) return;
+  // Pre-coverage snapshots may have counted undated zeros as actual losses.
+  if (!saved.comparison.coverage && weeklyCoverage(check) === "partial") {
+    return { diagnosis: check, text: "", nextCheck: undefined };
+  }
+  if (check.leak !== saved.leak || (Object.keys(check.rates) as (keyof typeof check.rates)[]).some(k => check.rates[k] !== saved.rates[k])) return;
   if (saved.leak === "search_visibility") {
     const expected = saved.comparison.search;
     if (!expected || now.search?.impressions !== expected.current.impressions ||
@@ -50,15 +53,8 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     `Views ${format(prior.pageViews)} → ${format(now.pageViews)}. Impressions ${format(prior.impressions)} → ${format(now.impressions)}.`,
   ];
   const initial = days.slice(0, 7), current = days.slice(7);
-  const dated = (week: AnalyticsDay[]) => week.filter(r => r.downloads > 0 ||
-    (isCalendarDay(r.downloadsProcessed) && r.downloadsProcessed >= r.day && r.downloadsProcessed <= snapshotDay)).length;
-  const before = dated(initial), after = dated(current);
-  const missing = before < 7 || after < 7;
-  if (missing) {
-    text.push(`Downloads coverage is incomplete (${before} of 7 → ${after} of 7 days). Missing dates could change these counts.`);
-  }
   const first = sourceTotals(initial), last = sourceTotals(current);
-  const shifts = before && after && first && last ? channels.map(([name, label]) => {
+  const shifts = first && last ? channels.map(([name, label]) => {
     const start = first.get(name) ?? 0, end = last.get(name) ?? 0;
     return { label, start, end, loss: start - end };
   }).filter(r => r.loss).sort((a, b) => b.loss - a.loss) : [];
@@ -85,7 +81,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   const pages = days.map(reconciledSearchPages);
   const lead = shifts[0]?.loss > 0 ? shifts[0].label : "";
   let listLoss = false;
-  if (!missing && shifts.some(s => s.label === "Search") && pages.every(p => p !== undefined)) {
+  if (shifts.some(s => s.label === "Search") && pages.every(p => p !== undefined)) {
     const [a, b] = pair(pages.map(p => p.list));
     const [c, d] = pair(pages.map(p => p.product));
     const [e, f] = pair(pages.map(p => p.other));
@@ -95,12 +91,8 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   }
 
   let nextCheck: NextCheck | undefined;
-  if (missing)
-    nextCheck = { destination: lostReach || lead === "Search" ? "markets" : "app", recommendation: lostReach
-      ? "Check report coverage, then compare Search impressions by storefront. Downloads are incomplete."
-      : "Check report coverage before changing the listing. Compare the available traffic by source." };
-  else if (lostReach && (lead === "Search" || saved.leak === "search_visibility"))
-    nextCheck = { destination: "markets", recommendation: "Compare Search impressions by storefront. Check local keyword ranks where visibility fell most." };
+  if (lostReach && (lead === "Search" || saved.leak === "search_visibility"))
+    nextCheck = { destination: "markets", metric: "impressions", recommendation: "Compare Search impressions by storefront. Check local keyword ranks where visibility fell most." };
   else if (lead === "Search")
     nextCheck = { destination: "markets", checkPageTest: true, recommendation: listLoss
       ? "Check the current Apple test before changing the first screenshot. Compare downloads from the results list separately."
@@ -109,7 +101,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     nextCheck = { destination: "referrals", recommendation: "Check the last available referral week and look for changes in the referring apps or sites." };
   else if (lead === "Browse")
     nextCheck = { destination: "app", recommendation: "Review Browse traffic and featured placements before changing keywords." };
-  return { text: text.join(" "), nextCheck };
+  return { diagnosis: check, text: text.join(" "), nextCheck };
 }
 
 export function sourceNote(rows: AnalyticsDay[], snapshotDay: string, saved: AppInsight["funnel"]) {
@@ -157,7 +149,11 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
   if (insight.anomaly) insight.dailySources = dailySources(analytics, insight.anomaly, day);
   if (funnel) {
     const note = sourceEvidence(analytics, day, insight.funnel);
-    if (note) insight.funnel = { ...insight.funnel, message: insight.funnel.message + " " + note.text, nextCheck: note.nextCheck };
+    if (note) insight.funnel = {
+      ...note.diagnosis,
+      message: [note.diagnosis.message, note.text].filter(Boolean).join(" "),
+      nextCheck: note.nextCheck,
+    };
     else if (insight.funnel.leak === "search_visibility" && analytics.length) {
       // Only a verified Search breakdown justifies a visibility alert.
       insight.funnel = pendingFunnel();

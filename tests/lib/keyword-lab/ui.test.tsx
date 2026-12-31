@@ -2,9 +2,9 @@
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import Lab from "@/app/keyword-lab/Lab";
-import { Portfolio } from "@/app/keyword-lab/Overview";
+import { Markets, Portfolio } from "@/app/keyword-lab/Overview";
 import * as common from "@/app/keyword-lab/common";
-import type { Workspace } from "@/lib/keyword-lab/contract";
+import type { TrafficRow, Workspace } from "@/lib/keyword-lab/contract";
 vi.mock("@/app/keyword-lab/lab.module.css", () => ({ default: {} }));
 
 const app = {
@@ -91,6 +91,48 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+test("release wording stays independent of saved drafts, version selection and the selected country", async () => {
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  const live = { ...w.versions[0], verifiedLocales: ["en-US"], createdDate: "2025-11-20T08:00:00Z" };
+  const staged = {
+    ...live, id: "v2", version: "1.1", state: "WAITING_FOR_REVIEW", createdDate: "2026-01-02T09:00:00Z",
+    listings: [{ ...listing, keywords: "steel,saw" }],
+  };
+  const fixture = {
+    ...w, versions: [live, staged],
+    samples: [{ ...sample, country: "JP", checkedAt: "2026-01-02T23:15:00Z" }],
+    drafts: [{ ...listing, versionId: "v2", updated: "2026-01-03T08:00:00Z" }],
+  };
+  const api = vi.fn(async () => Response.json({ data: fixture }));
+  vi.stubGlobal("fetch", api);
+  render(<Lab apps={[app]} />);
+  const region = within(await screen.findByLabelText("Release wording"));
+  fireEvent.click(region.getByText("1.0 → 1.1 · 1 ranked query to review"));
+  expect(region.getByText(/Japan · #10 of 30/)).toBeTruthy();
+  expect(region.getByText(/Missing/).textContent).toContain("Missing wood");
+  fireEvent.change(screen.getByLabelText("Version"), { target: { value: "v2" } });
+  fireEvent.click(region.getByText("Export release comparison"));
+  expect(output).toHaveBeenCalledWith("release-searches-42-IOS", [
+    expect.any(Array),
+    ["42", "IOS", "1.0", "1.1", "WAITING_FOR_REVIEW", "JP", "wood", 10, 30, "2026-01-03",
+      "2026-01-02T23:15:00Z", "en-US", "wood", "", "No", 9, ""],
+  ]);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+test("incomplete coverage is visible before expanding the release comparison", async () => {
+  const live = { ...w.versions[0], verifiedLocales: ["en-US"], createdDate: "2025-11-20T08:00:00Z" };
+  const staged = {
+    ...live, id: "v2", version: "1.1", state: "WAITING_FOR_REVIEW", createdDate: "2026-01-02T09:00:00Z",
+    verifiedLocales: [],
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, versions: [live, staged] } }));
+  render(<Lab apps={[app]} />);
+  const region = await screen.findByLabelText("Release wording");
+  expect(region.querySelector("summary")?.textContent).toContain("1 language unverified");
+});
+
 test("a portfolio refresh drops the selected archived app without a public lookup", async () => {
   const opened: string[] = [];
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
@@ -255,8 +297,8 @@ test("a split phrase is flagged even if the draft keeps every word", async () =>
   onTestFinished(() => exportRows.mockRestore());
   fireEvent.click(warning.getByRole("button", { name: /Export affected searches/ }));
   expect(exportRows).toHaveBeenCalledWith("ranked-searches-en-US", [
-    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC", "Phrase removed from"],
-    ["en-US", "JP", "panel planner", 4, 100, 100, sample.checkedAt, "subtitle"],
+    ["Locale", "Store", "Query", "Position", "Before %", "Draft %", "Checked UTC", "Phrase removed from", "Missing words", "Compound lost"],
+    ["en-US", "JP", "panel planner", 4, 100, 100, sample.checkedAt, "subtitle", "", "No"],
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Restore listing" }));
   expect(screen.queryByRole("region", { name: "Ranked searches to review" })).toBeNull();
@@ -319,4 +361,72 @@ test("public competitor lookup uses the selected result country", async () => {
   fireEvent.click(screen.getByText("bois"));
   fireEvent.click(screen.getByText("Wood planner"));
   await waitFor(() => expect(queries.at(-1)).toMatchObject({ appId: "1", country: "FR" }));
+});
+
+// Search traffic is weekly and can include one metric without the other.
+function trafficRow(day: string, country: string, impressions: number | null, downloads: number | null): TrafficRow {
+  return {
+    day, country, impressions, downloads, productViews: null, listDownloads: null,
+    discoverySource: impressions === null ? null : "weekly", downloadSource: downloads === null ? null : "weekly",
+  };
+}
+
+test("a Monday alert selects the prior complete week and exports all filtered markets with numeric deltas", () => {
+  const report = [
+    trafficRow("2026-12-28", "GB", 510, 25),
+    trafficRow("2026-12-21", "GB", 30, 2), trafficRow("2026-12-14", "GB", 48, 9),
+    trafficRow("2026-12-21", "US", 0, 7), trafficRow("2026-12-14", "US", 96, 7),
+    trafficRow("2026-12-21", "DE", null, 80), trafficRow("2026-12-14", "DE", null, 81),
+  ];
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  render(<Markets data={w} busy={false} country="US" traffic={report} changeCountry={vi.fn()} load={vi.fn()}
+    period={{ through: "2026-12-28", metric: "impressions" }} />);
+  expect(screen.getByLabelText("Week")).toHaveValue("2026-12-21");
+  expect(screen.getByText(/Showing 2026-12-21/)).toHaveTextContent("2026-12-14 – 2026-12-20");
+  const order = () => screen.getAllByRole("row").slice(1, 4).map(r => within(r).getByRole("button").textContent);
+  expect(order()).toEqual(["United States", "United Kingdom", "Germany"]);
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  const rows = output.mock.calls[0][1];
+  expect(rows.length).toBeGreaterThan(26);
+  expect(rows[1].slice(3, 14)).toEqual(["2026-12-21", 0, null, 7, null, 7, "2026-12-14", 96, -96, 0, "2026-12-28"]);
+  expect(rows[3].slice(10, 14)).toEqual([null, null, -1, "2026-12-28"]);
+  fireEvent.change(screen.getByLabelText("Market order"), { target: { value: "downloads" } });
+  expect(order()).toEqual(["United Kingdom", "Germany", "United States"]);
+  fireEvent.change(screen.getByLabelText("Filter markets"), { target: { value: "Germany" } });
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  expect(output.mock.calls[1][1].slice(1).map(row => row[1])).toEqual(["DE"]);
+});
+
+test("the market comparison and export identify both metrics' sources for each week", () => {
+  const report: TrafficRow[] = [
+    { ...trafficRow("2026-12-21", "US", 56, null), discoverySource: "daily" },
+    { ...trafficRow("2026-12-14", "US", 39, 2), downloadSource: "daily" },
+  ];
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  render(<Markets data={w} busy={false} country="US" traffic={report} changeCountry={vi.fn()} load={vi.fn()} />);
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("Selected week · Discovery 7-day sum · Downloads unavailable");
+  expect(status).toHaveTextContent("Previous week · Discovery weekly report · Downloads 7-day sum");
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  const rows = output.mock.calls[0][1];
+  expect(rows[0].slice(-4)).toEqual([
+    "Discovery source", "Download source", "Previous week Discovery source", "Previous week download source",
+  ]);
+  expect(rows.find((row) => row[1] === "US")?.slice(-4)).toEqual(["daily", null, "weekly", "daily"]);
+});
+
+test("no newer or skipped week substitutes for the requested or prior week", () => {
+  const props = { data: w, busy: false, country: "US", changeCountry: vi.fn(), load: vi.fn() };
+  const report = [trafficRow("2026-12-28", "US", 5, 1), trafficRow("2026-12-14", "US", 99, 14)];
+  render(<Markets {...props} traffic={report} period={{ through: "2026-12-27", metric: "downloads" }} />);
+  expect(screen.getByLabelText("Week")).toHaveValue("");
+  expect(screen.getByText(/Choose another week/)).toBeTruthy();
+  expect(screen.queryByText("99")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Week"), { target: { value: "2026-12-28" } });
+  expect(screen.getByText(/Changes are unavailable/)).toHaveTextContent("2026-12-21 – 2026-12-27");
+  const cells = within(screen.getAllByRole("row")[1]).getAllByRole("cell").map(r => r.textContent);
+  expect(cells.slice(1, 7)).toEqual(["—", "5", "—", "—", "1", "—"]);
+  expect(screen.queryByText("-94")).toBeNull();
 });

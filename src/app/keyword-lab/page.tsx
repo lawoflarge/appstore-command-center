@@ -1,13 +1,16 @@
 import { Nav } from "@/components/glass/Nav";
 import { berlinDay } from "@/lib/dates";
 import { appId, country } from "@/lib/keyword-lab/contract";
+import { marketPeriod } from "@/lib/keyword-lab/market-period";
 import { portfolio } from "@/lib/keyword-lab/service";
 import Lab from "./Lab";
 import s from "./lab.module.css";
 
 export const dynamic = "force-dynamic";
 
-type Query = { searchParams?: Promise<{ appId?: string | string[]; view?: string | string[]; country?: string | string[] }> };
+type Query = {
+  searchParams?: Promise<Partial<Record<"appId" | "view" | "country" | "through" | "metric", string | string[]>>>;
+};
 
 export default async function KeywordLab({ searchParams }: Query) {
   const apps = await portfolio().catch(() => null);
@@ -19,7 +22,7 @@ export default async function KeywordLab({ searchParams }: Query) {
       <div className={s.lab}>
         {apps ? (
           <Lab apps={apps} requested={requested} marketsView={query?.view === "markets"}
-            storefront={country.safeParse(query?.country).data} />
+            storefront={country.safeParse(query?.country).data} period={marketPeriod(query?.through, query?.metric)} />
         ) : (
           <div className="glass p-5" role="alert">
             <h1>Keyword Lab</h1>

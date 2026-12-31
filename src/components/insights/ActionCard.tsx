@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { marketsHref } from "@/lib/keyword-lab/market-period";
 import { AppleTestStatus } from "./AppleTestStatus";
 import { Card } from "@/components/glass/Card";
 import type { ActionItem, Severity } from "@/lib/intelligence/actions";
@@ -19,7 +20,7 @@ export function ActionCard({ item, variant = "full" }: { item: ActionItem; varia
   const fallback = ["anomaly_drop", "anomaly_spike", "funnel_pvd", "funnel_ipv"].includes(item.kind);
   const target = item.destination ?? (fallback ? "referrals" : undefined);
   const country = item.storefront && /^[a-z]{2}$/i.test(item.storefront) ? `&country=${item.storefront.toUpperCase()}` : "";
-  const [label, href] = target === "markets" ? ["Search markets", `/keyword-lab?appId=${item.appId}&view=markets`]
+  const [label, href] = target === "markets" ? ["Search markets", marketsHref(item.appId, item.period)]
     : target === "rankings" ? ["Rankings", `/keyword-lab?appId=${item.appId}${country}`]
     : target === "app" ? ["App details", `/app/${item.appId}`]
     : ["Referrals", `/app/${item.appId}?referrals=1#weekly-referrals`];
