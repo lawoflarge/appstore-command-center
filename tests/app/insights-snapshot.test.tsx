@@ -4,18 +4,19 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { runIntelligence } from "@/lib/intelligence/engine";
 import InsightsPage from "@/app/insights/page";
 
-const { readJson } = vi.hoisted(() => ({ readJson: vi.fn() }));
+const { readJson, config } = vi.hoisted(() => ({ readJson: vi.fn(), config: { apps: {} } }));
 vi.mock("@/components/glass/Nav", () => ({ Nav: () => null }));
 vi.mock("@/lib/store/store", () => ({
   ghBackendFromEnv: () => ({}),
   makeStore: () => ({
     readJson: async (path: string, fallback: unknown) =>
-      path === "data/config.json" ? fallback : readJson(path, fallback),
+      path === "data/config.json" ? config : readJson(path, fallback),
   }),
 }));
 
 afterEach(() => {
   cleanup();
+  config.apps = {};
   vi.useRealTimers();
 });
 
@@ -92,4 +93,52 @@ it("separates incomplete week coverage from checked apps and flags partial forec
   expect(screen.getByText(/Waiting for two complete weeks/).textContent).not.toContain("App 2");
   expect(screen.getByText(/2 forecasts use partial months/)).toBeTruthy();
   expect(screen.queryByText("No alerts in this snapshot.")).toBeNull();
+});
+
+it("separates reported first downloads from the rounded forecast across different cutoffs", async () => {
+  readJson.mockResolvedValue(await runIntelligence({
+    day: "2026-07-31", apps: [app("1", "2026-07-29", 29), app("2", "2026-07-22", 11), app("3", "2026-06-30", 123)],
+  }));
+  render(await InsightsPage());
+  // 31 + 15.5 projects to 47. The total additional estimate reconciles to 47 - 40.
+  expect(screen.getByText("47")).toBeTruthy();
+  expect(screen.getByText("40 reported + 7 estimated")).toBeTruthy();
+  expect(screen.getByText(/The forecast includes counts for 2 of 51 eligible app-days/)).toBeTruthy();
+  expect(screen.getByText(/2026-07-22 to 2026-07-29/)).toBeTruthy();
+  expect(screen.getByText(/29 reported · 31 projected/)).toBeTruthy();
+  expect(screen.getByText(/11 reported · 16 projected/)).toBeTruthy();
+  expect(screen.getByText("Awaiting report")).toBeTruthy();
+});
+
+it("respects app transfers and counts a confirmed zero as a reported day", async () => {
+  const snapshot = await runIntelligence({
+    day: "2026-07-30", apps: [
+      { ...app("1", "2026-07-29", 3), countFrom: "2026-07-27" },
+      app("2", "2026-07-29", 0),
+    ],
+  });
+  config.apps = { "1": { countFrom: "2026-07-27" } };
+  readJson.mockResolvedValue(snapshot);
+  render(await InsightsPage());
+  expect(screen.getByText(/2 of 32 eligible app-days/)).toBeTruthy();
+  expect(screen.getByText("3 reported + 2 estimated")).toBeTruthy();
+  expect(screen.getByText(/0 reported · 0 projected/)).toBeTruthy();
+});
+
+it("omits a totals comparison when older forecasts lack eligible-day evidence", async () => {
+  const snapshot = await runIntelligence({ day: "2026-07-30", apps: [app("1", "2026-07-29", 29)] });
+  delete snapshot.apps["1"].forecast.eligibleDays;
+  readJson.mockResolvedValue(snapshot);
+  render(await InsightsPage());
+  expect(screen.getByText(/1 of 1 app reporting/)).toBeTruthy();
+  expect(screen.queryByText(/eligible app-days|reported \+|undefined/)).toBeNull();
+});
+
+it("does not add coverage across months or display a negative estimate", async () => {
+  const snapshot = await runIntelligence({ day: "2026-07-30", apps: [app("1", "2026-07-29", 29)] });
+  snapshot.apps["1"].forecast.reportedThrough = "2026-06-29";
+  snapshot.apps["1"].forecast.projected = 7;
+  readJson.mockResolvedValue(snapshot);
+  render(await InsightsPage());
+  expect(screen.queryByText(/eligible app-days|reported \+|reported ·/)).toBeNull();
 });
