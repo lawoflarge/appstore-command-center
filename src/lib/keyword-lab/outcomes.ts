@@ -121,15 +121,36 @@ function canComparePositions(entries: Entry[], row: Entry) {
 
 // Only an owned, published version can supply the anchor. A request cannot set a release date.
 export async function positionWindow(
-  db: Store, id: string, version: string, days: 7 | 28, cutoff: string, today: string,
+  db: Store, id: string, version: string, days: 7 | 28, cutoff: string, today: string, betweenReleases = false,
 ) {
   const { entries, selected } = await releaseEntries(db, id, cutoff, today);
   const row = selected.find((e) => e.version === version);
   if (!row?.release || !canComparePositions(entries, row)) throw Error("Published release unavailable");
-  const start = addDays(row.release, -days);
+  const release = row.release;
+  const start = addDays(release, -days);
+  const window = {
+    version, days, release, baseline: row.baseline, overlap: overlaps(entries, row, days),
+    from: start < cutoff ? cutoff : start, through: addDays(release, days),
+  };
+  if (!betweenReleases) return window;
+
+  // Clip before choosing the last observation on each side. A later version
+  // can otherwise overwrite the only observation of the requested version.
+  const neighbors = entries
+    .filter((entry): entry is Entry & { release: string } =>
+      entry.status === "LIVE" && entry.version !== version && !!entry.release)
+    .sort((a, b) => a.release.localeCompare(b.release));
+  const sameDay = neighbors.some(e => e.release === release);
+  const prior = neighbors.findLast(e => e.release < release);
+  const next = neighbors.find(e => e.release > release)?.release ?? null;
+  const baseline = !sameDay && prior?.version === row.baseline &&
+    neighbors.filter(e => e.release === prior.release || e.version === row.baseline).length === 1
+    ? prior.release : null;
+  // The anchor is excluded, so a bound equal to release leaves that side empty.
   return {
-    version, days, release: row.release, baseline: row.baseline, overlap: overlaps(entries, row, days),
-    from: start < cutoff ? cutoff : start, through: addDays(row.release, days),
+    ...window, boundaries: { baseline, next, sameDay },
+    from: !baseline ? release : baseline >= window.from ? addDays(baseline, 1) : window.from,
+    through: sameDay ? release : next && next <= window.through ? addDays(next, -1) : window.through,
   };
 }
 

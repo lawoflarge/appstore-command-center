@@ -59,6 +59,7 @@ const compared = {
   baseline: "1.0", version: "1.1", days: 7, release: "2026-03-08",
   from: "2026-03-01", through: "2026-03-15", asOf: "2026-03-13T21:15:00.000Z",
   open: true, overlap: true, conflicts: 1,
+  boundaries: { baseline: "2026-02-28", next: null, sameDay: false },
 };
 const earlier = {
   rank: 7, returned: 22, checkedAt: "2026-03-07T23:15:00.000Z", source: "catalog-position", observedDays: 2,
@@ -92,7 +93,7 @@ test("compares the same iPhone queries on demand and exports only matching store
   expect(calls).toHaveLength(0);
   fireEvent.click(open);
   expect(await screen.findByText("板取り 計算")).toBeTruthy();
-  expect(calls).toEqual([{ action: "releasePositions", input: { appId: app.id, version: "1.1", days: 7 } }]);
+  expect(calls).toEqual([{ action: "releasePositions", input: { appId: app.id, version: "1.1", days: 7, betweenReleases: true } }]);
   expect(screen.getByText("Up 4")).toBeTruthy();
   expect(screen.getAllByText("2026-03-07 UTC")).toHaveLength(3);
   expect(screen.queryByText("2026-03-12 UTC")).toBeNull();
@@ -108,11 +109,11 @@ test("compares the same iPhone queries on demand and exports only matching store
   fireEvent.change(screen.getByLabelText("Storefront for positions"), { target: { value: "JP" } });
   fireEvent.click(screen.getByRole("button", { name: "Export 1 search" }));
   const [name, [header, data]] = csv.mock.calls[0];
-  expect(name).toBe("positions-42-1.1-7");
+  expect(name).toBe("positions-42-1.1-7-between-releases");
   expect(data).toHaveLength(header.length);
   for (const [field, expected] of Object.entries({
     Storefront: "JP", Query: positions[0].term, "Before checked UTC": earlier.checkedAt, "Before source": earlier.source,
-    "Before days": 2, "After depth": 31, "Places gained": 4, "Window open": "yes", "Release overlap": "yes",
+    "Before days": 2, "After depth": 31, "Places gained": 4, "Window open": "yes", "Release overlap": "yes", Scope: "Between releases", "Baseline release UTC": "2026-02-28",
   })) expect(data[header.indexOf(field)]).toBe(expected);
   fireEvent.change(screen.getByLabelText("Filter queries"), { target: { value: "absent" } });
   expect(screen.getByText("No matching searches.")).toBeTruthy();
@@ -326,4 +327,27 @@ test("top ten evidence follows the storefront and term, while the result filter 
   expect(screen.getByText(/No comparable pair has ten products on both dates/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Filter queries"), { target: { value: "unseen" } });
   expect(screen.queryByText("Top ten visibility", { selector: "strong" })).toBeNull();
+});
+
+test("switches to the wider calendar and labels the overlap without mixing old positions", async () => {
+  const calls: boolean[] = [];
+  published(async (init) => {
+    const { betweenReleases } = JSON.parse(String(init.body)).input;
+    calls.push(betweenReleases);
+    return Response.json({ data: {
+      ...compared, boundaries: betweenReleases ? compared.boundaries : undefined, rows: betweenReleases ? [] : positions,
+    } });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  expect(await screen.findByText(/Only dates on 1\.0 and 1\.1/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Between releases" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText("板取り 計算")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Full calendar window" }));
+  expect(await screen.findByText(/calendar window includes another release/)).toBeTruthy();
+  expect(screen.getByText("板取り 計算")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Between releases" }));
+  expect(await screen.findByText(/No dated searches/)).toBeTruthy();
+  expect(screen.queryByText("板取り 計算")).toBeNull();
+  expect(calls).toEqual([true, false, true]);
 });

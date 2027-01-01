@@ -300,9 +300,9 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   if (!owned) throw Error("Portfolio app required");
   if (action === "proposals") return proposals(db, id, actions.proposals.parse(input).revision, cutoffs[id]);
   if (action === "releasePositions") {
-    const { version, days } = actions.releasePositions.parse(input);
+    const { version, days, betweenReleases } = actions.releasePositions.parse(input);
     const now = new Date();
-    const window = await positionWindow(db, id, version, days, cutoffs[id] ?? "", ymd(now));
+    const window = await positionWindow(db, id, version, days, cutoffs[id] ?? "", ymd(now), betweenReleases);
     return comparePositions(await positionHistory(db, id, window, now), window, now);
   }
   if (action === "outcomes") return outcomes(db, id, cutoffs[id]);

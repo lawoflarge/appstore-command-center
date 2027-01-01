@@ -17,20 +17,23 @@ const labels = {
 
 function exportPositions(appId: string, report: PositionReport, rows: Row[]) {
   const { baseline, version, days, release, from, through, open, overlap, asOf } = report;
+  const bounds = report.boundaries;
   const fields = ["rank", "depth", "days", "checked UTC", "source"];
   const values = (p: Row["before"]) =>
     p ? [p.rank, p.returned, p.observedDays, p.checkedAt, p.source] : fields.map(() => null);
-  exportCSV("positions-" + appId + "-" + version + "-" + days, [
+  exportCSV("positions-" + appId + "-" + version + "-" + days + (bounds ? "-between-releases" : ""), [
     [
       "App ID", "Baseline", "Version", "Release UTC", "Window days", "From UTC", "Through UTC", "Window open",
       "Release overlap", "As of UTC", "Storefront", "Query", "Outcome", "Places gained",
       ...fields.map((f) => "Before " + f), ...fields.map((f) => "After " + f),
       "Top ten outcome", "At least ten products on both dates",
+      "Scope", "Baseline release UTC", "Next release UTC",
     ],
     ...rows.map((r) => [
       appId, baseline, version, release, days, from, through, open ? "yes" : "no", overlap ? "yes" : "no", asOf,
       r.country, r.term, labels[r.status], r.change, ...values(r.before), ...values(r.after),
       topTenOutcome(r), r.before && r.after ? (fullLists(r) ? "yes" : "no") : null,
+      bounds ? "Between releases" : "Calendar", bounds?.baseline ?? null, bounds?.next ?? null,
     ]),
   ]);
 }
@@ -173,23 +176,24 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
   );
 }
 
-function Comparison({ appId, version, baseline, release, days }: Anchor & { days: 7 | 28 }) {
+function Comparison({ appId, version, baseline, release, days, limited }: Anchor & { days: 7 | 28; limited: boolean }) {
   const [report, setReport] = useState<PositionReport>();
   const [error, setError] = useState("");
   const [retry, refresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    request("releasePositions", { appId, version, days }, signal)
+    request("releasePositions", { appId, version, days, betweenReleases: limited }, signal)
       .then((result) => {
         if (signal.aborted) return;
-        if (result.days !== days || result.version !== version || result.baseline !== baseline || result.release !== release)
+        if (result.days !== days || result.version !== version || result.baseline !== baseline ||
+            result.release !== release || !!result.boundaries !== limited)
           throw Error("Release changed. Refresh outcomes to see the current release.");
         setReport(result);
       })
       .catch((e) => { if (!signal.aborted) setError(message(e)); });
     return () => controller.abort();
-  }, [appId, version, baseline, release, days, retry]);
+  }, [appId, version, baseline, release, days, limited, retry]);
   if (error) return (
     <div className={s.row}>
       <p className={s.alert} role="alert">{error}</p>
@@ -203,8 +207,17 @@ function Comparison({ appId, version, baseline, release, days }: Anchor & { days
         <p className={s.muted}>
           {report.from} through {report.through} UTC · Excludes {release}. Times shown in Berlin.
           {report.open && " Window still open."}
-          {report.overlap && " Another release falls in this window."}
+          {!limited && report.overlap && " This calendar window includes another release."}
         </p>
+        {report.boundaries && (
+          <p className={s.muted}>
+            {report.boundaries.sameDay ? "Two releases share the same UTC date. The versions can’t be separated."
+              : !report.boundaries.baseline ? "The previous live version is uncertain. Earlier checks are excluded."
+              : report.from === release || report.through === release
+                ? "There are no days between releases on one side of this comparison."
+                : `Only dates on ${baseline} and ${version} are included. Release days are excluded.`}
+          </p>
+        )}
         {report.conflicts > 0 && <p className={s.alert}>
           Conflicting observations excluded for {num(report.conflicts)} {report.conflicts === 1
             ? "query on one date" : "query and date combinations"} across all storefronts.
@@ -231,6 +244,7 @@ function Comparison({ appId, version, baseline, release, days }: Anchor & { days
 export default function ReleasePositions(anchor: Anchor) {
   const [open, toggle] = useState(false);
   const [days, choose] = useState<7 | 28>(7);
+  const [limited, limit] = useState(true);
   return (
     <section className={s.stack} aria-label={"Keyword positions for " + anchor.version}>
       <div className={s.spread}>
@@ -243,7 +257,13 @@ export default function ReleasePositions(anchor: Anchor) {
           ))}
         </div>}
       </div>
-      {open && <Comparison key={days} {...anchor} days={days} />}
+      {open && <>
+        <div className={s.row} role="group" aria-label="Release boundaries">
+          <button className={s.chip} aria-pressed={limited} onClick={() => limit(true)}>Between releases</button>
+          <button className={s.chip} aria-pressed={!limited} onClick={() => limit(false)}>Full calendar window</button>
+        </div>
+        <Comparison key={days + "-" + limited} {...anchor} days={days} limited={limited} />
+      </>}
     </section>
   );
 }

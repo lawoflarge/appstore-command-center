@@ -12,6 +12,8 @@ export type ReleaseWindow = {
   through: string;
   days: 7 | 28;
   overlap: boolean;
+  // Only present for comparisons limited to the two consecutive releases.
+  boundaries?: { baseline: string | null; next: string | null; sameDay: boolean };
 };
 
 const point = z.object({
@@ -98,7 +100,7 @@ export function comparePositions(history: Workspace["history"], window: ReleaseW
     (a.before?.rank ?? a.after?.rank ?? 201) - (b.before?.rank ?? b.after?.rank ?? 201) ||
     key(a).localeCompare(key(b)),
   );
-  return { ...window, open: ymd(now) <= window.through, asOf: now.toISOString(), conflicts, rows };
+  return { ...window, open: window.through > window.release && ymd(now) <= window.through, asOf: now.toISOString(), conflicts, rows };
 }
 
 export type PositionReport = ReturnType<typeof comparePositions>;
