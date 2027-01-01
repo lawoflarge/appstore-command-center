@@ -18,9 +18,9 @@ const format = (count: number) => count.toLocaleString("en-US");
 
 // Each store chart counts events. A page view from a referral can arrive
 // without a search impression, and a download can bypass the product page.
-function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppInsight["funnel"]) {
+function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, snapshot: AppInsight["funnel"], refresh = false) {
   const through = funnelThrough(snapshotDay);
-  if (!saved.rates || !saved.comparison || saved.comparison.through !== through || saved.leak === "none") return;
+  if (!snapshot.rates || snapshot.comparison?.through !== through || snapshot.leak === "none") return;
   const start = addDays(through, -13);
   const days = rows.filter(r => r.day >= start && r.day <= through)
     .sort((a, b) => a.day.localeCompare(b.day));
@@ -28,9 +28,15 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   if (!now || !prior || days.some(row =>
     !deliveredBy(row.day, row.downloadsProcessed, snapshotDay) ||
     !deliveredBy(row.day, row.discoveryProcessed, snapshotDay))) return;
-  // A refresh batch can be newer than the saved insight. Never attach numbers
-  // to a different set of totals, even if the alert retained its title.
   const check = diagnoseFunnel(now, prior, through);
+  // Only a complete, explicitly dated revision can replace the whole alert.
+  // Source notes alone must still match their caller's saved totals.
+  const revised = refresh && (snapshot.leak === "pageView_to_install" || snapshot.leak === "impression_to_pageView") &&
+    weekdayPairs?.length === 7 && days.every(r => r.downloadsProcessed && r.discoveryProcessed &&
+      [r.pageViews, r.impressions].every(n => Number.isSafeInteger(n) && n >= 0)) &&
+    [now, prior].every(w => [w.downloads, w.pageViews, w.impressions].every(Number.isSafeInteger));
+  const saved = revised ? check : snapshot;
+  if (!saved.comparison) return;
   const trafficCounts = saved.comparison.traffic;
   if (trafficCounts) {
     if (trafficCounts.views !== now.pageViews || trafficCounts.impressions !== now.impressions ||
@@ -42,7 +48,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   if (now.downloads !== saved.comparison.downloads || prior.downloads !== saved.comparison.baselineDownloads) return;
   const searchMarkets = compareSearchMarkets(days, snapshotDay, weekdayPairs);
   // Pre-coverage snapshots may have counted undated zeros as actual losses.
-  if (!saved.comparison.coverage && weeklyCoverage(check) === "partial") {
+  if (saved.leak === "none" || (!saved.comparison.coverage && weeklyCoverage(check) === "partial")) {
     return { diagnosis: check, weekdayPairs, searchMarkets, text: "", nextCheck: undefined };
   }
   if (check.leak !== saved.leak || (Object.keys(check.rates) as (keyof typeof check.rates)[]).some(k => check.rates[k] !== saved.rates[k])) return;
@@ -207,17 +213,25 @@ function leadingMarket(row: AnalyticsDay) {
     (downloads ? ` · ${format(firsts)} first ${firsts === 1 ? "download" : "downloads"}.` : ".");
 }
 
-// A revision may leave the mean unchanged. Also verify the alert's original
-// direction and score before moving the observed count by one.
-function oneDownloadNote(prior: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>) {
+// A revision can leave the mean unchanged. Verify the original weekday
+// cohort and score before applying a correction or testing one more event.
+function verifiedReplay(prior: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>) {
   const { appId, metric, day, value, direction } = alert;
   const series = prior.map(r => ({ day: r.day, value: r.downloads }));
   const replay = (count: number) => detectAnomalies({
-    appId, metric, day, releases: [], series: [...series, { day, value: count }],
+    appId, metric, day, releases: alert.release ? [alert.release] : [], series: [...series, { day, value: count }],
   });
   const result = replay(value);
-  if (!result || !Number.isFinite(alert.z) || result.direction !== direction || Math.abs(result.z - alert.z) > 1e-9) return;
-  const drop = direction === "drop";
+  if (!result || result.baseline !== alert.baseline || result.weekdayCount !== alert.weekdayCount ||
+      !Number.isFinite(alert.z) || result.direction !== direction || Math.abs(result.z - alert.z) > 1e-9) return;
+  return replay;
+}
+
+function oneDownloadNote(prior: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>) {
+  const replay = verifiedReplay(prior, alert);
+  if (!replay) return;
+  const drop = alert.direction === "drop";
+  const { value } = alert;
   const adjusted = value + (drop ? 1 : -1);
   if (adjusted >= 0 && Number.isSafeInteger(adjusted) && !replay(adjusted))
     return `One ${drop ? "more" : "fewer"} first download would have cleared this alert.`;
@@ -298,12 +312,24 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
   const files = new Map(await Promise.all(needed.map(async m =>
     [m, await rows<AnalyticsDay>(analyticsPath, m).catch(() => undefined)] as const)));
   if (insight.anomaly) {
-    const prior = history.flatMap(m => files.get(m) ?? []);
-    insight.dailySources = dailySources(prior, insight.anomaly, day, history.every(m => files.get(m)));
+    const rows = history.flatMap(m => files.get(m) ?? []);
+    const complete = history.every(m => files.get(m));
+    const alert = insight.anomaly;
+    const match = rows.filter(r => r.day === alert.day);
+    if (complete && alert.metric === "downloads" && match.length === 1 && match[0].downloads !== alert.value &&
+        match[0].downloadsProcessed && reportedDownloads(match[0], day)) {
+      const cohort = priorWeekdays(rows, alert.day);
+      const prior = cohort.filter(r => reportedDownloads(r, day));
+      if (new Set(cohort.map(r => r.day)).size === cohort.length && prior.every(r => r.downloadsProcessed)) {
+        const replay = verifiedReplay(prior, alert);
+        if (replay) insight.anomaly = replay(match[0].downloads);
+      }
+    }
+    insight.dailySources = insight.anomaly ? dailySources(rows, insight.anomaly, day, complete) : undefined;
   }
   if (funnel) {
     const analytics = months.flatMap(m => files.get(m) ?? []);
-    const note = sourceEvidence(analytics, day, insight.funnel);
+    const note = sourceEvidence(analytics, day, insight.funnel, true);
     if (note) {
       // Apple may revise a source without changing the total. Show the same
       // validated delivery in the weekly alert and the shared weekday table.

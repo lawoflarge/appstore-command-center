@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { addDays } from "@/lib/dates";
 import { currentInsights, readInsights } from "@/lib/intelligence/current";
 import { buildActionItems } from "@/lib/intelligence/actions";
+import { detectAnomalies } from "@/lib/intelligence/anomaly";
 import { weekdayImpact } from "@/lib/intelligence/weekday-impact";
 import { sourceNote } from "@/lib/intelligence/alert-context";
 import { diagnoseFunnel, funnelWeeks } from "@/lib/intelligence/funnel";
@@ -150,6 +151,89 @@ function readSnapshot(rows: AnalyticsDay[], saved = rows, searchMarkets?: Search
 function snapshotFor(rows: AnalyticsDay[], saved = rows) {
   return readSnapshot(rows, saved).then(buildActionItems);
 }
+
+test("dated corrections replace the weekly alert, weekday totals and storefronts together", async () => {
+  const saved: AnalyticsDay[] = traffic().map((row, i) => {
+    const prior = i < 7;
+    const downloads = prior || i === 7 ? 3 : 2;
+    const impressions = prior ? 70 + Number(i === 0) : 83 + Number(i < 11);
+    const pageViews = prior ? 6 + Number(i < 5) : 7 + Number(i < 9);
+    return { ...row, downloads, impressions, pageViews, downloadsProcessed: row.day, discoveryProcessed: row.day,
+      bySource: { "App Store search": downloads },
+      trafficBySource: { "App Store search": { impressions, pageViews } },
+      searchDownloadsByCountry: { US: downloads },
+      searchDiscoveryByCountry: { US: { impressions, pageViews, productViews: pageViews } },
+    };
+  });
+  const original = (await readSnapshot(saved)).apps["12"];
+  expect(original.funnel.leak).toBe("pageView_to_install");
+  expect(original.funnel.message).toContain("21 to 15");
+  const rows = structuredClone(saved);
+  const read = () => readSnapshot(rows, saved, original.searchMarkets);
+  for (const downloads of [1, 8]) {
+    rows[13] = { ...rows[13], downloads, downloadsProcessed: snapshot,
+      bySource: { "App Store search": downloads }, searchDownloadsByCountry: { US: downloads } };
+    const result = await read();
+    const app = result.apps["12"];
+    expect(app.funnel.message).toContain(`21 to ${13 + downloads}`);
+    expect(app.funnel.leak).toBe(downloads === 1 ? "pageView_to_install" : "none");
+    expect(weekdayImpact(result)).toMatchObject({ pairs: 7, prior: 21, current: 13 + downloads });
+    expect(app.searchMarkets?.rows[0].downloads).toEqual([21, 13 + downloads]);
+    expect(sourceNote(rows, snapshot, original.funnel)).toBeUndefined();
+  }
+  expect(buildActionItems(await read()).some(item => item.kind === "funnel_pvd")).toBe(false);
+  expect(original.funnel.message).toContain("21 to 15");
+});
+
+test("a traffic correction clears a views alert only with two complete, dated weeks", async () => {
+  const saved = traffic().map(r => ({ ...r, impressions: 100, pageViews: r.downloads * 3,
+    trafficBySource: undefined, downloadsProcessed: r.day, discoveryProcessed: r.day }));
+  expect((await snapshotFor(saved))[0].kind).toBe("funnel_ipv");
+  const rows: AnalyticsDay[] = saved.map((r, i) => ({ ...r, impressions: i < 7 ? 100 : 50 }));
+  for (const partial of [rows.slice(1), [...rows, rows[1]],
+    ...[{ downloadsProcessed: undefined }, { discoveryProcessed: undefined }, { downloadsPending: true as const },
+      { discoveryProcessed: addDays(snapshot, 1) }, { pageViews: -1 }, { downloads: NaN }].map(patch =>
+      rows.map((r, i) => i === 4 ? { ...r, ...patch } : r))]) {
+    expect((await snapshotFor(partial, saved))[0].kind).toBe("funnel_ipv");
+  }
+  expect((await snapshotFor(rows, saved)).some(item => item.kind === "funnel_ipv")).toBe(false);
+});
+
+test("a January read replays a corrected December alert only against its verified weekday history", async () => {
+  const day = "2026-12-30", generatedAt = "2027-01-01";
+  const series = [1, 2, 2, 3, 0].map((value, i) => ({ day: addDays(day, (i - 4) * 7), value }));
+  const anomaly = detectAnomalies({ day, series, metric: "downloads", appId: "12", releases: [] });
+  expect(anomaly?.direction).toBe("drop");
+  const saved = { generatedAt, apps: { "12": {
+    name: "Example", opportunities: [], anomaly, funnel: diagnoseFunnel(null, null, day),
+  } } };
+  const rows = series.map(({ day, value }, i) => ({
+    ...traffic()[i], day, downloads: value, downloadsProcessed: day, bySource: { "App Store search": value },
+  }));
+  const revised = { ...rows[4], downloads: 1, downloadsProcessed: generatedAt, bySource: { "App Store search": 1 } };
+  const read = (file: AnalyticsDay[], fail = false) => readInsights({
+    readJson: async <T>(key: string, fallback: T) => {
+      if (fail && key.endsWith("/analytics/2026-11.json")) throw Error("offline");
+      return (key === "data/insights.json" ? saved : key.includes("/analytics/") ? file : fallback) as T;
+    },
+  }, { apps: {} });
+  const corrected = [...rows.slice(0, -1), revised];
+  expect(buildActionItems(await read(corrected))).toEqual([]);
+  const high = { ...revised, downloads: 5, bySource: { "App Store search": 5 } };
+  const [spike] = buildActionItems(await read([...rows.slice(0, -1), high]));
+  expect(spike.kind).toBe("anomaly_spike");
+  expect(spike.detail).toContain("2026-12-30 had 5 first downloads");
+  expect(spike.detail).toContain("Search 2 → 5");
+  expect(buildActionItems(await read(corrected, true))[0].kind).toBe("anomaly_drop");
+  for (const partial of [corrected.slice(1), [...corrected, rows[1]], [...rows, revised],
+    [...corrected, { ...rows[1], downloadsProcessed: "2027-01-02" }],
+    [{ ...rows[0], downloadsProcessed: undefined }, ...corrected.slice(1)],
+    ...[{ downloadsProcessed: undefined }, { downloadsPending: true as const }, { downloadsProcessed: "2027-01-02" }]
+      .map(patch => [...rows.slice(0, -1), { ...revised, ...patch }])]) {
+    expect(buildActionItems(await read(partial))[0].kind).toBe("anomaly_drop");
+  }
+  expect(anomaly?.value).toBe(0);
+});
 
 test("complete Search acquisition separates list, product page and daily firsts", async () => {
   const items = await snapshotFor(searchRows());

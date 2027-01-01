@@ -111,7 +111,6 @@ export async function search(id: string, country: string, term: string, mac = fa
       throw Error("Catalog unavailable");
     }
     const data = catalog.parse(await res.json());
-    if (data.resultCount !== data.results.length) throw Error("Invalid result count");
     hit = { ...data, checkedAt: new Date().toISOString() };
     if (cache.size >= 100) cache.delete(cache.keys().next().value!);
     cache.set(k, hit);
