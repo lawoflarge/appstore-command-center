@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { addDays } from "@/lib/dates";
+import { funnelWeeks } from "@/lib/intelligence/funnel";
 import { runIntelligence, type Insights } from "@/lib/intelligence/engine";
 import { compareSearchMarkets } from "@/lib/intelligence/search-markets";
 import { runDailyCollection } from "@/lib/orchestrator";
@@ -134,6 +135,14 @@ test("the refresh finish step builds country comparisons from the two existing m
   };
   expect(await finish()).toEqual(expected);
   expect(reads).toEqual(["data/1/analytics/2026-12.json", "data/1/analytics/2027-01.json"]);
+  const missing = days();
+  Object.assign(missing[0], { downloads: 0, downloadsPending: true, bySource: {} });
+  delete missing[0].downloadsProcessed;
+  files.set("data/1/analytics/2026-12.json", missing);
+  const partial = await finish();
+  expect(partial?.paired?.dates).toEqual(missing.slice(8).map(r => r.day));
+  expect(partial?.paired?.rows.map(r => r.downloads)).toEqual([[0, 6], [6, 6], [6, 0]]);
+  expect(partial?.rows.every(r => !r.downloads)).toBe(true);
   files.set("data/config.json", { apps: { "1": { countFrom: days()[1].day } } });
   expect(await finish()).toBeUndefined();
 });
@@ -168,4 +177,59 @@ test("country page pairs require fourteen reconciled days and cannot be inferred
   expect(result()?.rows[2].pages?.list).toEqual([6, 0]);
   rows[0].downloadsPending = true;
   expect(result()?.rows.every(r => !r.pages && !r.downloads)).toBe(true);
+});
+
+test("partial markets compare only the same reported weekdays and leave weekly rows unchanged", () => {
+  const rows = days();
+  const combined = { list: 1, product: 1, other: 0 };
+  for (const [i, row] of rows.entries()) {
+    row.searchDownloadPages = combined;
+    row.searchDownloadPagesByCountry = {
+      JP: { list: 0, product: 1, other: 0 },
+      [i < 7 ? "US" : "DE"]: { list: 1, product: 0, other: 0 },
+    };
+  }
+  for (const i of [1, 7, 12]) {
+    Object.assign(rows[i], { downloads: 0, downloadsPending: true, bySource: {} });
+    delete rows[i].downloadsProcessed;
+  }
+  const pairs = funnelWeeks(rows, snapshot).weekdayPairs!;
+  expect(pairs.map(p => p.day)).toEqual([9, 10, 11, 13].map(i => rows[i].day));
+  const result = () => compareSearchMarkets([...rows].reverse(), snapshot, pairs);
+  const weekly = compareSearchMarkets(rows, snapshot);
+  const paired = result()?.paired;
+  expect(result()).toStrictEqual({ ...weekly, paired });
+  expect(weekly?.downloadsComplete).toBe(false);
+  expect(weekly?.rows.map(r => r.country)).toEqual(["DE", "US"]);
+  expect(paired?.dates).toEqual(pairs.map(p => p.day));
+  expect(paired?.rows).toEqual([
+    { country: "DE", impressions: [0, 16], views: [0, 8], downloads: [0, 4],
+      pages: { list: [0, 4], product: [0, 0], other: [0, 0] } },
+    { country: "JP", impressions: [0, 0], views: [0, 0], downloads: [4, 4],
+      pages: { list: [0, 0], product: [4, 4], other: [0, 0] } },
+    { country: "US", impressions: [16, 0], views: [8, 0], downloads: [4, 0],
+      pages: { list: [4, 0], product: [0, 0], other: [0, 0] } },
+  ]);
+  // A missing joint split must never suppress valid country totals.
+  rows[2].searchDownloadPagesByCountry = null;
+  expect(result()?.paired?.rows.map(r => [r.downloads, r.pages])).toEqual([
+    [[0, 4], undefined], [[4, 4], undefined], [[4, 0], undefined],
+  ]);
+  rows[2].searchDownloadsByCountry = null;
+  expect(result()).toEqual(weekly);
+});
+
+test("incomplete or different sets of weekday pairs never populate a market comparison", () => {
+  const rows = days();
+  const all = funnelWeeks(rows, snapshot).weekdayPairs!;
+  expect(compareSearchMarkets(rows, snapshot, all)).toStrictEqual(expected);
+  Object.assign(rows[0], { downloads: 0, downloadsPending: true, bySource: {} });
+  delete rows[0].downloadsProcessed;
+  for (const changed of [all, [], all.slice(2), all.slice(0, 6), [...all.slice(1, 6), all[5]]]) {
+    expect(compareSearchMarkets(rows, snapshot, changed)?.paired).toBeUndefined();
+  }
+  const right = all.slice(1);
+  expect(compareSearchMarkets(rows, snapshot, right)?.paired?.dates).toHaveLength(6);
+  delete rows[2].downloadsProcessed;
+  expect(compareSearchMarkets(rows, snapshot, right)?.paired).toBeUndefined();
 });

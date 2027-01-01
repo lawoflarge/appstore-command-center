@@ -38,10 +38,11 @@ function downloadPoints(rows: AnalyticsDay[], day: string) {
 function buildAppInput(
   app: AppMeta, analytics: AnalyticsDay[], keywords: KeywordRank[], day: string,
 ): AppInput {
+  const weeks = funnelWeeks(analytics, day);
   return {
     appId: app.appId, name: app.name,
-    downloads: downloadPoints(analytics, day), ...funnelWeeks(analytics, day),
-    searchMarkets: compareSearchMarkets(analytics, day),
+    downloads: downloadPoints(analytics, day), ...weeks,
+    searchMarkets: compareSearchMarkets(analytics, day, weeks.weekdayPairs),
     keywords, releases: app.releases,
   };
 }

@@ -22,23 +22,82 @@ const breakdown = z.object({
   group.rows.every(row => group.downloadsComplete === Boolean(row.downloads)) &&
   new Set(group.rows.map(row => row.country)).size === group.rows.length);
 
+const pairedDates = z.array(z.string().refine(isCalendarDay)).min(1).max(6);
+
+function checkedRows(value: unknown) {
+  const result = breakdown.safeParse(value);
+  if (!result.success) return;
+  const group = result.data;
+  // Page types are all-or-nothing for the app. A bad split should
+  // never hide a valid country total or create a synthetic zero.
+  const reconciled = group.downloadsComplete && group.rows.every(({ pages, downloads }) =>
+    pages && downloads?.every((count, i) => pages.list[i] + pages.product[i] + pages.other[i] === count));
+  if (!reconciled) for (const row of group.rows) delete row.pages;
+  return group;
+}
+
+type CheckedMarkets = NonNullable<ReturnType<typeof checkedRows>>;
+
+function sharedDays(app: Insights["apps"][string], weekly: CheckedMarkets) {
+  const { through } = weekly;
+  const detail = app.searchMarkets?.paired;
+  const c = app.funnel?.comparison;
+  const matched = c?.matched;
+  const summary = matched?.search;
+  const pairs = app.weekdayPairs;
+  if (!detail || c?.through !== through || !c.coverage ||
+      !summary?.downloads || !summary.impressions || !Array.isArray(pairs)) return;
+  const { prior, current } = c.coverage;
+  if (![prior, current].every(n => Number.isInteger(n) && n <= 7 && n >= pairs.length) ||
+      pairs.length < prior + current - 7) return;
+  const parsed = pairedDates.safeParse(detail.dates);
+  if (!parsed.success) return;
+  const dates = parsed.data;
+  if (dates.length !== matched?.days || dates.length !== pairs.length || dates.some((day, i) =>
+    day < addDays(through, -6) || day > through || day !== pairs[i]?.day ||
+    (i > 0 && dates[i - 1] >= day) || (app.countFrom && addDays(day, -7) < app.countFrom))) return;
+  const rows = checkedRows({ through, downloadsComplete: true, rows: detail.rows })?.rows;
+  if (!rows) return;
+  const sides = ["prior", "current"] as const;
+  // A stale subgroup can have a plausible total but contradict its parent.
+  const traffic = new Map(weekly.rows.map(row => [row.country, row]));
+  const valid = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  if (!sides.every((side, i) => {
+    const total = i ? c.downloads : c.baselineDownloads;
+    if (!valid(total) || !valid(matched[side]) || matched[side] > total ||
+        (c.coverage![side] === pairs.length && matched[side] !== total)) return false;
+    return pairs.every(p => p.search && valid(p[side]) && valid(p.search[side]) &&
+      (!p.browse || valid(p.browse[side])) && p.search[side] + (p.browse?.[side] ?? 0) <= p[side]) &&
+      pairs.reduce((sum, p) => sum + p[side], 0) === matched[side] &&
+      pairs.reduce((sum, p) => sum + p.search![side], 0) === summary.downloads![side] &&
+      rows.every(row => {
+        const full = traffic.get(row.country);
+        return row.impressions[i] <= (full?.impressions[i] ?? 0) && row.views[i] <= (full?.views[i] ?? 0);
+      });
+  })) return;
+  type Row = CheckedMarkets["rows"][number];
+  const matches = (expected: { prior: number; current: number }, get: (r: Row, i: number) => number) =>
+    sides.every((side, i) => Number.isSafeInteger(expected[side]) &&
+      rows.reduce((sum, row) => sum + get(row, i), 0) === expected[side]);
+  if (!matches(summary.downloads, (r, i) => r.downloads![i]) ||
+      !matches(summary.impressions, (r, i) => r.impressions[i])) return;
+  const pages = summary.pages;
+  if (!pages || !(["list", "product", "other"] as const).every(k =>
+    pages[k] && matches(pages[k], (r, i) => r.pages?.[k][i] ?? NaN))) {
+    for (const row of rows) delete row.pages;
+  }
+  return { dates, rows };
+}
+
 export function SearchMarkets({ insights }: { insights: Insights }) {
   if (!isCalendarDay(insights.generatedAt)) return null;
   const through = funnelThrough(insights.generatedAt);
   const entries = Object.entries(insights.apps);
-  const apps = entries.flatMap(([id, { name, searchMarkets }]) => {
-    if (searchMarkets?.through !== through) return [];
-    const result = breakdown.safeParse(searchMarkets);
-    if (!result.success) return [];
-    const group = result.data;
-    // Page types are all-or-nothing for the app. A bad split should
-    // never hide a valid country total or create a synthetic zero.
-    const reconciled = group.downloadsComplete && group.rows.every(({ pages, downloads }) =>
-      pages && downloads?.every((count, i) => pages.list[i] + pages.product[i] + pages.other[i] === count));
-    if (!reconciled) {
-      for (const row of group.rows) delete row.pages;
-    }
-    return [{ id, name, ...group }];
+  const apps = entries.flatMap(([id, app]) => {
+    if (app.searchMarkets?.through !== through) return [];
+    const group = checkedRows(app.searchMarkets);
+    if (!group) return [];
+    return [{ id, name: app.name, ...group, paired: group.downloadsComplete ? undefined : sharedDays(app, group) }];
   });
   if (!apps.length) return null;
   const complete = apps.filter(a => a.downloadsComplete).length;
@@ -50,6 +109,7 @@ export function SearchMarkets({ insights }: { insights: Insights }) {
         {apps.length} of {entries.length} {entries.length === 1 ? "app has" : "apps have"} 14 days of Search traffic by country.
         {" "}{complete} {complete === 1 ? "has" : "have"} complete Search download breakdowns by country for all 14 days.
         First downloads can happen directly in search results.
+        {apps.some(a => a.paired) && " Select a single app to compare shared weekdays where available."}
       </p>
       <MarketRows key={through} apps={apps} />
     </section>
