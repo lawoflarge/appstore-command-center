@@ -64,6 +64,43 @@ test("reloading a workspace keeps daily result counts and omits old competitor d
   expect(workspace.history).toEqual([legacy, ...samples.map(({ day, checkedAt }) => ({ ...query, day, checkedAt, returned: 0 }))]);
 });
 
+test.each([-1, 0])("an unreadable check suppresses an ambiguous score and keeps measured history from day %i", async (offset) => {
+  const day = berlinDay(), previous = addDays(day, offset);
+  const old = {
+    country: "us", term: "panel cuts", day: previous, checkedAt: previous + "T08:00:00Z", rank: 3, returned: 8, top: [],
+  };
+  const failed = { ...old, day, country: "US", checkedAt: "" };
+  const files = new Map<string, unknown>([
+    [configPath(), { apps: { "42": {} } }],
+    [runStatusPath(), { activeAppIds: ["42"] }],
+    [keywordsPath("42", previous), [old]],
+    ["data/42/keyword-lab/IOS-" + day.slice(0, 7) + ".json", [failed]],
+  ]);
+  db.readJson.mockImplementation((p: string, fallback: unknown) => files.get(p) ?? fallback);
+  const workspace = await run("workspace", { appId: "42", country: "US", platform: "IOS" });
+  expect(workspace.samples).toEqual([]);
+  expect(workspace.history).toMatchObject([{ day: previous, rank: 3, checkedAt: old.checkedAt }]);
+});
+
+test("a scheduled check on the wrong Berlin day cannot displace measured history", async () => {
+  const day = berlinDay();
+  const manual = { country: "US", term: "panel cuts", day, checkedAt: day + "T08:00:00Z", rank: 3, returned: 20, top: [] };
+  const scheduled = { ...manual, country: "us", rank: 12, checkedAt: day + "T23:15:00Z" };
+  const legacy = { term: "sheets", country: "US", day, rank: 7 };
+  const files = new Map<string, unknown>([
+    [configPath(), { apps: { "42": {} } }],
+    [runStatusPath(), { activeAppIds: ["42"] }],
+    [keywordsPath("42", day), [scheduled, legacy, { ...legacy, term: "invalid", checkedAt: day }]],
+    ["data/42/keyword-lab/IOS-" + day.slice(0, 7) + ".json", [manual]],
+  ]);
+  db.readJson.mockImplementation((p: string, fallback: unknown) => files.get(p) ?? fallback);
+  const workspace = await run("workspace", { appId: "42", country: "US", platform: "IOS" });
+  expect(workspace.samples).toEqual([]);
+  expect(workspace.history).toContainEqual(expect.objectContaining({ term: manual.term, rank: 3, checkedAt: manual.checkedAt }));
+  expect(workspace.history).toContainEqual(legacy);
+  expect(workspace.history).toHaveLength(2);
+});
+
 test.each([
   ["07:00", 3],
   ["08:00", 3],

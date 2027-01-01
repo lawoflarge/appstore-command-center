@@ -2,6 +2,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import Lab from "@/app/keyword-lab/Lab";
+import ReleaseCheck from "@/app/keyword-lab/ReleaseCheck";
 import { Markets, Portfolio } from "@/app/keyword-lab/Overview";
 import * as common from "@/app/keyword-lab/common";
 import type { TrafficRow, Workspace } from "@/lib/keyword-lab/contract";
@@ -109,6 +110,7 @@ test("release wording stays independent of saved drafts, version selection and t
   render(<Lab apps={[app]} />);
   const region = within(await screen.findByLabelText("Release wording"));
   fireEvent.click(region.getByText("1.0 → 1.1 · 1 ranked query to review"));
+  expect(region.queryByRole("group", { name: "Repeated missing words" })).toBeNull();
   expect(region.getByText(/Japan · #10 of 30/)).toBeTruthy();
   expect(region.getByText(/Missing/).textContent).toContain("Missing wood");
   fireEvent.change(screen.getByLabelText("Version"), { target: { value: "v2" } });
@@ -119,6 +121,86 @@ test("release wording stays independent of saved drafts, version selection and t
       "2026-01-02T23:15:00Z", "en-US", "wood", "", "No", 9, ""],
   ]);
   expect(api).toHaveBeenCalledTimes(1);
+});
+
+test("repeated missing words filter unique country queries by edited locale without narrowing the export", () => {
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  const locales = ["en-GB", "en-US"];
+  const live = {
+    ...w.versions[0], verifiedLocales: locales, createdDate: "2025-11-20T08:00:00Z",
+    listings: locales.map((locale) => ({ ...listing, locale, name: "Side effect tracker", keywords: "diary" })),
+  };
+  const staged = {
+    ...live, id: "v2", version: "1.1", state: "WAITING_FOR_REVIEW", createdDate: "2026-01-02T09:00:00Z",
+    verifiedLocales: [...locales, "en-AU"],
+    listings: [
+      ...live.listings.map((row) => ({ ...row, name: "Side Effects", subtitle: "Planner for panel", keywords: "tracker,diary" })),
+      { ...live.listings[0], locale: "en-AU" },
+    ],
+  };
+  const phrase = { ...sample, term: "side effect tracker" };
+  const samples = [
+    { ...phrase, country: "GB", term: " SIDE  effect Tracker ", rank: 1, checkedAt: "2026-01-02T23:15:00Z" },
+    ...["GB", "AU", "IE", "US"].map((country) => ({ ...phrase, country })),
+    ...["GB", "US"].map((country) => ({ ...sample, country, term: "effect diary" })),
+    { ...sample, country: "GB", term: "panel planner", rank: 25 },
+  ];
+  render(<ReleaseCheck data={{ ...w, versions: [live, staged], samples }} platform="IOS" />);
+  fireEvent.click(screen.getByText("1.0 → 1.1 · 7 ranked queries to review"));
+  const filters = within(screen.getByRole("group", { name: "Repeated missing words" }));
+  const british = filters.getByRole("button", { name: "effect · en-GB · 4 checks · 2 phrases · 3 storefronts" });
+  const american = filters.getByRole("button", { name: "effect · en-US · 2 checks · 2 phrases · 1 storefront" });
+  fireEvent.click(british);
+  expect(british).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Side Effects")).toBeTruthy();
+  expect(screen.getByText("tracker,diary")).toBeTruthy();
+  expect(screen.getByText(/Still visible in English \(Australia\)/)).toBeTruthy();
+  expect(screen.getAllByText(/United Kingdom · #10 of 30/)).toHaveLength(2);
+  expect(screen.getAllByText("side effect tracker")).toHaveLength(3);
+  expect(screen.queryByText("panel planner")).toBeNull();
+  fireEvent.click(american);
+  expect(screen.getAllByText(/United States · #10 of 30/)).toHaveLength(2);
+  expect(screen.queryByText(/Australia · #/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Export release comparison" }));
+  const [, ...rows] = output.mock.calls[0][1];
+  expect(rows).toHaveLength(7);
+  expect(rows.at(-1)?.slice(11, 15)).toEqual(["en-GB", "", "subtitle", "No"]);
+  fireEvent.click(filters.getByRole("button", { name: "All 7 queries" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+  expect(screen.getByText("panel planner")).toBeTruthy();
+  expect(screen.getByText(/Phrase removed from subtitle/)).toBeTruthy();
+});
+
+test("one normalized phrase can flag several words across storefronts without multiplying the total", () => {
+  const original = { ...listing, locale: "en-GB", keywords: "cut,list,wood,board,layout" };
+  const live = {
+    ...w.versions[0], verifiedLocales: ["en-GB"], createdDate: "2025-11-20T08:00:00Z", listings: [original],
+  };
+  const staged = {
+    ...live, id: "v2", version: "1.1", state: "WAITING_FOR_REVIEW", createdDate: "2026-01-02T09:00:00Z",
+    listings: [{ ...original, keywords: "steel" }],
+  };
+  const samples = ["GB", "IE", "AU", "MT", "ZA", "NL"].map((country, i) => ({
+    ...sample, country, rank: i + 1, term: i ? "cut list wood board layout" : "Cut  list wood board layout",
+  }));
+  const data = { ...w, versions: [live, staged], samples };
+  const { rerender } = render(<ReleaseCheck data={data} platform="IOS" />);
+  fireEvent.click(screen.getByText("1.0 → 1.1 · 6 ranked queries to review"));
+  const filters = within(screen.getByRole("group", { name: "Repeated missing words" }));
+  fireEvent.click(filters.getByRole("button", { name: /^board ·/ }));
+  // A new check moves layout ahead of board, pushing the selection into fifth place.
+  const updated = { ...data, samples: [...samples, { ...sample, country: "GB", term: "layout", rank: 1 }] };
+  rerender(<ReleaseCheck data={updated} platform="IOS" />);
+  expect(filters.getByRole("button", { name: /^board ·/, pressed: true })).toBeVisible();
+  expect(filters.getByRole("button", { name: "All 7 queries" })).toBeTruthy();
+  expect(screen.getByText("Show all 6")).toBeTruthy();
+  fireEvent.click(filters.getByRole("button", { name: "More words (1 left)" }));
+  fireEvent.click(filters.getByRole("button", { name: "wood · en-GB · 6 checks · 1 phrase · 6 storefronts" }));
+  expect(screen.queryByText(/Netherlands · #6 of 30/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+  expect(screen.getByText(/Netherlands · #6 of 30/)).toBeTruthy();
+  expect(screen.getAllByText(/3 Jan, 09:00/)).toHaveLength(6);
 });
 
 test("incomplete coverage is visible before expanding the release comparison", async () => {

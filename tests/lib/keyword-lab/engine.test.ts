@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { actions } from "@/lib/keyword-lab/contract";
 import { preview } from "@/lib/keyword-lab/audit";
-import { localePlan } from "@/lib/keyword-lab/locales";
+import { localePlan, rankedChanges } from "@/lib/keyword-lab/locales";
 import {
   bytes,
   csv,
@@ -99,7 +99,7 @@ test("locale alternatives keep empty, missing and unranked evidence separate in 
     { ...s, country: "US", term: "wood saw", rank: null },
     { ...s, country: "US", term: "sheet", rank: null, returned: 0, top: [] },
     { ...s, country: "DE", term: "sheet" },
-    { ...s, country: "US", term: "sheet", checkedAt: "2025-12-01T10:00:00Z" },
+    { ...s, country: "US", term: "sheet", day: "2025-12-01", checkedAt: "2025-12-01T10:00:00Z" },
   ];
   const [us] = localePlan(
     version,
@@ -130,12 +130,39 @@ test("coverage warnings include other ranked queries but ignore stale and unrela
     { ...s, term: "saw", rank: 3 },
     { ...s, term: "wood", country: "JP", rank: 1 },
     { ...s, term: "wood", country: "DE", rank: 2 },
-    { ...s, term: "SAW", rank: null, checkedAt: "2026-01-02T10:00:00Z" },
+    { ...s, term: "SAW", rank: null, day: "2026-01-02", checkedAt: "2026-01-02T10:00:00Z" },
   ];
   const rows = localePlan(version, { samples, seeds: [] }, [{ ...listing, term: "panel", keywords: "sheet" }]);
   expect(rows.find((r) => r.locale === "en-US")?.proposal?.reducedCoverage).toEqual([
     { country: "JP", term: "wood", rank: 1, before: 100, after: 0, checkedAt: s.checkedAt, missing: ["wood"], lostCompound: false },
   ]);
+});
+
+test.each([
+  { rank: 11, returned: 10 },
+  { rank: 0 },
+  { rank: 1.5 },
+  { returned: 15.5 },
+  { returned: 201 },
+  { checkedAt: "oops" },
+  { checkedAt: "" },
+  { checkedAt: "!" },
+  { checkedAt: "2026-01-02" },
+  { checkedAt: "2026-01-02T10:00:00" },
+  { checkedAt: "2026-01-01T08:00:00Z" },
+  { rank: null, returned: -1 },
+])("an invalid latest observation never revives a prior rank or scores a seeded proposal: %o", (invalid) => {
+  const version = { id: "v", version: "1", platform: "IOS", state: "READY_FOR_SALE", listings: [listing] };
+  const old = { ...s, term: "wood" };
+  const samples = [{ ...old, term: "WOOD", day: "2026-01-02", checkedAt: "2026-01-02T10:00:00Z", ...invalid }, old];
+  const input = { ...listing, term: "wood", keywords: "saw" };
+  const seeds = [{ country: "US", term: "wood", popularity: 5 }];
+  expect(rankedChanges(listing, input, samples)).toEqual([]);
+  const row = localePlan(version, { samples, seeds }, [input]).find((r) => r.locale === listing.locale);
+  expect(row).toMatchObject({
+    sampledCountries: [],
+    proposal: { evidence: [], reducedCoverage: [], lostPhrases: [], otherLosses: [] },
+  });
 });
 
 test("a ranked phrase can leave visible copy without losing any of its words", () => {
@@ -148,7 +175,7 @@ test("a ranked phrase can leave visible copy without losing any of its words", (
     { ...s, term: "work", rank: 2 },
     { ...s, term: "list sheet", rank: 3 },
     { ...s, term: "workshop", rank: 2 },
-    { ...s, term: "WORKSHOP", rank: null, checkedAt: "2026-01-02T10:00:00Z" },
+    { ...s, term: "WORKSHOP", rank: null, day: "2026-01-02", checkedAt: "2026-01-02T10:00:00Z" },
   ];
   const input = { ...listing, term: "wood", name: "Sheet cut", subtitle: "List", keywords: "planner,wood" };
   const forCopy = (copy: typeof input) =>
@@ -174,6 +201,48 @@ test("cleanup preserves distinct compounds whose parts occur in separate terms",
   );
   expect(optimize({ ...ja, subtitle: "脈拍 計", keywords: "脈拍計" }, "ja").keywords).toBe("脈拍計");
   expect(optimize({ ...listing, keywords: "panel planner,planner panel,wood,wood" }, "en-US").keywords).toBe("wood");
+});
+
+test.each([
+  ["en-US", "C# Tutor", "C++,code", "C++,code"],
+  ["en-US", "Save 50", "50%,price", "50%,price"],
+  ["en-US", "C++ Tutor", "C#,C,Ｃ＋＋,code", "C#,C,code"],
+  ["en-US", "Tutor", "C++,C#,Ｃ＋＋,C", "C++,C#,C"],
+  ["ja", "脈拍計+", "脈拍計,脈拍計＋", "脈拍計"],
+  ["ja", "脈拍 計 測定", "脈拍計 測定", "脈拍計 測定"],
+])("cleanup preserves distinct wording in %s with %s and %s", (locale, name, keywords, expected) => {
+  expect(optimize({ name, subtitle: "", keywords }, locale).keywords).toBe(expected);
+});
+
+test("locale cleanup, relevance and rival title scores agree on attached symbols", () => {
+  const source = { ...listing, name: "C# Tutor", keywords: "C++,code" };
+  const version = { id: "v", version: "1", platform: "IOS", state: "READY_FOR_SALE", listings: [source] };
+  const sample = { ...s, term: "C++", top: [{ ...top[0], name: "C# Tutor" }, { ...top[1], name: "Ｃ＋＋ Tutor" }] };
+  const data = { samples: [sample], seeds: [{ country: "US", term: "Ｃ＋＋", popularity: 5 }] };
+  const forCopy = (keywords: string) => localePlan(version, data, [{ ...source, term: "C++", keywords }])
+    .find((r) => r.locale === source.locale)?.proposal;
+  expect(forCopy(source.keywords)?.cleanup.keywords).toBe("C++,code");
+  expect(forCopy("code")).toMatchObject({
+    before: 100, after: 0,
+    evidence: [{ relevance: 0, popularity: 5, exact: 1, titleRarity: 50 }],
+    reducedCoverage: [{ term: "C++", missing: ["c++"], before: 100, after: 0 }],
+  });
+});
+
+test("commas in a keyword list separate numeric keywords for scoring and suggestions", () => {
+  const source = { ...listing, name: "Save 50", keywords: "25,50%" };
+  const result = plan(source, [], [{ ...s, term: "50%" }], []);
+  expect(result.ranked[0].relevance).toBe(100);
+  expect(result.suggestions.find((r) => r.term === "50%")?.gap).toBe(false);
+  expect(result.proposal.keywords).toBe("25,50%");
+});
+
+test.each([
+  ["ja", "脈拍計 測定", "脈拍 計 測定"],
+  ["en-US", "C++17", "C++ 17"],
+])("an exact title must preserve joined wording in %s for %s", (locale, term, separated) => {
+  const rivals = [{ ...top[0], name: separated }, { ...top[1], name: term }];
+  expect(score({ ...s, term, top: rivals }, listing, locale)).toMatchObject({ exact: 1, titleRarity: 50 });
 });
 
 test("all Apple markets and metadata locales are addressable and scoped", () => {
@@ -244,7 +313,7 @@ test("CSV protects normalized formula prefixes and preserves the exact localized
 test("sample merges preserve past days and country, watches preserve transfer dates and settings", () => {
   const later = { ...s, day: "2026-01-02", checkedAt: "2026-01-02T10:00:00Z", rank: 2 };
   const ca = { ...later, country: "CA" };
-  expect(mergeSamples([later], [s, ca, { ...later, checkedAt: s.checkedAt }])).toHaveLength(3);
+  expect(mergeSamples([later], [s, ca, { ...later, checkedAt: "2026-01-02T09:00:00Z" }])).toHaveLength(3);
   expect(latest([later, s, ca])).toEqual([later, ca]);
   const config = {
     apps: { "1": { countFrom: s.day, hidden: true, archived: false, keywords: [{ country: "ca", term: "wood" }] } },
@@ -252,6 +321,53 @@ test("sample merges preserve past days and country, watches preserve transfer da
   const watched = toggle(config, "1", "US", "wood", true);
   expect(watched.apps["1"].keywords).toHaveLength(2);
   expect(toggle(watched, "1", "us", "Wood", false)).toEqual(config);
+});
+
+test("an untimed sample blocks older evidence through daily merges until a later day is observed", () => {
+  const missing = { ...s, day: "2026-01-02", checkedAt: "" };
+  const later = { ...s, day: "2026-01-03", checkedAt: "2026-01-03T08:00:00Z", rank: null };
+  const merged = mergeSamples([s], [missing]);
+  expect(merged).toEqual([s, missing]);
+  expect(latest(merged)).toEqual([]);
+  expect(latest([later, { ...missing, checkedAt: "oops" }, s])).toEqual([later]);
+});
+
+test("same-day untimed results suppress current evidence without erasing measured checks", () => {
+  const invalid = { ...s, checkedAt: "!", rank: null };
+  for (const [first, second] of [[s, invalid], [invalid, s]]) {
+    expect(mergeSamples([first], [second])).toEqual([s]);
+    expect(latest([first, second])).toEqual([]);
+  }
+});
+
+test("a later instant wins in both selectors even with different timestamp precision and offsets", () => {
+  const later = { ...s, checkedAt: "2026-01-01T10:00:00.500Z", rank: 6 };
+  const earlier = { ...s, checkedAt: "2026-01-01T11:30:00+02:00", rank: 7 };
+  for (const samples of [[s, later, earlier], [earlier, later, s]]) {
+    expect(latest(samples)).toEqual([later]);
+    expect(mergeSamples(null, samples)).toEqual([later]);
+  }
+});
+
+test("the stored day must match the instant in Berlin, including local midnight and daylight saving time", () => {
+  const winter = { ...s, day: "2026-01-02", checkedAt: "2026-01-01T23:15:00Z" };
+  const invalid = { ...s, day: "2026-01-03", checkedAt: "2026-01-01T08:00:00Z" };
+  const summer = { ...s, day: "2026-07-02", checkedAt: "2026-07-01T17:15:00-05:00" };
+  expect(latest([s, winter])).toEqual([winter]);
+  expect(latest([invalid, winter])).toEqual([]);
+  expect(latest([winter, invalid])).toEqual([]);
+  expect(latest([invalid, summer])).toEqual([summer]);
+  expect(latest([{ ...s, day: "2026-03-03", checkedAt: "2026-02-31T10:00:00Z" }])).toEqual([]);
+});
+
+test("conflicting readings at the same instant remain ambiguous until a later check", () => {
+  const conflict = { ...s, checkedAt: "2026-01-01T11:00:00+01:00", rank: 11, returned: 10 };
+  const later = { ...s, checkedAt: "2026-01-01T10:01:00Z", rank: 1 };
+  for (const other of [conflict, { ...conflict, rank: null }]) {
+    expect(latest([s, other])).toEqual([]);
+    expect(latest([other, s])).toEqual([]);
+    expect(latest([other, s, later])).toEqual([later]);
+  }
 });
 
 test("a missing or pending day is never counted as zero", () => {

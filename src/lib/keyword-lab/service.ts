@@ -16,7 +16,7 @@ import {
 import { addDays, berlinDay, dayRange, monthsBetween, rowsInMonth, ymd } from "@/lib/dates";
 import { countFromMap, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
 import { keywordWatches, latestRank } from "@/lib/intelligence/keywords";
-import { fold, key, latest, markets, type Sample } from "./engine";
+import { fold, key, latest, markets, sampleOrder, type Sample } from "./engine";
 import { actions, appId, country, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
 import { reportedDownloads } from "@/lib/intelligence/funnel";
@@ -157,16 +157,18 @@ async function storedRanks(db: Store, id: string, platform: string, from: string
   const scheduled = records
     .filter((r): r is Sample => "top" in r && "checkedAt" in r && "returned" in r)
     .map((r) => ({ ...r, country: r.country.toUpperCase() }));
-  const merged = mergeSamples(scheduled, checked);
-  const current = latest(merged);
+  // Check for ambiguous times before history collapses each day to one point.
+  const current = latest([...scheduled, ...checked]);
+  // Only legacy scheduled ranks may omit the check time.
+  const timed = (row: KeywordRank) => Number.isFinite(sampleOrder(row, "first"));
+  const daily = records.filter((row) => row.checkedAt === undefined || timed(row));
+  const merged = mergeSamples(scheduled, checked).filter(timed);
   const positions = new Map<string, Workspace["history"][number]>();
-  for (const row of [...records, ...merged]) {
+  for (const row of [...daily, ...merged]) {
     const { day, term, country, rank } = row;
     const point: Workspace["history"][number] = { day, term, country, rank };
     if ("returned" in row && typeof row.returned === "number") point.returned = row.returned;
-    if ("checkedAt" in row && typeof row.checkedAt === "string" && Number.isFinite(Date.parse(row.checkedAt))) {
-      point.checkedAt = row.checkedAt;
-    }
+    if (row.checkedAt !== undefined) point.checkedAt = row.checkedAt;
     const id = day + key(row);
     const previous = positions.get(id);
     positions.set(id, previous ? latestRank(previous, point) : point);
@@ -241,8 +243,8 @@ export function toggle(config: Config, appId: string, country: string, term: str
 export function mergeSamples(prev: Sample[] | null, incoming: Sample[]) {
   const map = new Map<string, Sample>();
   for (const s of [...(prev ?? []), ...incoming]) {
-    const k = s.day + key(s);
-    if ((map.get(k)?.checkedAt ?? "") < s.checkedAt) map.set(k, s);
+    const k = s.day + key(s), previous = map.get(k);
+    if (!previous || sampleOrder(s, "first") > sampleOrder(previous, "first")) map.set(k, s);
   }
   return [...map.values()];
 }

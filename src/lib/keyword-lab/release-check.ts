@@ -41,8 +41,7 @@ export function releaseCheck(
   }));
   let ranked = 0;
   const changes = latest(data.samples).flatMap(({ rank, term, country, returned, checkedAt }) => {
-    if (!rank || !Number.isInteger(rank) || rank < 1 || !Number.isInteger(returned) || rank > returned ||
-        !Number.isFinite(Date.parse(checkedAt))) return [];
+    if (rank === null) return [];
     const locales = markets.find((m) => m.code === country)?.locales ?? [];
     if (!locales.some((locale) => pairs.has(locale))) return [];
     ranked++;
