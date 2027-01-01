@@ -16,19 +16,30 @@ const base: App = {
 const selected = { ...base, id: "51", name: "Requested", tracked: 1 };
 const hidden = { ...base, id: "63", name: "Hidden", hidden: true };
 const opened: string[] = [];
+const germanRank = { country: "DE", term: "Rätsel", day: "2026-12-30", rank: 7 };
+const sample: Workspace["samples"][number] = {
+  country: "US", term: "crossword", day: "2026-12-30", checkedAt: "2026-12-30T12:00:00Z",
+  rank: null, returned: 0, top: [],
+};
+let rankings: Pick<Workspace, "history" | "samples">;
 const page = (params: Record<string, string | string[]> = {}) =>
   KeywordLab({ searchParams: Promise.resolve(params) });
 
 beforeEach(() => {
   vi.mocked(portfolio).mockResolvedValue([base, selected, hidden]);
   opened.length = 0;
+  rankings = { history: [], samples: [] };
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     const { action, input } = JSON.parse(String(init.body));
+    if (action === "search") {
+      opened.push([action, input.appId, input.country, input.term].join("/"));
+      return Response.json({ data: { ...sample, country: input.country, term: input.term } });
+    }
     opened.push([action, input.appId, input.scope].filter(Boolean).join("/"));
     if (action === "draft") return Response.json({ data: { ...input, updated: "2026-12-30T12:00:00Z" } });
     const data: Workspace = {
       id: input.appId, name: "Example", external: false, metadataError: false,
-      watches: [], history: [], reviews: [], seeds: [], drafts: [], releases: [], samples: [],
+      watches: [], reviews: [], seeds: [], drafts: [], releases: [], ...rankings,
       versions: [{ id: "v1", platform: "IOS", version: "1.0", state: "READY_FOR_SALE",
         listings: [{ locale: "en-US", name: "Puzzle", subtitle: "Solve", keywords: "tiles", description: "" }] }],
     };
@@ -62,6 +73,78 @@ test("rank alerts open the validated storefront and ignore ambiguous routes", as
   expect(screen.getByLabelText("App")).toHaveValue("42");
   expect(screen.getByLabelText("Storefront")).toHaveValue("US");
   expect(opened).toEqual(["workspace/51/visible", "workspace/42/visible"]);
+});
+
+test("a country link limits rank-only rows and filtered checks to that storefront", async () => {
+  rankings = { history: [germanRank], samples: [sample] };
+  render(await page({ appId: "51", country: "de" }));
+  expect(await screen.findByText("Rätsel")).toBeVisible();
+  expect(screen.queryByText("crossword")).toBeNull();
+  expect(screen.getByRole("button", { name: "DE only" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Check filtered (1)" }));
+  await screen.findByText("1 of 1 checks complete");
+  expect(opened).toEqual(["workspace/51/visible", "search/51/DE/Rätsel"]);
+});
+
+test("a same-app country link leaves an empty storefront empty after an opt-in comparison", async () => {
+  rankings = { history: [germanRank], samples: [sample] };
+  const { rerender } = render(await page({ appId: "51", country: "US" }));
+  fireEvent.click(await screen.findByRole("button", { name: "All markets" }));
+  expect(screen.getByText("Rätsel")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Filter results"), { target: { value: "crossword" } });
+  rerender(await page({ appId: "51", country: "FR" }));
+  expect(screen.getByRole("button", { name: "FR only" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText("crossword")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Check filtered/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "All markets" }));
+  expect(screen.getByRole("button", { name: "Check filtered (2)" })).toBeEnabled();
+  expect(opened).toEqual(["workspace/51/visible"]);
+});
+
+test("only an explicit US link narrows the generic comparison without US data", async () => {
+  rankings.history = [germanRank];
+  const { rerender } = render(await page({ appId: "51" }));
+  expect(await screen.findByText("Rätsel")).toBeVisible();
+  rerender(await page({ appId: "51", country: "US" }));
+  expect(screen.getByRole("button", { name: "US only" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText("Rätsel")).toBeNull();
+  for (const country of ["ZZ", ["US", "DE"]]) {
+    rerender(await page({ appId: "51", country }));
+    expect(screen.getByRole("button", { name: "All markets" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Rätsel")).toBeVisible();
+  }
+  expect(opened).toEqual(["workspace/51/visible"]);
+});
+
+test("an explicit US entry clears stale generic filters even when the dropdown was already US", async () => {
+  rankings = { history: [germanRank], samples: [sample] };
+  const { rerender } = render(await page({ appId: "51" }));
+  fireEvent.click(await screen.findByRole("button", { name: "All markets" }));
+  fireEvent.change(screen.getByLabelText("Filter results"), { target: { value: "Rätsel" } });
+  fireEvent.change(screen.getByLabelText("Filter by opportunity"), { target: { value: "unchecked" } });
+  expect(screen.queryByText("crossword")).toBeNull();
+  rerender(await page({ appId: "51", country: "US" }));
+  expect(screen.getByLabelText("Filter results")).toHaveValue("");
+  expect(screen.getByLabelText("Filter by opportunity")).toHaveValue("all");
+  expect(screen.getByText("crossword")).toBeVisible();
+  expect(screen.queryByText("Rätsel")).toBeNull();
+  expect(screen.getByRole("button", { name: "Check filtered (1)" })).toBeEnabled();
+  expect(opened).toEqual(["workspace/51/visible"]);
+});
+
+test("generic tab changes preserve an intentional comparison until a country is requested", async () => {
+  rankings = { history: [germanRank], samples: [sample] };
+  const { rerender } = render(await page({ appId: "51" }));
+  expect(await screen.findByText("crossword")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "All markets" }));
+  rerender(await page({ appId: "51", view: "markets" }));
+  rerender(await page({ appId: "51" }));
+  expect(screen.getByText("Rätsel")).toBeVisible();
+  rerender(await page({ appId: "51", view: "markets" }));
+  rerender(await page({ appId: "51", country: "US" }));
+  expect(screen.queryByText("Rätsel")).toBeNull();
+  expect(screen.getByText("crossword")).toBeVisible();
+  expect(opened).toEqual(["workspace/51/visible"]);
 });
 
 test("opening a different entry restores the requested app and tab", async () => {
@@ -233,6 +316,33 @@ test("accepted market dates stay attached to the visible app and update without 
   fireEvent.click(await screen.findByRole("button", { name: "Markets" }));
   expect(screen.queryByText(/Insights period/)).toBeNull();
   expect(opened).toEqual(["workspace/51/visible", "workspace/42/visible"]);
+});
+
+test("a confirmed US ranking link cannot discard edits on a generic entry", async () => {
+  const prior = location.href;
+  history.replaceState(null, "", "/keyword-lab?appId=51&view=markets");
+  const link = document.createElement("a");
+  link.href = "/keyword-lab?appId=51&country=us";
+  link.onclick = e => e.preventDefault();
+  document.body.append(link);
+  const allow = vi.spyOn(window, "confirm").mockReturnValue(true);
+  try {
+    const { rerender } = render(await page({ appId: "51", view: "markets" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Optimize" }));
+    fireEvent.change(screen.getByLabelText(/Keywords ·/), { target: { value: "tiles,grid" } });
+    fireEvent.click(link);
+    rerender(await page({ appId: "51" }));
+    expect(screen.getByLabelText(/Keywords ·/)).toHaveValue("tiles,grid");
+    rerender(await page({ appId: "51", country: "US" }));
+    expect(screen.getByRole("button", { name: "Rankings" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Optimize" }));
+    expect(screen.getByLabelText(/Keywords ·/)).toHaveValue("tiles");
+    expect(opened).toEqual(["workspace/51/visible"]);
+  } finally {
+    allow.mockRestore();
+    link.remove();
+    history.replaceState(null, "", prior);
+  }
 });
 
 test("a draft discard belongs only to the confirmed period and metric", async () => {
