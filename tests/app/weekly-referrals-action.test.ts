@@ -56,9 +56,21 @@ describe("private weekly lookup", () => {
 
   it("drops the entire partial transfer week and returns verified counts for later weeks", async () => {
     seed({ apps: { 123: { countFrom: "2024-03-19" } } });
-    stubs.fetch.mockResolvedValue({ downloads: { "2024-04-01": { tiktokApp: 5 } }, views: null });
-    expect(await checkWeeklyReferrals("123")).toEqual({ downloads: { "2024-04-01": { tiktokApp: 5 } }, views: null });
+    const counts = {
+      downloads: { "2024-04-01": { tiktokApp: 5, claudeWeb: 3 }, "2024-03-25": null },
+      views: { "2024-04-01": { geminiApp: 8 } },
+    };
+    stubs.fetch.mockResolvedValue(counts);
+    expect(await checkWeeklyReferrals("123")).toEqual(counts);
     expect(stubs.fetch).toHaveBeenCalledWith({}, "123", ["2024-04-01", "2024-03-25"]);
+  });
+
+  it("prevents a stale reporting window from displaying a different set of weeks", async () => {
+    expect(await checkWeeklyReferrals("123", "2024-03-25")).toBe("stale");
+    expect(stubs.fetch).not.toHaveBeenCalled();
+    stubs.fetch.mockResolvedValue({ downloads: {}, views: {} });
+    expect(await checkWeeklyReferrals("123", "2024-04-01")).toEqual({ downloads: {}, views: {} });
+    expect(stubs.fetch).toHaveBeenCalledOnce();
   });
 
   it("returns no provider error details", async () => {

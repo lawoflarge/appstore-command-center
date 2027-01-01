@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { referralSources } from "@/lib/intelligence/referral-sources";
 import type { referralWeeks } from "@/lib/intelligence/referral-weeks";
 import type { WeeklyReferralsResult } from "@/lib/sources/weekly-referrals";
 import { tikTokUrl } from "@/lib/tiktok";
@@ -10,13 +11,6 @@ const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numer
 const label = (n: number | null | undefined) => n == null
   ? <><span aria-hidden="true">—</span><span className="sr-only">Unknown</span></>
   : n.toLocaleString("en-US");
-
-const sources = [
-  ["tiktokApp", "TikTok app"],
-  ["tiktokWeb", "TikTok web"],
-  ["tiktokLink", "TikTok link"],
-  ["chatGPT", "ChatGPT app"],
-] as const;
 
 function Week({ start, end }: { start: string; end: string }) {
   return (
@@ -59,30 +53,37 @@ function CopyTikTokLink({ url }: { url: string }) {
 export function WeeklyReferrals({ appId, weeks, initiallyOpen = false }: {
   appId: string; weeks: ReturnType<typeof referralWeeks>; initiallyOpen?: boolean;
 }) {
-  const [detail, setDetail] = useState<WeeklyReferralsResult | null>();
+  const [response, setResponse] = useState<WeeklyReferralsResult | "stale" | null>();
+  const detail = response === "stale" ? undefined : response;
   const [pending, setPending] = useState(false);
   const url = tikTokUrl(appId);
   const [latest, prior] = weeks;
   const delta = latest.apps != null && prior.apps != null ? latest.apps - prior.apps : null;
   const summary = delta == null ? "Comparison unavailable" : delta === 0 ? "No change from apps"
     : Math.abs(delta).toLocaleString("en-US") + (delta > 0 ? " more" : " fewer") + " from apps";
-  const hasViews = detail?.views && weeks.some(w => detail.views?.[w.start]);
-  const hasDownloads = detail?.downloads && weeks.some(w => detail.downloads?.[w.start]);
-  const hasData = detail && weeks.some(({ start }) => sources.some(([key]) =>
-    detail.views?.[start]?.[key] != null || detail.downloads?.[start]?.[key] != null));
+  const viewWeeks = weeks.filter(w => detail?.views?.[w.start]).length;
+  const downloadWeeks = weeks.filter(w => detail?.downloads?.[w.start]).length;
+  const tied = weeks.map(({ start, end }) => {
+    const views = detail?.views?.[start] === null;
+    const downloads = detail?.downloads?.[start] === null;
+    return { start, end, views, downloads };
+  }).filter(w => w.views || w.downloads);
+  const visible = referralSources.filter(([key]) => weeks.some(({ start }) =>
+    detail?.views?.[start]?.[key] != null || detail?.downloads?.[start]?.[key] != null));
+  const hasData = visible.length > 0;
 
   async function check() {
     setPending(true);
-    setDetail(undefined);
-    try { setDetail(await checkWeeklyReferrals(appId)); }
-    catch { setDetail(null); }
+    setResponse(undefined);
+    try { setResponse(await checkWeeklyReferrals(appId, latest.start)); }
+    catch { setResponse(null); }
     finally { setPending(false); }
   }
 
   return (
     <details id="weekly-referrals" open={initiallyOpen} className="glass mb-5 scroll-mt-4 px-4 py-3 sm:px-5">
       <summary className="cursor-pointer rounded text-sm font-semibold focus-visible:outline-2">
-        Weekly referrals <span className="inline-block text-[var(--ink-2)]">· TikTok &amp; ChatGPT</span>
+        Weekly referrals <span className="inline-block text-[var(--ink-2)]">· TikTok, ChatGPT &amp; more</span>
         <span className="block font-normal text-[var(--ink-2)] sm:ml-3 sm:inline-block">
           {summary} · {shortDate.format(new Date(latest.start))} – {shortDate.format(new Date(latest.end))}
         </span>
@@ -109,25 +110,50 @@ export function WeeklyReferrals({ appId, weeks, initiallyOpen = false }: {
           ))}
         </tbody>
       </table>
+      <p className="mb-3 text-sm text-[var(--ink-2)]">
+        Check TikTok, ChatGPT, Claude, Gemini, and Perplexity. Only sources Apple names in these weeks appear.
+        App and web referrals are separate.
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={pending}
           onClick={check} className="min-h-11 w-full rounded-xl bg-[var(--ink)] px-4 text-sm font-semibold text-white disabled:opacity-60 sm:w-auto">
-          {pending ? "Checking Apple…" : detail ? "Refresh TikTok & ChatGPT" : "Check TikTok & ChatGPT"}
+          {pending ? "Checking Apple…" : detail ? "Refresh named sources" : "Check named sources"}
         </button>
         {url && <CopyTikTokLink url={url} />}
       </div>
       <div role="status" className="mt-3 text-sm">
+        {response === "stale" && (
+          <p>
+            A new reporting week is due.{" "}
+            <button type="button" className="min-h-11 font-semibold underline" onClick={() => window.location.reload()}>
+              Reload this page
+            </button>
+          </p>
+        )}
         {detail === null || (detail && detail.views === null && detail.downloads === null) ? (
           <p>Apple’s detailed reports could not be verified. Try again later.</p>
         ) : detail && (
           <>
             {!detail.views && <p>Page views are unavailable. Try again later.</p>}
             {!detail.downloads && <p>First downloads are unavailable. Try again later.</p>}
-            {detail.views && !hasViews && <p>No weekly page view report covers these dates.</p>}
-            {detail.downloads && !hasDownloads && <p>No weekly download report covers these dates.</p>}
+            {detail.views && !viewWeeks && !tied.some(w => w.views) &&
+              <p>No weekly page view report covers these dates.</p>}
+            {detail.downloads && !downloadWeeks && !tied.some(w => w.downloads) &&
+              <p>No weekly download report covers these dates.</p>}
+            {tied.map(({ start, end, views, downloads }) => (
+              <p key={start}>
+                <Week start={start} end={end} /> · Multiple reports share the latest processing date.
+                {" "}{views && downloads ? "Page views and first downloads" : views ? "Page views" : "First downloads"} are unknown.
+              </p>
+            ))}
             {hasData && <p className="font-semibold">App Store page views and first downloads</p>}
-            {!hasData && (hasViews || hasDownloads) &&
-              <p>Apple disclosed no TikTok or ChatGPT counts in the available reports.</p>}
+            {(viewWeeks > 0 || downloadWeeks > 0) && (
+              <p className="text-[var(--ink-2)]">
+                Verified weeks · Views {viewWeeks}/{weeks.length} · First downloads {downloadWeeks}/{weeks.length}
+              </p>
+            )}
+            {!hasData && (viewWeeks > 0 || downloadWeeks > 0) &&
+              <p>Apple disclosed no counts for these sources in the verified reports.</p>}
           </>
         )}
       </div>
@@ -144,7 +170,7 @@ export function WeeklyReferrals({ appId, weeks, initiallyOpen = false }: {
                 </tr>
               </thead>
               <tbody>
-                {sources.map(([key, name]) => (
+                {visible.map(([key, name]) => (
                   <tr key={key} className="border-t border-black/10">
                     <th scope="row" className="py-1.5 text-left font-medium">{name}</th>
                     <td>{label(detail.views?.[start]?.[key])}</td>
@@ -160,7 +186,7 @@ export function WeeklyReferrals({ appId, weeks, initiallyOpen = false }: {
         Views include repeat visits across all App Store page types, including product and developer pages.
         TikTok link counts can overlap app and web referrals.
         Source counts can already be included in Apps and Web. Don’t add them together.
-        Manual App Store searches can’t be traced back to TikTok. Apple applies privacy thresholds and noise.
+        Manual App Store searches can’t identify the referring service. Apple applies privacy thresholds and noise.
         A dash means unknown, including withheld counts and incomplete weeks.
       </p>
     </details>
