@@ -3,10 +3,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import KeywordLab from "@/app/keyword-lab/page";
 import type { App, Workspace } from "@/lib/keyword-lab/contract";
-import { portfolio } from "@/lib/keyword-lab/service";
+import { portfolio, weekdayPositions } from "@/lib/keyword-lab/service";
 
 vi.mock("@/components/glass/Nav", () => ({ Nav: () => null }));
-vi.mock("@/lib/keyword-lab/service", () => ({ portfolio: vi.fn() }));
+vi.mock("@/lib/keyword-lab/service", () => ({ portfolio: vi.fn(), weekdayPositions: vi.fn() }));
 vi.mock("@/app/keyword-lab/lab.module.css", () => ({ default: {} }));
 
 const base: App = {
@@ -27,6 +27,7 @@ const page = (params: Record<string, string | string[]> = {}) =>
 
 beforeEach(() => {
   vi.mocked(portfolio).mockResolvedValue([base, selected, hidden]);
+  vi.mocked(weekdayPositions).mockReset();
   opened.length = 0;
   rankings = { history: [], samples: [] };
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
@@ -365,6 +366,102 @@ test("a draft discard belongs only to the confirmed period and metric", async ()
     expect(screen.getByLabelText(/Keywords ·/)).toHaveValue("tiles,grid");
     rerender(await page(route));
     expect(await screen.findByText(/Insights period/)).toHaveTextContent("2026-12-22 – 2026-12-28");
+    expect(opened).toEqual(["workspace/51/visible"]);
+  } finally {
+    allow.mockRestore();
+    link.remove();
+    history.replaceState(null, "", prior);
+  }
+});
+
+const datedRanks = { appId: "51", country: "DE", view: "rankings", through: "2026-12-28", metric: "downloads" };
+const loneCheck = { term: "word puzzle", rank: 9, returned: 12, checkedAt: "2026-12-25T10:00:00.000Z", source: "sample" as const };
+const datedReport = {
+  unpaired: [loneCheck],
+  earlier: 1, later: 2, matched: 1, pairs: [{
+    term: "Rätsel",
+    before: { rank: 6, returned: 110, checkedAt: "2026-12-15T23:10:00.000Z", source: "catalog-position" as const },
+    after: { rank: 5, returned: 109, checkedAt: "2026-12-22T21:00:00.000Z", source: "sample" as const },
+  }],
+};
+
+test("dated rankings separate visible weekday pairs from the latest checks, scoped to iOS and the selected app", async () => {
+  vi.mocked(weekdayPositions).mockResolvedValue(datedReport);
+  const { rerender } = render(await page(datedRanks));
+  const terms = await screen.findByRole("region", { name: "Keyword checks on selected dates" });
+  expect(terms).toHaveTextContent("Germany");
+  expect(terms).toHaveTextContent("Search first downloads");
+  expect(terms).toHaveTextContent("2026-12-15 – 2026-12-21");
+  expect(terms).toHaveTextContent("2026-12-22 – 2026-12-28");
+  expect(terms).toHaveTextContent("Rätsel");
+  expect(terms).toHaveTextContent("#6 of 110");
+  expect(terms).toHaveTextContent("#5 of 109");
+  expect(terms).toHaveTextContent("Imported");
+  expect(weekdayPositions).toHaveBeenLastCalledWith("51", "DE", [
+    "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28",
+  ]);
+  const changed = { ...datedRanks, dates: "2026-12-22,2026-12-25", metric: "impressions" };
+  vi.mocked(weekdayPositions).mockResolvedValue({ earlier: 0, later: 1, matched: 0, pairs: [], unpaired: [loneCheck] });
+  rerender(await page(changed));
+  expect(weekdayPositions).toHaveBeenLastCalledWith("51", "DE", ["2026-12-22", "2026-12-25"]);
+  expect(screen.getByText(/No matching weekday/)).toBeVisible();
+  fireEvent.click(screen.getByText(/Last visible rank/));
+  expect(screen.getByText("word puzzle")).toBeVisible();
+  expect(screen.getByText("2026-12-25 · #9 of 12")).toBeVisible();
+  expect(screen.getByText(/2026-12-15 → 2026-12-22/)).toBeVisible();
+  expect(screen.getByText(/2026-12-18 → 2026-12-25/)).toBeVisible();
+  expect(screen.queryByText(/2026-12-21 → 2026-12-28/)).toBeNull();
+  expect(opened).toEqual(["workspace/51/visible"]);
+  fireEvent.change(screen.getByLabelText("Storefront"), { target: { value: "JP" } });
+  expect(screen.queryByText(/No matching weekday/)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Storefront"), { target: { value: "DE" } });
+  expect(screen.getByText(/No matching weekday/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Platform"), { target: { value: "MAC_OS" } });
+  expect(screen.queryByText(/No matching weekday/)).toBeNull();
+  rerender(await page({ appId: "42", country: "DE" }));
+  expect(screen.queryByText(/No matching weekday/)).toBeNull();
+});
+
+test("incomplete or ambiguous ranking links never widen to seven days or read arbitrary histories", async () => {
+  const { rerender } = render(await page({ appId: "51", country: "DE" }));
+  const cases: Record<string, string | string[]>[] = [
+    { country: ["DE", "JP"] }, { appId: "63" }, { appId: "91" }, { metric: ["downloads"] },
+    { dates: "2026-12-22,2026-12-22" }, { dates: "2026-12-25,2026-12-22" }, { dates: ["2026-12-22"] },
+    { dates: "" }, { dates: "2026-12-21" }, { dates: "2026-12-29" }, { dates: "2026-12-2x" },
+    { country: "" }, { view: ["rankings"] }, { through: "2026-12-32" }, { metric: "wrong" },
+  ];
+  for (const changes of cases) rerender(await page({ ...datedRanks, ...changes }));
+  expect(weekdayPositions).not.toHaveBeenCalled();
+  vi.mocked(weekdayPositions).mockRejectedValueOnce(Error("private failure"));
+  rerender(await page(datedRanks));
+  expect(await screen.findByText(/Keyword checks unavailable/)).toBeVisible();
+  expect(screen.queryByText(/private failure/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Rankings" })).toHaveAttribute("aria-current", "page");
+});
+
+test("a confirmed ranking link cannot discard a draft for different weekdays in the same week", async () => {
+  const prior = location.href;
+  history.replaceState(null, "", "/keyword-lab?appId=51");
+  const link = document.createElement("a");
+  link.href = "/keyword-lab?appId=51&view=rankings&country=DE&through=2026-12-28&metric=downloads&dates=2026-12-22%2C2026-12-25";
+  link.onclick = e => e.preventDefault();
+  document.body.append(link);
+  const allow = vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.mocked(weekdayPositions).mockResolvedValue(datedReport);
+  try {
+    const { rerender } = render(await page({ appId: "51" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Optimize" }));
+    fireEvent.change(screen.getByLabelText(/Keywords ·/), { target: { value: "tiles,grid" } });
+    fireEvent.click(link);
+    const route = { ...datedRanks, dates: "2026-12-22,2026-12-25" };
+    for (const invalid of [datedRanks, { ...route, dates: "2026-12-22" }, { ...route, metric: "impressions" }]) {
+      rerender(await page(invalid));
+      expect(screen.getByLabelText(/Keywords ·/)).toHaveValue("tiles,grid");
+      expect(screen.queryByRole("region", { name: "Keyword checks on selected dates" })).toBeNull();
+    }
+    rerender(await page(route));
+    expect(await screen.findByRole("region", { name: "Keyword checks on selected dates" })).toBeVisible();
+    expect(screen.getByLabelText("Storefront")).toHaveValue("DE");
     expect(opened).toEqual(["workspace/51/visible"]);
   } finally {
     allow.mockRestore();

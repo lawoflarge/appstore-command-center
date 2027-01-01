@@ -262,5 +262,5 @@ it("applies the app and rolling week from an alert without an extra Apple report
   expect((screen.getByLabelText("Sort by") as HTMLSelectElement).value).toBe("downloads");
   expect(screen.getByText("Weeks ending 2026-12-22 and 2026-12-29")).toBeTruthy();
   expect(screen.getByRole("link", { name: /Rankings for App 1 in Pakistan/ }).getAttribute("href"))
-    .toBe("/keyword-lab?appId=1&country=PK");
+    .toBe("/keyword-lab?appId=1&country=PK&view=rankings&through=2026-12-29&metric=downloads");
 });

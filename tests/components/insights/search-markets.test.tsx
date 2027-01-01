@@ -35,7 +35,7 @@ test("shows comparable dates, country changes and rankings for the right app and
   expect(rows[0].textContent).toContain("Spain");
   expect(rows[0].textContent).toContain("13 → 1");
   expect(rows[0].textContent).toContain("2 → 0");
-  expect(within(rows[0]).getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=10&country=ES");
+  expect(within(rows[0]).getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=10&country=ES&view=rankings&through=2026-12-28&metric=impressions");
   const order = view.getByLabelText("Sort by");
   fireEvent.change(order, { target: { value: "impressions" } });
   expect(view.getAllByRole("listitem")[0].textContent).toContain("United States");
@@ -229,7 +229,7 @@ test("can find lost list or product page downloads even when total first downloa
   expect(view.container.textContent).toContain("Check product page views before testing the gallery.");
   expect(top.textContent).toContain("Spain");
   expect(top.textContent).toContain("Product page5 → 1");
-  expect(within(top).getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=11&country=ES");
+  expect(within(top).getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=11&country=ES&view=rankings&through=2026-12-28&metric=downloads");
   fireEvent.change(view.getByLabelText("Pattern"), { target: { value: "reach-downloads" } });
   expect(view.getByRole("listitem").textContent).toContain("Pakistan");
   expect(view.container.textContent).not.toContain("testing the gallery");
@@ -319,7 +319,7 @@ test("shared weekdays are opt-in for one app and never enter cross-app rankings"
   expect(rows[0].textContent).toContain("3 → 0");
   expect(rows[1].textContent).toContain("Japan");
   expect(rows[1].textContent).toContain("0 → 1");
-  expect(within(rows[1]).getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=10&country=JP");
+  expect(within(rows[1]).getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=10&country=JP&view=rankings&through=2026-12-28&metric=downloads&dates=2026-12-22%2C2026-12-25");
   fireEvent.change(view.getByLabelText("Country"), { target: { value: "JP" } });
   expect(view.getAllByRole("listitem")).toHaveLength(1);
   select("");

@@ -8,19 +8,21 @@ import Rankings from "./Rankings";
 import ReleaseCheck from "./ReleaseCheck";
 import Outcomes from "./Outcomes";
 import { Ideas, Editor, Competitors, Research } from "./Research";
-import { marketPeriod, type MarketPeriod } from "@/lib/keyword-lab/market-period";
+import { RankingDates, type RankingContext } from "./RankingDates";
+import { marketPeriod, rankingPeriod, type MarketPeriod, type RankingPeriod } from "@/lib/keyword-lab/market-period";
 import { Markets, Portfolio } from "./Overview";
 import s from "./lab.module.css";
 
 const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Outcomes", "Markets", "Portfolio"] as const;
 type Tab = (typeof sections)[number];
 
-type LabProps = { apps: App[]; requested?: string; marketsView?: boolean; storefront?: string; period?: MarketPeriod };
+type LabProps = { apps: App[]; requested?: string; marketsView?: boolean; storefront?: string; period?: MarketPeriod; ranking?: RankingContext };
 
 // A generic rankings link can compare storefronts. An explicit US link cannot
 // share its navigation key or its permission to discard a draft.
-function entryKey(id?: string, markets?: boolean, country = "", period?: MarketPeriod) {
-  const context = markets && period ? `${period.through}/${period.metric}/` : "";
+function entryKey(id?: string, markets?: boolean, country = "", period?: MarketPeriod, ranking?: RankingPeriod) {
+  const context = markets && period ? `${period.through}/${period.metric}/`
+    : !markets && country && ranking ? `${ranking.through}/${ranking.metric}/${ranking.dates.join(",")}/` : "";
   return id ? `${id}/${country}/${context}${markets ? "markets" : "rankings"}` : "";
 }
 
@@ -28,13 +30,13 @@ function choice(app?: App, publicId = "") {
   return { id: app?.id ?? publicId, scope: app ? (app.hidden ? "portfolio" : "visible") : undefined } as const;
 }
 
-export default function Lab({ apps, requested, marketsView, storefront, period }: LabProps) {
+export default function Lab({ apps, requested, marketsView, storefront, period, ranking }: LabProps) {
   const visible = apps.filter((a) => !a.hidden).sort((a, b) => b.tracked - a.tracked || a.name.localeCompare(b.name));
   const linked = visible.find((a) => a.id === requested);
   const preferred = linked ?? visible[0];
   const initialCountry = linked && storefront ? storefront : "US";
   const target = linked && marketsView ? period : undefined;
-  const entry = entryKey(linked?.id, marketsView, storefront, target);
+  const entry = entryKey(linked?.id, marketsView, storefront, target, ranking?.period);
   const [opened, setOpened] = useState({ key: entry, target });
   const [selection, setSelection] = useState(choice(preferred));
   // Only an explicit public selection may open a workspace outside the portfolio.
@@ -126,8 +128,11 @@ export default function Lab({ apps, requested, marketsView, storefront, period }
         const selected = countries.length === 1 ? shopCountry.safeParse(countries[0]).data : undefined;
         const dates = params.getAll("through"), metrics = params.getAll("metric");
         const period = dates.length === 1 && metrics.length <= 1 ? marketPeriod(dates[0], metrics[0]) : undefined;
+        const days = params.getAll("dates");
+        const ranking = views.length === 1 && dates.length === 1 && metrics.length === 1 && days.length <= 1
+          ? rankingPeriod(views[0], dates[0], metrics[0], days[0]) : undefined;
         setDiscard({
-          entry: entryKey(match ? ids[0] : undefined, views.length === 1 && views[0] === "markets", selected, period),
+          entry: entryKey(match ? ids[0] : undefined, views.length === 1 && views[0] === "markets", selected, period, ranking),
           draft: unsaved,
         });
       }
@@ -237,6 +242,7 @@ export default function Lab({ apps, requested, marketsView, storefront, period }
           initial={data}
           entry={opened.key}
           period={opened.target}
+          ranking={entry === opened.key ? ranking : undefined}
           apps={apps}
           country={country}
           platform={platform}
@@ -342,6 +348,7 @@ type WorkProps = {
   initial: Workspace;
   entry: string;
   period?: MarketPeriod;
+  ranking?: RankingContext;
   apps: App[];
   country: string;
   platform: Platform;
@@ -362,6 +369,7 @@ function Workbench({
   initial,
   entry,
   period,
+  ranking,
   apps,
   country,
   platform,
@@ -379,7 +387,7 @@ function Workbench({
   const [edits, setEdits] = useState<{ target: string; copy: Copy }>();
   const [lastEntry, setLastEntry] = useState(entry);
   const [tab, setTab] = useState<Tab>(entryTab);
-  const explicitCountry = entry === entryKey(initial.id, false, country);
+  const explicitCountry = entry === entryKey(initial.id, false, country, undefined, ranking?.period);
   const [compare, setCompare] = useState(() => !explicitCountry && defaultComparison(initial, country));
   // Keep the latest drafts, watches and samples when only the URL tab changes.
   if (entry !== lastEntry) {
@@ -600,6 +608,9 @@ function Workbench({
       )}
       {tab === "Rankings" && (
         <>
+          {ranking && !data.external && explicitCountry && !compare && platform === "IOS" && (
+            <RankingDates {...ranking} country={country} />
+          )}
           <Research
             key={country}
             {...{ country, terms, setTerms, busy, run, seeds }}

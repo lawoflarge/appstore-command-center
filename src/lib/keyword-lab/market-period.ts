@@ -25,3 +25,23 @@ export function marketsHref(appId: string, period?: MarketPeriod) {
 export function marketMonday(through: string) {
   return addDays(through, -6 - new Date(through + "T00:00:00Z").getUTCDay());
 }
+
+export type RankingPeriod = MarketPeriod & { dates: string[] };
+
+// Preserve the exact weekdays from Insights, even for an incomplete week.
+export function rankingPeriod(view: unknown, through: unknown, metric: unknown, dates?: unknown): RankingPeriod | undefined {
+  const valid = marketPeriod(through, metric);
+  if (view !== "rankings" || !valid || metric === undefined || valid.through < "0001-01-14") return;
+  const week = Array.from({ length: 7 }, (_, i) => addDays(valid.through, i - 6));
+  if (dates === undefined) return { ...valid, dates: week };
+  if (typeof dates !== "string" || !dates.length || dates.length > 76) return;
+  const selected = dates.split(",");
+  if (selected.some((day, i) => !week.includes(day) || (i > 0 && day <= selected[i - 1]))) return;
+  return { ...valid, dates: selected };
+}
+
+export function rankingsHref(appId: string, country: string, period: MarketPeriod, shared?: string[]) {
+  const params = new URLSearchParams({ appId, country, view: "rankings", through: period.through, metric: period.metric });
+  if (shared) params.set("dates", shared.join(","));
+  return `/keyword-lab?${params}`;
+}
