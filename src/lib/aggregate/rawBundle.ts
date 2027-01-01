@@ -76,6 +76,7 @@ export async function loadRawBundle(
         const day = { ...row };
         delete day.searchDiscoveryByCountry;
         delete day.searchDownloadsByCountry;
+        delete day.searchDownloadPagesByCountry;
         return day;
       });
     ratings[id] = onOrAfter(r.flatMap((rows, i) => rowsInMonth(rows, monthStarts[i])), from)

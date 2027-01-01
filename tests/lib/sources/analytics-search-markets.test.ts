@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
-  parseAnalyticsCsvs, parseAnalyticsGroups, reportedSearchDownloads, reportedSearchMarkets,
+  mergeDownloads, parseAnalyticsCsvs, parseAnalyticsGroups, reportedSearchDownloadPagesByCountry,
+  reportedSearchDownloads, reportedSearchMarkets,
 } from "@/lib/sources/analytics";
 
 const day = "2026-06-02";
@@ -41,6 +42,9 @@ test("Search keeps the product subset and first downloads separate across segmen
       DE: { impressions: 0, pageViews: 1, productViews: 0 },
     });
     expect(row.searchDownloadsByCountry).toEqual({ US: 3, DE: 2 });
+    expect(row.searchDownloadPagesByCountry).toEqual({
+      US: { list: 2, product: 1, other: 0 }, DE: { list: 2, product: 0, other: 0 },
+    });
     expect(reportedSearchMarkets(row)).toEqual(row.searchDiscoveryByCountry);
     expect(reportedSearchDownloads(row)).toEqual(row.searchDownloadsByCountry);
     expect(JSON.stringify(row)).not.toContain("ignored");
@@ -156,5 +160,64 @@ test("cached markets require safe partitions of fully reconciled sources", () =>
   for (const invalid of [null, [], 4, { us: 2 }, { ["__proto__"]: 2 }, { US: 1 }, { US: 1.5, DE: 0.5 },
     { US: 3, DE: -1 }, { US: Number.MAX_SAFE_INTEGER + 1 }]) {
     expect(reportedSearchDownloads({ ...row, searchDownloadsByCountry: invalid as typeof row.searchDownloadsByCountry })).toBeUndefined();
+  }
+});
+
+test("Search firsts use the country and page on the same row, including other pages", () => {
+  const segments = group(downloads, [
+    firsts("DE"), "First-time download,1,App Store search,DE,Store sheet",
+    "First-time download,5,App Store search,US,Product page", "Auto-update,11,App Store search,US,Product page",
+    "First-time download,4,App Store browse,US,No page",
+  ]);
+  const row = parseAnalyticsGroups([segments])[day];
+  expect(reportedSearchDownloadPagesByCountry(row)).toEqual({
+    DE: { list: 2, product: 0, other: 1 }, US: { list: 0, product: 5, other: 0 },
+  });
+  const updates = parseAnalyticsGroups([group(downloads, ["Auto-update,2,App Store search,US,No page"])])[day];
+  expect(reportedSearchDownloadPagesByCountry(updates)).toEqual({});
+  expect(reportedSearchDownloadPagesByCountry({ ...updates, downloadsProcessed: undefined })).toBeUndefined();
+  expect(reportedSearchDownloadPagesByCountry({ ...row, downloadsPending: true })).toBeUndefined();
+  for (const extra of [
+    "Date,Download Type,Counts,Source Type,Territory\n" + day + ",First-time download,2,App Store search,DE",
+    "Date,Download Type,Counts,Source Type,Page Type\n" + day + ",First-time download,2,App Store search,No page",
+    ...group(downloads, [firsts(""), "First-time download,2,App Store search,US,"]).segments,
+  ]) {
+    const mixed = parseAnalyticsCsvs([...segments.segments, extra])[day];
+    expect(mixed.downloads).toBe(14);
+    expect(reportedSearchDownloadPagesByCountry(mixed)).toBeUndefined();
+  }
+});
+
+test("matching margins cannot settle a tied country and page conflict even on replay", () => {
+  const a = group(downloads, [firsts("US"), "First-time download,2,App Store search,DE,Product page"]);
+  const b = group(downloads, [firsts("DE"), "First-time download,2,App Store search,US,Product page"]);
+  const first = parseAnalyticsGroups([a])[day];
+  const legacy = { ...first, searchDownloadPagesByCountry: undefined };
+  expect(reportedSearchDownloadPagesByCountry(legacy)).toBeUndefined();
+  for (const [left, right] of [[first, legacy], [legacy, first]]) {
+    expect(mergeDownloads(left, right).searchDownloadPagesByCountry).toEqual(first.searchDownloadPagesByCountry);
+  }
+  for (const order of [[a, b], [b, a, b]]) {
+    const row = parseAnalyticsGroups(order)[day];
+    expect(row.searchDownloadsByCountry).toEqual({ DE: 2, US: 2 });
+    expect(row.searchDownloadPages).toEqual({ list: 2, product: 2, other: 0 });
+    expect(row.searchDownloadPagesByCountry).toBeNull();
+    expect(mergeDownloads(JSON.parse(JSON.stringify(row)), first).searchDownloadPagesByCountry).toBeNull();
+    const newer = { ...first, downloadsProcessed: "2026-06-05" };
+    expect(mergeDownloads(row, newer).searchDownloadPagesByCountry).toEqual(first.searchDownloadPagesByCountry);
+    expect(mergeDownloads(first, { ...newer, searchDownloadPagesByCountry: undefined }).searchDownloadPagesByCountry).toBeUndefined();
+  }
+});
+
+test("invalid country by page fields never leak or replace usable marginal totals", () => {
+  const row = parseAnalyticsGroups([group(downloads, [firsts("US")])])[day];
+  const us = { list: 2, product: 0, other: 0 };
+  for (const invalid of [null, [], 4, {}, { us }, { ["__proto__"]: us }, { US: { ...us, list: 1, other: 1 } },
+    { US: { ...us, list: 1 }, FR: { ...us, list: 1 } }, { US: us, DE: { ...us, list: 0 } },
+    { US: { ...us, list: 3, other: -1 } }, { US: { ...us, list: 1.5, product: 0.5 } },
+    { US: { ...us, extra: "unwanted" } }, { US: null }, { US: { ...us, list: Number.MAX_SAFE_INTEGER + 1 } }]) {
+    const damaged = { ...row, searchDownloadPagesByCountry: invalid as typeof row.searchDownloadPagesByCountry };
+    expect(reportedSearchDownloadPagesByCountry(damaged)).toBeUndefined();
+    expect(reportedSearchDownloads(damaged)).toEqual({ US: 2 });
   }
 });

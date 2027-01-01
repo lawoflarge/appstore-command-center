@@ -1,6 +1,6 @@
 import { isCalendarDay } from "@/lib/countFrom";
 import { berlinDay } from "@/lib/dates";
-import type { AnalyticsDay } from "@/lib/store/paths";
+import type { AnalyticsDay, SearchDownloadPages } from "@/lib/store/paths";
 
 // Keep category names only. Apple can add new values, and Source Info may
 // contain referrer or campaign details that do not belong in this breakdown.
@@ -40,7 +40,8 @@ export function reconciledSearchPages(row: Pick<AnalyticsDay,
 }
 
 type DownloadFields = Pick<AnalyticsDay,
-  "downloads" | "bySource" | "downloadsPending" | "downloadsProcessed" | "searchDownloadPages" | "searchDownloadsByCountry">;
+  "downloads" | "bySource" | "downloadsPending" | "downloadsProcessed" | "searchDownloadPages" |
+  "searchDownloadsByCountry" | "searchDownloadPagesByCountry">;
 
 // Missing countries mean zero only when every Search event is accounted for.
 // In particular, a Discovery-only day also starts with zero downloads.
@@ -55,6 +56,27 @@ export function reportedSearchDownloads(row: AnalyticsDay) {
     total += n;
   }
   if (total === (sources.get(SEARCH) ?? 0)) return countries;
+}
+
+// Separate country and page totals cannot tell us which page a country used.
+// Require a joint count from the same Downloads rows and check both margins.
+export function reportedSearchDownloadPagesByCountry(row: AnalyticsDay): Record<string, SearchDownloadPages> | undefined {
+  const countries = reportedSearchDownloads(row);
+  const pages = reconciledSearchPages(row);
+  if (!countries || !pages) return;
+  const { searchDownloadPagesByCountry: byCountry = {} } = row;
+  if (!byCountry || typeof byCountry !== "object" || Array.isArray(byCountry)) return;
+  let list = 0, product = 0, other = 0;
+  for (const [country, counts] of Object.entries(byCountry)) {
+    if (!COUNTRY.test(country) || !counts || typeof counts !== "object" || Array.isArray(counts) ||
+        Object.keys(counts).length !== 3 ||
+        ![counts.list, counts.product, counts.other].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        counts.list + counts.product + counts.other !== countries[country]) return;
+    list += counts.list;
+    product += counts.product;
+    other += counts.other;
+  }
+  if (list === pages.list && product === pages.product && other === pages.other) return byCountry;
 }
 
 export function reportedSearchMarkets(row: AnalyticsDay) {
@@ -80,6 +102,10 @@ function downloadCountries(row: AnalyticsDay) {
   return row.searchDownloadsByCountry === undefined ? undefined : reportedSearchDownloads(row) ?? null;
 }
 
+function downloadPageCountries(row: AnalyticsDay) {
+  return row.searchDownloadPagesByCountry === undefined ? undefined : reportedSearchDownloadPagesByCountry(row) ?? null;
+}
+
 function discoveryCountries(row: AnalyticsDay) {
   return row.searchDiscoveryByCountry === undefined ? undefined : reportedSearchMarkets(row) ?? null;
 }
@@ -103,7 +129,7 @@ export function mergeDownloads(prev: AnalyticsDay, inc: AnalyticsDay, today = be
   const tie = Boolean(a) && a === b;
   const pending = (downloadsProcessed: string): DownloadFields => ({
     downloads: 0, bySource: {}, downloadsPending: true, downloadsProcessed, searchDownloadPages: undefined,
-    searchDownloadsByCountry: undefined,
+    searchDownloadsByCountry: undefined, searchDownloadPagesByCountry: undefined,
   });
   // Only a newer positive can resolve a dated conflict between positives.
   // An update-only row may simply mean the first downloads aged out.
@@ -117,18 +143,22 @@ export function mergeDownloads(prev: AnalyticsDay, inc: AnalyticsDay, today = be
     downloads: winner.downloads, bySource: winner.bySource,
     downloadsPending: inc.downloadsPending && prev.downloadsPending,
     downloadsProcessed: date(winner) || undefined, searchDownloadPages: reconciledSearchPages(winner),
-    searchDownloadsByCountry: downloadCountries(winner),
+    searchDownloadsByCountry: downloadCountries(winner), searchDownloadPagesByCountry: downloadPageCountries(winner),
   };
   if (!tie || !sameKind) return fields;
   // Tied deliveries have no relative order. Keep only the levels that agree.
   if (prev.downloads !== inc.downloads) return pending(a);
   const left = sourceTotals([prev]), right = sourceTotals([inc]);
   if (!left || !right || [...SOURCE_TYPES].some(k => (left.get(k) ?? 0) !== (right.get(k) ?? 0)))
-    return { ...fields, bySource: {}, searchDownloadPages: undefined, searchDownloadsByCountry: undefined };
+    return { ...fields, bySource: {}, searchDownloadPages: undefined,
+      searchDownloadsByCountry: undefined, searchDownloadPagesByCountry: undefined };
   fields.searchDownloadsByCountry = tiedCountries(downloadCountries(prev), downloadCountries(inc), (x, y) => x === y);
+  const equalPages = (x: SearchDownloadPages, y: SearchDownloadPages) =>
+    x.list === y.list && x.product === y.product && x.other === y.other;
   const p = reconciledSearchPages(prev), q = reconciledSearchPages(inc);
-  if (!p || !q || p.list !== q.list || p.product !== q.product || p.other !== q.other)
-    fields.searchDownloadPages = undefined;
+  if (!p || !q || !equalPages(p, q)) fields.searchDownloadPages = undefined;
+  fields.searchDownloadPagesByCountry = fields.searchDownloadPages && fields.searchDownloadsByCountry
+    ? tiedCountries(downloadPageCountries(prev), downloadPageCountries(inc), equalPages) : undefined;
   return fields;
 }
 
@@ -207,6 +237,7 @@ export function guardDisputedDay(row: AnalyticsDay) {
   if (!row.downloadsProcessed && !row.downloads) row.downloadsPending = true;
   if (row.searchDiscoveryByCountry === undefined) delete row.searchDiscoveryByCountry;
   if (row.searchDownloadsByCountry === undefined) delete row.searchDownloadsByCountry;
+  if (row.searchDownloadPagesByCountry === undefined) delete row.searchDownloadPagesByCountry;
   return row;
 }
 
@@ -216,6 +247,7 @@ function reconcileDays(rows: Record<string, AnalyticsDay>) {
     if (!reconciledSearchPages(row)) delete row.searchDownloadPages;
     if (row.searchDiscoveryByCountry !== undefined) row.searchDiscoveryByCountry = discoveryCountries(row);
     if (row.searchDownloadsByCountry !== undefined) row.searchDownloadsByCountry = downloadCountries(row);
+    if (row.searchDownloadPagesByCountry !== undefined) row.searchDownloadPagesByCountry = downloadPageCountries(row);
   }
   return rows;
 }
@@ -396,6 +428,12 @@ function mergeChunkInto(
       if (source === SEARCH && page && d.searchDownloadPages) {
         const key = page === "No page" ? "list" : page === "Product page" ? "product" : "other";
         d.searchDownloadPages[key] += n;
+        const country = cells[iCountry];
+        if (COUNTRY.test(country)) {
+          const totals = d.searchDownloadPagesByCountry ??= {};
+          const pages = totals[country] ??= { list: 0, product: 0, other: 0 };
+          pages[key] += n;
+        }
       }
     } else trafficBucket(d, source)[metric] += n;
     if (source !== SEARCH || iCountry < 0) continue;

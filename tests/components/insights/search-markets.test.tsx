@@ -197,3 +197,76 @@ test("an incomplete app cannot turn the zero-download filter into a result", asy
   expect(view.getByRole("listitem").textContent).toContain("Spain");
   expect(view.container.textContent).not.toContain("This app has incomplete Search download data");
 });
+
+const split: Markets = {
+  through, downloadsComplete: true,
+  rows: [
+    { country: "PK", impressions: [98, 122], views: [5, 6], downloads: [4, 0],
+      pages: { list: [4, 0], product: [0, 0], other: [0, 0] } },
+    { country: "ES", impressions: [59, 34], views: [13, 1], downloads: [11, 4],
+      pages: { list: [6, 3], product: [5, 1], other: [0, 0] } },
+    { country: "DE", impressions: [40, 50], views: [5, 5], downloads: [9, 9],
+      pages: { list: [7, 1], product: [1, 7], other: [1, 1] } },
+  ],
+};
+
+test("can find lost list or product page downloads even when total first downloads stay flat", async () => {
+  const view = render(<SearchMarkets insights={await snapshot(populated, split)} />);
+  const order = view.getByLabelText("Sort by");
+  fireEvent.change(order, { target: { value: "list" } });
+  const rows = view.getAllByRole("listitem");
+  expect(rows).toHaveLength(3);
+  expect(view.container.textContent).toContain("Check rankings and impressions before testing the first screenshot.");
+  expect(rows[0].textContent).toContain("Germany");
+  expect(rows[0].textContent).toContain("9 → 9");
+  expect(rows[0].textContent).toContain("Results list7 → 1");
+  expect(rows[0].textContent).toContain("Product page1 → 7");
+  expect(rows[0].textContent).toContain("Other1 → 1");
+  expect(rows[1].textContent).toContain("Pakistan");
+  expect(rows[1].textContent).toContain("Results list4 → 0");
+  fireEvent.change(order, { target: { value: "product" } });
+  const top = view.getAllByRole("listitem")[0];
+  expect(view.container.textContent).toContain("Check product page views before testing the gallery.");
+  expect(top.textContent).toContain("Spain");
+  expect(top.textContent).toContain("Product page5 → 1");
+  expect(within(top).getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=11&country=ES");
+  fireEvent.change(view.getByLabelText("Pattern"), { target: { value: "reach-downloads" } });
+  expect(view.getByRole("listitem").textContent).toContain("Pakistan");
+  expect(view.container.textContent).not.toContain("testing the gallery");
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "10" } });
+  expect(view.queryByRole("listitem")).toBeNull();
+  expect(view.container.textContent).toContain("Page types unavailable for this app");
+  fireEvent.change(order, { target: { value: "downloads" } });
+  expect(view.getByRole("listitem").textContent).toContain("Spain");
+});
+
+test("incomplete or conflicting page types suppress just that app’s split while preserving totals", async () => {
+  const pages = split.rows[0].pages!;
+  const bad = [null, undefined, {}, { ...pages, list: [4, 1] }, { ...pages, product: [1, 0] },
+    { ...pages, other: [0, -1] }, { ...pages, list: [3.5, 0] }, { ...pages, list: [4] }];
+  const snapshots = bad.map(p => ({ ...split, rows: [{ ...split.rows[0], pages: p }, ...split.rows.slice(1)] } as Markets));
+  const view = render(<SearchMarkets insights={await snapshot(...snapshots, split)} />);
+  expect(view.getByText(/Showing 6 of 27/)).toBeTruthy();
+  expect(view.queryByText("Results list")).toBeNull();
+  expect(view.getAllByRole("listitem")[0].textContent).toContain("11 → 4");
+  fireEvent.change(view.getByLabelText("Sort by"), { target: { value: "product" } });
+  const rows = view.getAllByRole("listitem");
+  expect(rows).toHaveLength(3);
+  expect(rows.every(r => r.textContent?.includes("App 9"))).toBe(true);
+});
+
+test("strips private fields and refuses page detail without complete downloads", async () => {
+  const first = split.rows[0];
+  const row = { ...first, pages: { ...first.pages!, sourceInfo: "server-only" } };
+  const input = await snapshot({ ...split, rows: [row] }, {
+    through, downloadsComplete: false, rows: [{ ...first, downloads: undefined }],
+  });
+  const output = SearchMarkets({ insights: input });
+  expect(JSON.stringify(output?.props)).not.toContain("server-only");
+  const view = render(<SearchMarkets insights={input} />);
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "11" } });
+  expect(view.getByRole("listitem").textContent).toContain("Incomplete");
+  expect(view.queryByText("Results list")).toBeNull();
+  fireEvent.change(view.getByLabelText("Sort by"), { target: { value: "list" } });
+  expect(view.queryByRole("listitem")).toBeNull();
+});

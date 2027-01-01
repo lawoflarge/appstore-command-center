@@ -137,3 +137,35 @@ test("the refresh finish step builds country comparisons from the two existing m
   files.set("data/config.json", { apps: { "1": { countFrom: days()[1].day } } });
   expect(await finish()).toBeUndefined();
 });
+
+test("country page pairs require fourteen reconciled days and cannot be inferred from separate totals", () => {
+  const rows = days();
+  const list = { list: 1, product: 0, other: 0 };
+  const page = { list: 0, product: 1, other: 0 };
+  const other = { list: 0, product: 0, other: 1 };
+  rows.forEach((row, i) => {
+    row.searchDownloadPages = i < 7 ? { ...list, product: 1 } : { ...page, other: 1 };
+    row.searchDownloadPagesByCountry = i < 7 ? { US: list, JP: page } : { DE: page, JP: other };
+  });
+  const result = () => compareSearchMarkets(rows, snapshot);
+  expect(result()?.rows.map(r => [r.country, r.pages])).toEqual([
+    ["DE", { list: [0, 0], product: [0, 7], other: [0, 0] }],
+    ["JP", { list: [0, 0], product: [7, 0], other: [0, 7] }],
+    ["US", { list: [7, 0], product: [0, 0], other: [0, 0] }],
+  ]);
+  for (const row of rows) {
+    const before = row.searchDownloadPagesByCountry;
+    for (const missing of [undefined, null, { JP: page }]) {
+      row.searchDownloadPagesByCountry = missing;
+      expect(result()).toStrictEqual(expected);
+    }
+    row.searchDownloadPagesByCountry = before;
+  }
+  Object.assign(rows[0], {
+    downloads: 0, bySource: {}, searchDownloadsByCountry: undefined, searchDownloadPagesByCountry: undefined,
+    searchDownloadPages: { list: 0, product: 0, other: 0 },
+  });
+  expect(result()?.rows[2].pages?.list).toEqual([6, 0]);
+  rows[0].downloadsPending = true;
+  expect(result()?.rows.every(r => !r.pages && !r.downloads)).toBe(true);
+});

@@ -69,16 +69,18 @@ export interface AdMobReportCoverage {
 // row per day. earningsUsd/lifetimeUsd come from the Kickbacks API; earningsEur/lifetimeEur are
 // the ECB-converted (lib/fx) values written by the data repo's kickbacks-sync collector.
 export interface KickbacksDay { day: string; earningsUsd: number; earningsEur: number; lifetimeUsd?: number; lifetimeEur?: number; rateUsd?: number; updatedMs?: number; }
+export interface SearchDownloadPages { list: number; product: number; other: number }
 export interface AnalyticsDay { day: string; impressions: number; pageViews: number; downloads: number; downloadsPending?: true; sessions: number; activeDevices: number; deletions: number; crashes: number; bySource: Record<string, number>;
   /** Discovery supplied an Impression or Page view count for this date, including zero. */
   discoveryReported?: true;
   /** Winning Discovery processing date. With both counts zero and no discoveryReported, a tie remains disputed. */
   discoveryProcessed?: string;
   /** First downloads in App Store search from one dated Downloads delivery. */
-  searchDownloadPages?: { list: number; product: number; other: number };
+  searchDownloadPages?: SearchDownloadPages;
   /** Sparse Search totals. Omitted on legacy rows, null for disputed or incomplete country detail. */
   searchDiscoveryByCountry?: Record<string, { impressions: number; pageViews: number; productViews: number }> | null;
   searchDownloadsByCountry?: Record<string, number> | null;
+  searchDownloadPagesByCountry?: Record<string, SearchDownloadPages> | null;
   /** Winning App Downloads processing date. Discovery has its own delivery schedule. */
   downloadsProcessed?: string;
   trafficBySource?: Record<string, { impressions: number; pageViews: number }>;
