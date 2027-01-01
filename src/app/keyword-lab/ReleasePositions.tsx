@@ -4,6 +4,7 @@ import { key } from "@/lib/keyword-lab/engine";
 import { fullLists, matchingPositions, recheckSummary, topTenOutcome, topTenSummary } from "@/lib/keyword-lab/position-summary";
 import type { PositionReport } from "@/lib/keyword-lab/release-positions";
 import { exportCSV, Limit, market, message, num, request } from "./common";
+import MarketEvidence from "./MarketEvidence";
 import s from "./lab.module.css";
 
 type Anchor = { appId: string; version: string; baseline: string; release: string };
@@ -142,7 +143,9 @@ function Visibility({ rows }: { rows: Row[] }) {
   );
 }
 
-function Matches({ appId, report }: { appId: string; report: PositionReport }) {
+function Matches({ appId, report, loading, failed, load }: {
+  appId: string; report: PositionReport; loading: boolean; failed: boolean; load: () => void;
+}) {
   const [query, search] = useState("");
   const [exact, setExact] = useState(false);
   const [country, select] = useState("");
@@ -204,6 +207,17 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
       )}
       <Visibility rows={rows} />
       <Rechecks rows={rows} />
+      {report.recentSearch === undefined && matching.length > 0 ? (
+        <div className={s.row}>
+          {failed && <p role="alert" className={s.alert}>Could not connect to load country data.</p>}
+          <button className={s.btn} disabled={loading} onClick={load}>
+            {loading ? "Loading recent Search…" : failed ? "Retry country data" : "Compare recent Search by country"}
+          </button>
+        </div>
+      ) : <MarketEvidence
+        appId={appId} report={report} matching={matching}
+        choose={(value) => { select(value); show(10); }}
+      />}
       <div className={s.spread}>
         <p role="status">{matching.length
           ? num(Math.min(shown, matching.length)) + " of " + num(matching.length) + " shown"
@@ -221,23 +235,32 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
 
 function Comparison({ appId, version, baseline, release, days, limited }: Anchor & { days: 7 | 28; limited: boolean }) {
   const [report, setReport] = useState<PositionReport>();
+  const [recent, include] = useState(false);
   const [error, setError] = useState("");
   const [retry, refresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    request("releasePositions", { appId, version, days, betweenReleases: limited }, signal)
+    request("releasePositions", {
+      appId, version, days, betweenReleases: limited, ...(recent ? { includeRecentSearch: true } : {}),
+    }, signal)
       .then((result) => {
         if (signal.aborted) return;
         if (result.days !== days || result.version !== version || result.baseline !== baseline ||
             result.release !== release || !!result.boundaries !== limited)
           throw Error("Release changed. Refresh outcomes to see the current release.");
-        setReport(result);
+        setReport(recent && result.recentSearch === undefined ? { ...result, recentSearch: null } : result);
       })
-      .catch((e) => { if (!signal.aborted) setError(message(e)); });
+      .catch((e) => {
+        if (signal.aborted) return;
+        // A transport failure can leave the original comparison usable. An
+        // invalidated release or a rejected API call cannot be exported again.
+        if (!recent || !(e instanceof TypeError)) setReport(undefined);
+        setError(message(e));
+      });
     return () => controller.abort();
-  }, [appId, version, baseline, release, days, limited, retry]);
-  if (error) return (
+  }, [appId, version, baseline, release, days, limited, retry, recent]);
+  if (error && !report) return (
     <div className={s.row}>
       <p className={s.alert} role="alert">{error}</p>
       <button className={s.btn} onClick={() => { setError(""); refresh((n) => n + 1); }}>Retry comparison</button>
@@ -280,7 +303,13 @@ function Comparison({ appId, version, baseline, release, days, limited }: Anchor
             The same phrase can move in several storefronts together.
             When Berlin and UTC dates differ, both appear. These checks cannot identify which keywords drove downloads.
           </details>
-          <Matches appId={appId} report={report} />
+          <Matches
+            appId={appId} report={report} loading={recent && !error} failed={!!error}
+            load={() => {
+              if (error) { setError(""); refresh(n => n + 1); }
+              else include(true);
+            }}
+          />
         </>
       ) : <p className={s.note}>No dated searches for this release window.</p>}
     </>

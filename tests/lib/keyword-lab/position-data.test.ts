@@ -1,7 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { run } from "@/lib/keyword-lab/service";
 import { configPath, keywordsPath, runStatusPath } from "@/lib/store/paths";
-import { berlinDay } from "@/lib/dates";
+import { addDays, berlinDay } from "@/lib/dates";
+import { positionPage } from "@/lib/keyword-lab/release-positions";
 
 const db = vi.hoisted(() => ({ readJson: vi.fn(), writeJson: vi.fn() }));
 vi.mock("@/lib/store/store", () => ({ ghBackendFromEnv: () => ({}), makeStore: () => db }));
@@ -200,4 +201,88 @@ test("a same-day collision is already closed on launch day", async () => {
   vi.setSystemTime(new Date("2026-03-24T11:00:00Z"));
   const result = await run("releasePositions", { ...input, betweenReleases: true });
   expect(result).toMatchObject({ open: false, boundaries: { sameDay: true }, rows: [] });
+});
+
+function withSearch() {
+  const files = requests([published]);
+  const weeks = Array.from({ length: 14 }, (_, i) => {
+    const day = addDays("2026-03-19", i);
+    const count = i < 7 ? 1 : 0;
+    const pages = { list: count, product: 0, other: 0 };
+    return {
+      day, impressions: 8, pageViews: 3, downloads: 2, discoveryReported: true,
+      discoveryProcessed: day, downloadsProcessed: day, downloadsPending: false,
+      bySource: { "App Store search": 2 },
+      trafficBySource: { "App Store search": { impressions: 8, pageViews: 3 } },
+      searchDiscoveryByCountry: { DE: { impressions: 8, pageViews: 3, productViews: 2 } },
+      searchDownloadsByCountry: { DE: count, US: 2 - count },
+      searchDownloadPages: { list: 2, product: 0, other: 0 },
+      searchDownloadPagesByCountry: { DE: pages, US: { ...pages, list: 2 - count } },
+    };
+  });
+  // An April date replayed in the previous partition must not hide the April file.
+  files.set("data/122/analytics/2026-03.json", [...weeks.slice(0, 13), { ...weeks[13], discoveryProcessed: "bad" }]);
+  files.set("data/122/analytics/2026-04.json", weeks.slice(13));
+  return { files, weeks };
+}
+
+test("recent Search aligns with Insights across months, counts each storefront once and stays outside ranking dates", async () => {
+  withSearch();
+  const report = await run("releasePositions", { ...input, includeRecentSearch: true });
+  expect(report.recentSearch?.rows.map(r => r.country)).toEqual(["DE"]);
+  const result = positionPage(report, undefined, 0, 1);
+  expect(result.rows).toHaveLength(1);
+  expect(result.recentSearch?.rows).toHaveLength(1);
+  expect(result.recentSearch).toMatchObject({
+    through: "2026-04-01", dates: ["2026-03-26", "2026-03-27", "2026-03-28", "2026-03-29", "2026-03-30", "2026-03-31", "2026-04-01"],
+    rows: [{ country: "DE", queries: 2, impressions: [56, 56], views: [14, 14], downloads: [7, 0], pages: { list: [7, 0] } }],
+  });
+  const exact = positionPage(report, "DE", 1, 1, { term: "CUT", exact: true });
+  expect(exact.rows).toEqual([]);
+  expect(exact.recentSearch?.rows[0]).toMatchObject({ queries: 1, downloads: [7, 0] });
+  expect(positionPage(report, "US", 0, 10).recentSearch?.rows).toEqual([]);
+  expect(db.writeJson).not.toHaveBeenCalled();
+});
+
+test("incomplete releases retain only the same weekdays for traffic and firsts, or leave firsts unknown", async () => {
+  const { weeks, files } = withSearch();
+  const read = async () => (await run("releasePositions", { ...input, includeRecentSearch: true })).recentSearch;
+  Object.assign(weeks[0], { downloadsPending: true, downloadsProcessed: undefined, downloads: 0, bySource: undefined });
+  const subset = await read();
+  expect(subset?.dates).toHaveLength(6);
+  expect(subset?.dates).not.toContain("2026-03-26");
+  expect(subset?.rows.find(r => r.country === "DE")).toMatchObject({
+    impressions: [48, 48], views: [12, 12], downloads: [6, 0], pages: { list: [6, 0] },
+  });
+  weeks[1].searchDownloadsByCountry.DE = 99;
+  const trafficOnly = await read();
+  expect(trafficOnly?.rows[0].downloads).toBeUndefined();
+  expect(trafficOnly?.rows[0].impressions).toEqual([56, 56]);
+  files.set("data/122/analytics/2026-04.json", [weeks[13], weeks[13]]);
+  expect(await read()).toBeNull();
+  files.set("data/122/analytics/2026-04.json", [{ day: null }]);
+  expect((await run("releasePositions", { ...input, includeRecentSearch: true })).rows).toHaveLength(2);
+});
+
+test("country context requires an active visible app and respects its history cutoff", async () => {
+  for (const options of [{ hidden: true }, { countFrom: "2026-03-20" }]) {
+    const { files } = withSearch();
+    files.set(configPath(), { apps: { [appId]: options } });
+    const report = await run("releasePositions", { ...input, includeRecentSearch: true });
+    expect(report.recentSearch).toBeNull();
+    expect(db.readJson.mock.calls.some(([p]) => p.includes("/analytics/"))).toBe(false);
+  }
+});
+
+test("absent storefronts get zeros only for metrics reconciled across both weeks", async () => {
+  const { files, weeks } = withSearch();
+  files.set("data/122/keyword-lab/IOS-2026-04.json", [
+    { ...instant("split", "2026-04-01T01:00:00.000Z", 5), country: "FR" },
+  ]);
+  const read = async () => positionPage(
+    await run("releasePositions", { ...input, days: 28, includeRecentSearch: true }), "FR", 0, 10,
+  ).recentSearch?.rows[0];
+  expect(await read()).toMatchObject({ country: "FR", impressions: [0, 0], downloads: [0, 0] });
+  weeks[1].searchDownloadsByCountry.DE = 99;
+  expect((await read())?.downloads).toBeUndefined();
 });

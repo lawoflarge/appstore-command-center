@@ -2,6 +2,7 @@ import { z } from "zod";
 import { berlinDay, ymd } from "@/lib/dates";
 import { country, term, type Workspace } from "./contract";
 import { key } from "./engine";
+import { marketEvidence, type RecentSearch } from "./market-evidence";
 import { matchingPositions, recheckSummary, topTenSummary, type PositionQuery } from "./position-summary";
 
 export type ReleaseWindow = {
@@ -128,12 +129,12 @@ export function comparePositions(history: Workspace["history"], window: ReleaseW
   return { ...window, open: window.through > window.release && ymd(now) <= window.through, asOf: now.toISOString(), conflicts, rows };
 }
 
-export type PositionReport = ReturnType<typeof comparePositions>;
+export type PositionReport = ReturnType<typeof comparePositions> & { recentSearch?: RecentSearch | null };
 
 export function positionPage(
   report: PositionReport, country: string | undefined, offset: number, limit: number, query: PositionQuery = {},
 ) {
-  const { rows, conflicts, ...window } = report;
+  const { rows, conflicts, recentSearch, ...window } = report;
   const matching = matchingPositions(rows, country, query);
   const counts: Record<string, number> = {};
   for (const row of matching) counts[row.status] = (counts[row.status] ?? 0) + 1;
@@ -141,6 +142,7 @@ export function positionPage(
     ...window, allStorefrontConflicts: conflicts, country: country ?? null, counts, total: matching.length, offset,
     ...(query.term ? { term: query.term, exact: query.exact ?? false } : {}),
     topTen: topTenSummary(matching), rechecks: recheckSummary(matching),
+    ...(recentSearch !== undefined ? { recentSearch: recentSearch && marketEvidence(recentSearch, matching) } : {}),
     rows: matching.slice(offset, offset + limit),
   };
 }

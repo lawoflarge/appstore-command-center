@@ -19,9 +19,10 @@ import { keywordWatches, latestRank } from "@/lib/intelligence/keywords";
 import { fold, key, latest, markets, sampleOrder, type Sample } from "./engine";
 import { actions, appId, country, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
-import { reportedDownloads } from "@/lib/intelligence/funnel";
+import { funnelThrough, funnelWeeks, reportedDownloads } from "@/lib/intelligence/funnel";
+import { compareSearchMarkets } from "@/lib/intelligence/search-markets";
 import { outcomes, positionWindow, searchTotals, uniqueDays } from "./outcomes";
-import { comparePositions } from "./release-positions";
+import { comparePositions, type PositionReport } from "./release-positions";
 import { compareWeekdays, weekdayWindow } from "./weekday-positions";
 import { appendProposal, proposals } from "./proposals";
 import { traffic } from "./traffic";
@@ -138,6 +139,24 @@ async function positionHistory(db: Store, id: string, window: { from: string; th
     ...p, day: berlinDay(new Date(p.checkedAt)), source: "catalog-position" as const,
   }));
   return [...records, ...checked, ...prior];
+}
+
+// The same rolling window as Insights, independent of the selected release.
+// If first downloads are partial, use its exact paired weekdays for all metrics.
+async function recentSearch(db: Store, id: string, cutoff: string, today: string, markets: Set<string>) {
+  const end = funnelThrough(today);
+  const start = addDays(end, -13);
+  if (start < cutoff) return null;
+  const months = monthsBetween(start.slice(0, 7), end.slice(0, 7));
+  const records = (await Promise.all(months.map(async (m) =>
+    rowsInMonth(await db.readJson<AnalyticsDay[]>(analyticsPath(id, m), []), m)))).flat();
+  const result = compareSearchMarkets(records, today, funnelWeeks(records, today).weekdayPairs);
+  if (!result) return null;
+  return {
+    through: end, dates: result.paired?.dates ?? dayRange(addDays(end, -6), end),
+    downloadsComplete: result.downloadsComplete || !!result.paired,
+    rows: (result.paired?.rows ?? result.rows).filter(row => markets.has(row.country)),
+  };
 }
 
 export async function weekdayPositions(id: string, storefront: string, dates: string[]) {
@@ -300,10 +319,17 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   if (!owned) throw Error("Portfolio app required");
   if (action === "proposals") return proposals(db, id, actions.proposals.parse(input).revision, cutoffs[id]);
   if (action === "releasePositions") {
-    const { version, days, betweenReleases } = actions.releasePositions.parse(input);
+    const { version, days, betweenReleases, includeRecentSearch } = actions.releasePositions.parse(input);
     const now = new Date();
     const window = await positionWindow(db, id, version, days, cutoffs[id] ?? "", ymd(now), betweenReleases);
-    return comparePositions(await positionHistory(db, id, window, now), window, now);
+    const report: PositionReport = comparePositions(await positionHistory(db, id, window, now), window, now);
+    if (includeRecentSearch) {
+      // A late or malformed traffic file must not erase the position comparison.
+      const markets = new Set(report.rows.map(r => r.country));
+      report.recentSearch = config.apps[id]?.hidden || !markets.size ? null
+        : await recentSearch(db, id, cutoffs[id] ?? "", berlinDay(now), markets).catch(() => null);
+    }
+    return report;
   }
   if (action === "outcomes") return outcomes(db, id, cutoffs[id]);
   if (action === "traffic") return traffic(id, cutoffs[id]);

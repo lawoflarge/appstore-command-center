@@ -78,6 +78,7 @@ export const actions = {
     appId,
     version: z.string().max(40).regex(/^\d+(?:\.\d+){0,2}$/),
     days: z.union([z.literal(7), z.literal(28)]),
+    includeRecentSearch: z.boolean().optional().describe("Add recent country Search totals across platforms for the same markets, independent of the release window."),
     betweenReleases: z.boolean().optional().describe("Limit dates to the published baseline and selected version. Exclude every release day. Omit for the wider calendar window."),
   }),
   proposals: z.strictObject({ appId, revision: revision.optional() }),

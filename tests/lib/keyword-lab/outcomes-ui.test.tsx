@@ -375,3 +375,79 @@ test("recheck evidence can be isolated and exported with the intervening reading
   expect(screen.getByText(/1 of 1 exit held · 0 returned/)).toBeTruthy();
   expect(screen.getByText("No matching searches.")).toBeTruthy();
 });
+
+test("the market comparison groups filters by country, displays distinct periods and exports one row per country", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  const rows = [
+    { ...positions[3], previousAfter: { ...later, rank: 11 }, recheck: "stayedOut" },
+    { ...positions[3], term: "cut", previousAfter: null, recheck: "unconfirmed" },
+    positions[0],
+  ];
+  const recentSearch = {
+    through: "2026-04-01", dates: ["2026-03-26", "2026-03-30"], downloadsComplete: true,
+    rows: [
+      { country: "JP", impressions: [8, 11], views: [3, 5], downloads: [0, 2] },
+      { country: "US", impressions: [30, 43], views: [9, 5], downloads: [3, 1], pages: { list: [3, 0], product: [0, 1], other: [0, 0] } },
+    ],
+  };
+  const opts: boolean[] = [];
+  published(async (init) => {
+    const { input } = JSON.parse(String(init.body));
+    opts.push(!!input.includeRecentSearch);
+    return Response.json({ data: { ...compared, rows, ...(input.includeRecentSearch ? { recentSearch } : {}) } });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  const reveal = await screen.findByRole("button", { name: "Compare recent Search by country" });
+  expect(opts).toEqual([false]);
+  fireEvent.click(reveal);
+  expect(await screen.findByText(/Recent App Store Search/)).toBeTruthy();
+  expect(opts).toEqual([false, true]);
+  expect(screen.getByText(/2 of 7 weekdays/)).toBeTruthy();
+  expect(screen.getByText(/2026-03-19, 2026-03-23/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export 2 countries" }));
+  const [, [header, us, jp]] = csv.mock.calls[0];
+  expect(us[header.indexOf("Country")]).toBe("US");
+  expect(us[header.indexOf("Queries")]).toBe(2);
+  expect(us[header.indexOf("List first downloads · later")]).toBe(0);
+  expect(jp[header.indexOf("List first downloads · later")]).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show US queries" }));
+  expect(screen.getByRole("button", { name: "Export 2 searches" })).toBeTruthy();
+  expect(screen.queryByText("Japan")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Storefront for positions"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Position change"), { target: { value: "unconfirmed" } });
+  expect(screen.getByRole("button", { name: "Export 1 country" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Export 1 search" })).toBeTruthy();
+  expect(screen.queryByText("Japan")).toBeNull();
+});
+
+test("network failure on the optional search keeps the active query and lets the owner retry inline", async () => {
+  let n = 0;
+  published(async () => {
+    if (++n === 2) throw new TypeError("Connection lost");
+    return Response.json({ data: { ...compared, rows: positions, ...(n === 3 ? { recentSearch: null } : {}) } });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  fireEvent.change(await screen.findByLabelText("Filter queries"), { target: { value: "wood" } });
+  fireEvent.click(screen.getByRole("button", { name: "Compare recent Search by country" }));
+  const again = await screen.findByRole("button", { name: "Retry country data" });
+  expect(screen.getByRole("button", { name: "Export 1 search" })).toBeTruthy();
+  fireEvent.click(again);
+  expect(await screen.findByText(/Recent Search by country is unavailable/)).toBeTruthy();
+  expect((screen.getByLabelText("Filter queries") as HTMLInputElement).value).toBe("wood");
+});
+
+test("a changed release invalidates the first report before a delayed retry can expose it again", async () => {
+  let n = 0;
+  published(async () => {
+    if (++n === 3) return new Promise(() => {});
+    return Response.json({ data: { ...compared, rows: positions, ...(n === 2 ? { release: "2026-03-09" } : {}) } });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare recent Search by country" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry comparison" }));
+  expect(screen.queryByLabelText("Filter queries")).toBeNull();
+  expect(screen.getByText("Loading saved searches…")).toBeTruthy();
+});
