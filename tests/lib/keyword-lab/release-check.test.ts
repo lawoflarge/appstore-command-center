@@ -121,3 +121,15 @@ test("rejected wording requires its own mode and a unique newer numeric version"
     compared: [], ranked: 0, unavailable: ["en-US"], changes: [],
   });
 });
+
+test("a direction mark in a ranked Arabic phrase does not hide a lost word", () => {
+  const localized = (v: Version, name: string) => ({
+    ...v, verifiedLocales: ["ar-SA"], listings: [{ ...listing, locale: "ar-SA", name }],
+  });
+  const result = review([localized(live, "فحص الشبكة"), localized(next, "فحص")], [
+    { ...sample, country: "SA", term: "فحص الشبكة\u200f" },
+  ]);
+  expect(result?.changes[0].losses[0]).toMatchObject({
+    locale: "ar-SA", missing: ["الشبكة"], lostFrom: "name",
+  });
+});

@@ -4,6 +4,9 @@ import { preview } from "@/lib/keyword-lab/audit";
 import { localePlan, rankedChanges } from "@/lib/keyword-lab/locales";
 import {
   bytes,
+  fold,
+  relevance,
+  wordOrigins,
   csv,
   issues,
   latest,
@@ -476,4 +479,47 @@ test("anchor on a reported day and keep Downloads and Discovery evidence indepen
     downloads: large, bySource: { "App Store search": large },
     impressions: large, trafficBySource: { "App Store search": { impressions: large, pageViews: 1 } },
   })).toMatchObject({ search: null, impressions: null, completeWeeks: null });
+});
+
+test("explains literal coverage without giving credit for spelling or plural variants", () => {
+  const copy = { name: "Scanner Wi-Fi", subtitle: "Dispositivos conectados", keywords: "rede,scanner" };
+  expect(wordOrigins("scanner wifi", copy, "pt-BR")).toMatchObject({
+    matched: 1, total: 2, sequence: [],
+    words: [
+      { word: "scanner", fields: ["name", "keywords"] },
+      { word: "wifi", fields: [], variants: [{ field: "name", text: "wi-fi" }] },
+    ],
+  });
+  const result = wordOrigins("scanner wi fi", copy, "pt-BR");
+  expect(result).toMatchObject({ matched: 3, total: 3, sequence: ["name"] });
+  expect(wordOrigins("dispositivo conectado", copy, "pt-BR").matched).toBe(0);
+  expect(wordOrigins("wifi", { ...copy, name: "wi fi" }, "pt-BR").words[0].variants).toEqual([]);
+  expect(wordOrigins("wifi", { ...copy, name: "Fast-Wi-Fi-2" }, "pt-BR").words[0].variants).toEqual([]);
+  expect(wordOrigins("wifi", { ...copy, name: "Wi‑Fi" }, "pt-BR").words[0].variants).toHaveLength(1);
+});
+
+test("respects title-only comparisons, repeated words, keyword boundaries and symbols", () => {
+  const copy = { name: "C++", subtitle: "Test", keywords: "2,3,test,red-blue" };
+  const full = wordOrigins("C++ test test 2 3 C", copy, "en-US");
+  expect(full).toMatchObject({ matched: 5, total: 6, sequence: [] });
+  expect(full.words[1].fields).toEqual(["subtitle", "keywords"]);
+  expect(wordOrigins("2 3", copy, "en-US").sequence).toEqual([]);
+  const limited = wordOrigins("C++ test redblue", copy, "en-US", true);
+  expect(limited).toMatchObject({ matched: 1, total: 3, checked: ["name"], sequence: [] });
+  expect(limited.words[2].variants).toEqual([]);
+  expect(wordOrigins("---", copy, "en-US").total).toBe(0);
+});
+
+test("ignores direction marks only in the word comparison", () => {
+  const copy = { name: "فحص الشبكة", subtitle: "", keywords: "هاتف" };
+  for (const mark of ["\u061c", "\u200e", "\u200f"]) {
+    const marked = "فحص" + mark + " الشبكة";
+    expect(fold(marked)).not.toBe(fold(copy.name));
+    expect(bytes(marked)).toBe(bytes(copy.name) + bytes(mark));
+    expect(relevance(marked, copy, "ar-SA")).toBe(100);
+    expect(relevance(marked, { ...copy, name: "فحص" }, "ar-SA")).toBe(50);
+    expect(wordOrigins(copy.name, { ...copy, name: marked }, "ar-SA").sequence).toEqual(["name"]);
+  }
+  expect(relevance("کیا", { ...copy, name: "ک\u200cیا" }, "ur-PK")).toBe(0);
+  expect(relevance("café", { ...copy, name: "Cafe" }, "fr-FR")).toBe(0);
 });

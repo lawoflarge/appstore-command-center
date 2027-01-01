@@ -20,7 +20,7 @@ import {
   type Results,
   type Workspace,
 } from "@/lib/keyword-lab/contract";
-import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
+import { bytes, fold, issues, languages, latest, markets, plan, score, wordOrigins, type Listing } from "@/lib/keyword-lab/engine";
 
 type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "googleSearch" | "sourceCoverage" | "storefrontContext" | "storefrontWindows";
 
@@ -295,7 +295,7 @@ server.registerTool(
   "search",
   {
     description:
-      "Check one app's sampled position, leading competitors and estimated difficulty and effectiveness for a term. Optional popularity is an observed Apple Ads score from 1 to 5.",
+      "Check one app's sampled position, word coverage by field, leading competitors and estimated difficulty and effectiveness for a term. Optional popularity is an observed Apple Ads score from 1 to 5.",
     inputSchema: actions.search.extend({ ...context, popularity: seed.shape.popularity }).strict(),
     annotations,
   },
@@ -307,7 +307,11 @@ server.registerTool(
       const sample = await run("search", input);
       const observed =
         popularity ?? w.seeds.find((r) => r.country === app.country && fold(r.term) === fold(term))?.popularity;
-      return { source, sample, popularity: observed ?? null, estimates: score(sample, listing, locale, observed) };
+      return {
+        source, sample, popularity: observed ?? null,
+        estimates: score(sample, listing, locale, observed),
+        wordCoverage: wordOrigins(sample.term, listing, locale, source.unavailableFields.length > 0),
+      };
     }),
 );
 
