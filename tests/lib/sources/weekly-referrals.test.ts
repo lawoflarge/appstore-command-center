@@ -81,6 +81,47 @@ describe("weekly referral disclosures", () => {
     expect([...readWeeklyCounts(text, "123", friday, "downloads")]).toEqual([[day, {}]]);
   });
 
+  it("keeps iOS apps, approved website hosts and the exact campaign distinct", () => {
+    const id = "6779969826";
+    const line = (source: string, value: string, tag = "", type = "First-time download") =>
+      [day, id, type, source, value, tag, 2].join("\t");
+    const rows = [
+      line("App referrer", "com.openai.chat"),
+      line("App referrer", "com.anthropic.claude"),
+      line("App referrer", "com.google.gemini"),
+      line("App referrer", "ai.perplexity.app"),
+      line("Web referrer", "HTTPS://CHATGPT.COM/?q=x", "dermly_tiktok_organic"),
+      line("Web referrer", "www.chatgpt.com"),
+      line("Web referrer", "chat.openai.com"),
+      line("Web referrer", "claude.ai/chat"),
+      line("Web referrer", "gemini.google.com?hl=en"),
+      line("Web referrer", "perplexity.ai"),
+      line("Web referrer", "www.perplexity.ai#ref"),
+      line("Web referrer", "claude.ai", "", "Auto-update"),
+      line("App referrer", "com.google.gemini", "", "Redownload"),
+    ];
+    const report = data(rows.join("\n"));
+    const expected = {
+      chatGPT: 2, chatGPTWeb: 6, claudeApp: 2, claudeWeb: 2, geminiApp: 2, geminiWeb: 2,
+      perplexityApp: 2, perplexityWeb: 4, tiktokLink: 2,
+    };
+    expect(readWeeklyCounts(report, id, friday, "downloads").get(day)).toEqual(expected);
+    const discovery = report.replace("Download Type", "Event").replaceAll("First-time download", "Page view");
+    expect(readWeeklyCounts(discovery, id, friday, "views").get(day)).toEqual(expected);
+  });
+
+  it("ignores generic browsers, spoof hosts, wrong channels and undisclosed sources", () => {
+    const web = ["", "google.com", "openai.com", "anthropic.com", "com.openai.chat", "com.google.gemini",
+      "com.anthropic.claude", "ai.perplexity.app", "chatgpt.com.example.org", "claude.ai@x.test",
+      "https://x.test/chatgpt.com", "https://test@claude.ai", "claude.ai:443", "docs.perplexity.ai",
+      "notgemini.google.com", "chatgpt.com\\@other.test", "constructor", "__proto__"];
+    const app = ["claude.ai", "Claude", "com.google.chrome.ios", "com.google.gemini.fake", "CHATGPT.COM"];
+    const rows = [...web.map(value => ["Web referrer", value]), ...app.map(value => ["App referrer", value]),
+      ["App Store search", "claude.ai"], ["App Store browse", "com.openai.chat"]];
+    const lines = rows.map(([source, info]) => [day, "123", "First-time download", source, info, "chatgpt.com", 6].join("\t"));
+    expect(readWeeklyCounts(data(lines.join("\n")), "123", friday, "downloads").get(day)).toEqual({});
+  });
+
   it("counts views across page types for a named referrer", () => {
     const source = [
       header.replace("Download Type", "Event") + "\tPage Type",
@@ -154,6 +195,16 @@ describe("weekly referral disclosures", () => {
     expect(list.mock.calls.every(([, , opts]) => opts.requireTotal)).toBe(true);
     expect(list.mock.calls[2][1]).toContain("granularity]=WEEKLY");
     expect(get.mock.calls[0][1].headers).toBeUndefined();
+  });
+
+  it("marks tied latest dates as ambiguous and does not fall back to an older week", async () => {
+    for (const [first, second] of [[5, 6], [6, 5]]) {
+      reports([instance(friday), instance("2024-04-12"), { ...instance("2024-04-12"), id: "another" }]);
+      list.mockResolvedValueOnce([segment(2)]).mockResolvedValueOnce([segment(first)]).mockResolvedValueOnce([segment(second)]);
+      payload(bytes(2)); payload(bytes(first)); payload(bytes(second));
+      const result = await fetchWeeklyReferrals(key, "123", [day, "2024-04-01"]);
+      expect(result).toEqual({ downloads: { [day]: null }, views: null });
+    }
   });
 
   it("keeps a corrected week without reviving or inventing a named disclosure", async () => {

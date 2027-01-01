@@ -11,7 +11,7 @@ import { appMetaPath, configPath, type AppMeta, type Config } from "@/lib/store/
 import { ghBackendFromEnv, makeStore } from "@/lib/store/store";
 
 // Keep this optional read off the cron and the initial page request.
-export async function checkWeeklyReferrals(appId: string): Promise<WeeklyReferralsResult | null> {
+export async function checkWeeklyReferrals(appId: string, displayedStart?: string): Promise<WeeklyReferralsResult | "stale" | null> {
   if (typeof appId !== "string" || !/^\d{1,12}$/.test(appId)) return null;
   try {
     if (!(await auth())?.user) return null;
@@ -26,7 +26,10 @@ export async function checkWeeklyReferrals(appId: string): Promise<WeeklyReferra
     if (settings?.archived) return null;
     const from = settings?.countFrom;
     if (from !== undefined && !isCalendarDay(from)) return null;
-    const weeks = referralMondays(berlinDay()).filter(day => !from || day >= from);
+    const due = referralMondays(berlinDay());
+    // An open tab may still show last Friday's reporting window.
+    if (displayedStart !== undefined && displayedStart !== due[0]) return "stale";
+    const weeks = due.filter(day => !from || day >= from);
     return await fetchWeeklyReferrals(ascKeyFromEnv(env()), appId, weeks);
   } catch {
     // Network errors may carry an expiring report URL. Do not log or return them.

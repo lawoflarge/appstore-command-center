@@ -12,27 +12,28 @@ const weeks = [
 ];
 const appId = "6779969826";
 function loadSources() {
-  fireEvent.click(screen.getByRole("button", { name: /TikTok & ChatGPT/ }));
+  fireEvent.click(screen.getByRole("button", { name: /named sources/ }));
 }
 afterEach(() => {
   check.mockReset();
   vi.unstubAllGlobals();
 });
 
-it("shows both sources when collapsed and fetches only on request, preserving totals and unknowns", async () => {
+it("previews sources when collapsed and fetches only on request, preserving totals and unknowns", async () => {
   check.mockResolvedValue({
     views: { "2024-04-01": { tiktokApp: 18, tiktokLink: 7, chatGPT: 10 } },
     downloads: { "2024-04-01": { tiktokApp: 5, tiktokWeb: 1, tiktokLink: 5, chatGPT: 8 } },
   });
   render(<WeeklyReferrals appId={appId} weeks={weeks} />);
-  expect(screen.getByText(/TikTok & ChatGPT/, { selector: "summary span" }).closest("details")).not.toHaveAttribute("open");
+  expect(screen.getByText(/TikTok, ChatGPT & more/, { selector: "summary span" }).closest("details")).not.toHaveAttribute("open");
   fireEvent.click(screen.getByText(/3 fewer from apps/));
   expect(check).not.toHaveBeenCalled();
   loadSources();
   const first = await screen.findByRole("table", { name: /Apr 1 – Apr 7, 2024/ });
   expect(screen.getByText("App Store page views and first downloads")).toBeTruthy();
+  expect(screen.getByText("Verified weeks · Views 1/3 · First downloads 1/3")).toBeTruthy();
   expect(screen.getByText(/product and developer pages/)).toBeTruthy();
-  expect(check).toHaveBeenCalledExactlyOnceWith(appId);
+  expect(check).toHaveBeenCalledExactlyOnceWith(appId, weeks[0].start);
   const standard = screen.getByRole("table", { name: /Weekly first downloads/ });
   expect(within(standard).getByText("13")).toBeTruthy();
   expect(within(standard).getByText("0")).toBeTruthy();
@@ -64,7 +65,7 @@ it("distinguishes no disclosure, partial reports and failed refreshes without le
     .mockRejectedValueOnce(new Error("network error"));
   render(<WeeklyReferrals appId={appId} weeks={weeks} initiallyOpen />);
   loadSources();
-  await screen.findByText(/Apple disclosed no TikTok or ChatGPT counts/);
+  await screen.findByText(/Apple disclosed no counts for these sources/);
   expect(screen.getAllByRole("table")).toHaveLength(1);
   loadSources();
   await screen.findByText(/Page views are unavailable/);
@@ -116,4 +117,48 @@ it("copies the app-specific TikTok link and offers selectable text if clipboard 
   expect(input.selectionStart).toBe(0);
   expect(input.selectionEnd).toBe(input.value.length);
   expect(check).not.toHaveBeenCalled();
+});
+
+it("lists only disclosed channels across weeks and keeps web and app counts separate", async () => {
+  check.mockResolvedValueOnce({
+    views: { "2024-04-01": { claudeApp: 18, geminiWeb: 14 } },
+    downloads: { "2024-03-25": { claudeWeb: 7, chatGPTWeb: 6, perplexityApp: 5 } },
+  });
+  render(<WeeklyReferrals appId={appId} weeks={weeks} initiallyOpen />);
+  expect(screen.getByText(/Claude, Gemini, and Perplexity/)).toBeTruthy();
+  loadSources();
+  const first = await screen.findByRole("table", { name: /Apr 1 – Apr 7/ });
+  const second = screen.getByRole("table", { name: /Mar 25 – Mar 31/ });
+  expect(within(first).getAllByRole("rowheader").map(row => row.textContent)).toEqual([
+    "ChatGPT web", "Claude app", "Claude web", "Gemini web", "Perplexity app",
+  ]);
+  expect(within(first).getByRole("row", { name: "Claude app 18 Unknown" })).toBeTruthy();
+  expect(within(second).getByRole("row", { name: "Claude web Unknown 7" })).toBeTruthy();
+  expect(screen.queryByText("ChatGPT app")).toBeNull();
+});
+
+it("marks ambiguous weeks as unknown while preserving verified counts", async () => {
+  check.mockResolvedValueOnce({
+    views: { "2024-04-01": { chatGPTWeb: 21 }, "2024-03-25": null, "2024-03-18": null },
+    downloads: { "2024-04-01": null, "2024-03-18": null },
+  });
+  render(<WeeklyReferrals appId={appId} weeks={weeks} initiallyOpen />);
+  loadSources();
+  await screen.findByText("21");
+  expect(screen.getByText(/date\. First downloads are unknown/)).toHaveTextContent("Apr 1 – Apr 7");
+  expect(screen.getByText(/date\. Page views are unknown/)).toHaveTextContent("Mar 25 – Mar 31");
+  expect(screen.getByText(/date\. Page views and first downloads are unknown/)).toHaveTextContent("Mar 18 – Mar 24");
+  expect(screen.queryByText(/No weekly|Apple disclosed no/)).toBeNull();
+});
+
+it("asks to reload across a Friday rollover without keeping the old results", async () => {
+  check.mockResolvedValueOnce({ views: { "2024-04-01": { claudeWeb: 21 } }, downloads: {} })
+    .mockResolvedValueOnce("stale");
+  render(<WeeklyReferrals appId={appId} weeks={weeks} initiallyOpen />);
+  loadSources();
+  await screen.findByText("21");
+  loadSources();
+  await screen.findByRole("button", { name: "Reload this page" });
+  expect(screen.queryByText("21")).toBeNull();
+  expect(screen.queryByText(/No weekly|Apple disclosed no|Verified weeks/)).toBeNull();
 });

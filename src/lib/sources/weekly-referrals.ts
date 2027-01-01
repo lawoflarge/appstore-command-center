@@ -5,22 +5,43 @@ import { ascGetAllPages } from "@/lib/asc/client";
 import type { AscKey } from "@/lib/asc/jwt";
 import { isCalendarDay } from "@/lib/countFrom";
 import { addDays, berlinDay } from "@/lib/dates";
+import { referralSources, type ReferralSource } from "@/lib/intelligence/referral-sources";
 import { tikTokCampaign } from "@/lib/tiktok";
 import { parseCount, parseLine } from "./analytics";
 
-// Report individual disclosures, never sums across channels. A link can also
-// be credited to an app or a website, and all can overlap the Standard report.
-const channels = ["chatGPT", "tiktokApp", "tiktokWeb", "tiktokLink"] as const;
-type Counts = Partial<Record<(typeof channels)[number], number>>;
-// A missing date has no verified report. An empty date has a report but no named count.
-type Weeks = Record<string, Counts>;
+type Counts = Partial<Record<ReferralSource, number>>;
+// Absent = no report, null = ambiguous latest snapshot, {} = no named disclosure.
+type Weeks = Partial<Record<string, Counts | null>>;
 export type WeeklyReferralsResult = { downloads: Weeks | null; views: Weeks | null };
 
-// Verified with Apple lookup for TikTok (US, JP) and TikTok Lite (JP).
-const tikTokApps = new Set(["com.zhiliaoapp.musically", "com.ss.iphone.ugc.Ame", "com.ss.iphone.ugc.tiktok.lite"]);
-const tikTokSite = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*tiktok\.com(?:[/?#]|$)/i;
+// Verified iOS catalog identifiers. Never match product names, search terms or parent domains.
+const apps = new Map<string, ReferralSource>([
+  ["com.zhiliaoapp.musically", "tiktokApp"],
+  ["com.ss.iphone.ugc.Ame", "tiktokApp"],
+  ["com.ss.iphone.ugc.tiktok.lite", "tiktokApp"],
+  ["com.openai.chat", "chatGPT"],
+  ["com.anthropic.claude", "claudeApp"],
+  ["com.google.gemini", "geminiApp"],
+  ["ai.perplexity.app", "perplexityApp"],
+]);
+const sites = new Map<string, ReferralSource>([
+  ["chatgpt.com", "chatGPTWeb"],
+  ["www.chatgpt.com", "chatGPTWeb"],
+  ["chat.openai.com", "chatGPTWeb"],
+  ["claude.ai", "claudeWeb"],
+  ["gemini.google.com", "geminiWeb"],
+  ["perplexity.ai", "perplexityWeb"],
+  ["www.perplexity.ai", "perplexityWeb"],
+]);
 
-function add(target: Counts, channel: (typeof channels)[number], value: number) {
+function webSource(referrer: string): ReferralSource | undefined {
+  const host = /^(?:https?:\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?:[/?#]|$)/i.exec(referrer)?.[1].toLowerCase();
+  if (!host) return;
+  if (host === "tiktok.com" || host.endsWith(".tiktok.com")) return "tiktokWeb";
+  return sites.get(host);
+}
+
+function add(target: Counts, channel: ReferralSource, value: number) {
   const count = (target[channel] ?? 0) + value;
   if (!Number.isSafeInteger(count)) throw Error("Invalid weekly count");
   if (count > 0) target[channel] = count;
@@ -50,11 +71,9 @@ export function readWeeklyCounts(text: string, appId: string, processingDate: st
     const row = counts.get(day) ?? {};
     counts.set(day, row);
     if (type !== wanted) continue;
-    if (source === "App referrer") {
-      if (referrer === "com.openai.chat") add(row, "chatGPT", count);
-      if (tikTokApps.has(referrer)) add(row, "tiktokApp", count);
-    }
-    if (source === "Web referrer" && tikTokSite.test(referrer)) add(row, "tiktokWeb", count);
+    const channel = source === "App referrer" ? apps.get(referrer)
+      : source === "Web referrer" ? webSource(referrer) : undefined;
+    if (channel) add(row, channel, count);
     if (tag && campaign === tag) add(row, "tiktokLink", count);
   }
   return counts;
@@ -157,7 +176,7 @@ async function readReport(list: ReportList, reportId: string, appId: string, mon
     for (const { attributes } of segments) {
       for (const [date, count] of readWeeklyCounts(await download(attributes), appId, processed, metric)) {
         const total = totals.get(date) ?? {};
-        for (const channel of channels) add(total, channel, count[channel] ?? 0);
+        for (const [channel] of referralSources) add(total, channel, count[channel] ?? 0);
         totals.set(date, total);
       }
     }
@@ -168,7 +187,7 @@ async function readReport(list: ReportList, reportId: string, appId: string, mon
   for (const date of mondays) {
     const [latest, prior] = snapshots.filter(s => s.totals.has(date));
     const value = latest?.totals.get(date);
-    if (value && latest.processed !== prior?.processed) result[date] = value;
+    if (value) result[date] = latest.processed === prior?.processed ? null : value;
   }
   return result;
 }
