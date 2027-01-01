@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { metadata } from "@/lib/keyword-lab/apple";
-import { releaseCheck } from "@/lib/keyword-lab/release-check";
+import { draftComparison, releaseCheck } from "@/lib/keyword-lab/release-check";
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/asc/client", () => ({ ascGetAllPages: get }));
@@ -49,6 +49,18 @@ test("Apple display fallbacks never qualify as verified live-to-next metadata", 
     } });
     if (appStoreState === "REPLACED_WITH_NEW_VERSION") expect(await compare()).toBeTruthy();
     else expect(await compare()).toBeNull();
+    versions.pop();
+  }
+  const copy = { locale: "en-US", name: "Wood shop", subtitle: "Cut list", keywords: "timber" };
+  const draft = async () => draftComparison({
+    versions: await metadata("42"), samples: [], external: false, metadataError: false,
+  }, "IOS", [copy]);
+  expect((await draft())?.locales[0].ranked).toBe(0);
+  for (const createdDate of ["2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z", "2026-01-05T00:00:00Z"]) {
+    versions.push({ id: "another", attributes: {
+      ...versions[1].attributes, versionString: "1.0.5", appStoreState: "REJECTED", createdDate,
+    } });
+    expect(await draft()).toBeNull();
     versions.pop();
   }
   versions[1].attributes.appStoreState = "REJECTED";

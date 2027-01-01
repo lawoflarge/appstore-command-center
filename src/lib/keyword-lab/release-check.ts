@@ -1,5 +1,5 @@
 import type { Version, Workspace } from "./contract";
-import { bytes, latest, markets } from "./engine";
+import { bytes, latest, markets, relevance, type Copy } from "./engine";
 import { searchWording } from "./locales";
 
 const nextStates = new Set([
@@ -33,13 +33,9 @@ function verified(version: Version, locale: string) {
   return version.verifiedLocales?.includes(locale) && matches.length === 1 ? matches[0] : undefined;
 }
 
-// Country identifies a storefront. Its rank cannot be credited to one of the
-// languages Apple may display there. Group the evidence once per query.
-export function releaseCheck(
-  data: Pick<Workspace, "versions" | "samples" | "external" | "metadataError">,
-  platform: string,
-  comparison: "next" | "rejected" = "next",
-) {
+type Evidence = Pick<Workspace, "versions" | "samples" | "external" | "metadataError">;
+
+function releasePair(data: Evidence, platform: string, comparison: "next" | "rejected") {
   if (data.external || data.metadataError) return null;
   const versions = data.versions.filter((v) => v.platform === platform);
   if (versions.some((v) => v.releaseConflict) || ambiguousReleases(versions.map((v) => v.state), comparison)) return null;
@@ -50,6 +46,19 @@ export function releaseCheck(
       !(Date.parse(staged.createdDate ?? "") > Date.parse(live.createdDate ?? ""))) return null;
 
   if (comparison === "rejected" && !higherVersion(live.version, staged.version)) return null;
+  return { live, staged };
+}
+
+// Country identifies a storefront. Its rank cannot be credited to one of the
+// languages Apple may display there. Group the evidence once per query.
+export function releaseCheck(
+  data: Evidence,
+  platform: string,
+  comparison: "next" | "rejected" = "next",
+) {
+  const pair = releasePair(data, platform, comparison);
+  if (!pair) return null;
+  const { live, staged } = pair;
   const before = new Set(live.listings.map((l) => l.locale));
   const added = staged.listings.filter((l) => !before.has(l.locale)).map((l) => l.locale);
   const pairs = new Map([...before].flatMap((locale) => {
@@ -81,4 +90,41 @@ export function releaseCheck(
     live: live.version, staged: staged.version, state: staged.state, compared: [...pairs.keys()].sort(),
     added: [...new Set(added)].sort(), unavailable: [...before].filter((l) => !pairs.has(l)).sort(), ranked, changes,
   };
+}
+
+/** Check both baselines independently. An edit that leaves the next version
+ * untouched can still inherit a loss from the public listing. */
+export function draftComparison(data: Evidence, platform: string, drafts: (Copy & { locale: string })[]) {
+  const versions = data.versions.filter((v) => v.platform === platform);
+  if (!drafts.length || versions.some((v) => v.draftConflict) ||
+      ambiguousReleases(versions.map((v) => v.state), "rejected")) return null;
+  const pair = releasePair(data, platform, "next") ?? releasePair(data, platform, "rejected");
+  if (!pair || !higherVersion(pair.live.version, pair.staged.version)) return null;
+  const { live, staged } = pair;
+  const samples = latest(data.samples);
+  const unavailable: string[] = [];
+  const locales = drafts.flatMap((draft) => {
+    const { locale } = draft;
+    const a = verified(live, locale), b = verified(staged, locale);
+    if (!a || !b) {
+      unavailable.push(locale);
+      return [];
+    }
+    const countries = new Set(markets.filter((m) => m.locales.includes(locale)).map((m) => m.code));
+    let ranked = 0;
+    const changes = samples.flatMap(({ country, term, rank, returned, checkedAt }) => {
+      if (rank === null || !countries.has(country)) return [];
+      ranked++;
+      const { loss } = searchWording(term, locale);
+      const incomingLoss = loss(a, b), vsLive = loss(a, draft), vsIncoming = loss(b, draft);
+      if (!incomingLoss && !vsLive && !vsIncoming) return [];
+      return [{
+        country, term, rank, returned, checkedAt, incomingLoss, vsLive, vsIncoming,
+        live: relevance(term, a, locale), incoming: relevance(term, b, locale), proposed: relevance(term, draft, locale),
+      }];
+    }).sort((a, b) => Number(!!(b.vsLive || b.vsIncoming)) - Number(!!(a.vsLive || a.vsIncoming)) ||
+      a.rank - b.rank || a.country.localeCompare(b.country) || a.term.localeCompare(b.term));
+    return [{ locale, ranked, changes }];
+  });
+  return { live: live.version, incoming: staged.version, state: staged.state, unavailable, locales };
 }

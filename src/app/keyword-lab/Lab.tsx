@@ -666,7 +666,8 @@ function Workbench({
       {tab === "Optimize" && (
         <Editor
           {...{ draft, edit, listing, locale, research, busy, saved }}
-          samples={data.external ? [] : data.samples}
+          data={data}
+          platform={platform}
           canSave={Boolean(version && !data.external)}
           save={() =>
             update(async () => {
@@ -681,7 +682,7 @@ function Workbench({
           }
         />
       )}
-      {tab === "Outcomes" && canViewOutcomes && <Outcomes key={data.id} appId={data.id} locale={locale} />}
+      {tab === "Outcomes" && canViewOutcomes && <Outcomes key={data.id} data={data} locale={locale} />}
       {tab === "Google & AI" && canViewGoogle && (
         <GoogleSearch key={data.id} appId={data.id} name={data.name} busy={busy} prepare={phrase => {
           const included = split(terms).some(t => fold(t.split("\t")[0]) === fold(phrase));

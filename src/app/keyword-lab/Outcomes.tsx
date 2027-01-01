@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import type { Workspace } from "@/lib/keyword-lab/contract";
 import type { Outcome } from "@/lib/keyword-lab/outcomes";
 import { language, message, num, request } from "./common";
 import Proposals from "./Proposals";
@@ -115,7 +116,8 @@ function Release({ row, appId }: { row: Outcome; appId: string }) {
   );
 }
 
-export default function Outcomes({ appId, locale }: { appId: string; locale: string }) {
+export default function Outcomes({ data, locale }: { data: Workspace; locale: string }) {
+  const appId = data.id;
   const [rows, setRows] = useState<Outcome[]>();
   const [error, setError] = useState("");
   const [revision, reload] = useState(0);
@@ -142,7 +144,7 @@ export default function Outcomes({ appId, locale }: { appId: string; locale: str
           {error ? "Try again" : "Refresh outcomes"}
         </button>
       </div>
-      <Proposals appId={appId} locale={locale} />
+      <Proposals data={data} locale={locale} />
       {error ? (
         <p role="alert" className={s.alert}>
           {error}
