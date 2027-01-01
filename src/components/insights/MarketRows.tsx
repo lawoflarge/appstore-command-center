@@ -5,6 +5,7 @@ import { marketsHref, rankingsHref, rollingMarketsHref, type MarketPeriod } from
 import { addDays } from "@/lib/dates";
 import type { SearchMarkets } from "@/lib/intelligence/search-markets";
 import markets from "@/lib/keyword-lab/markets.json";
+import { MarketRate, SearchChange } from "./SearchChange";
 
 type App = SearchMarkets & { id: string; name: string };
 type Row = SearchMarkets["rows"][number];
@@ -43,6 +44,7 @@ export function MarketRows({ apps, focus }: {
   const [sort, setSort] = useState<string>(focus?.metric ?? "views");
   const [limit, setLimit] = useState(batch);
   const [shared, setShared] = useState(false);
+  const [rates, setRates] = useState(false);
   // Next preserves this component when a link targets the same URL.
   // A second visit to the current alert should undo any manual filtering.
   useEffect(() => {
@@ -142,6 +144,22 @@ export function MarketRows({ apps, focus }: {
           )}
         </div>
       )}
+      <div className="mb-2">
+        <button type="button" aria-pressed={rates} onClick={() => setRates(v => !v)}
+          className="min-h-11 cursor-pointer text-left font-medium underline underline-offset-4">
+          Rates per 1,000 Search impressions {rates ? "−" : "+"}
+        </button>
+        {rates && (
+          <div className="mb-3 rounded-xl border border-[var(--chart-grid)] p-3">
+            <p>Country rows now include rates. A dash means no impressions. Small samples can swing sharply.
+              These counts can include repeat views and downloads directly from search results.</p>
+            {selectedApp ? (
+              <SearchChange name={selectedApp.name} rows={paired?.rows ?? selectedApp.rows}
+                complete={!!paired || selectedApp.downloadsComplete} />
+            ) : <p className="mt-1 font-medium">Choose one app to compare impression volume, country mix and rates.</p>}
+          </div>
+        )}
+      </div>
       {sort === "volume" && <p className="mb-1 text-[var(--ink-2)]">Sorted by Search impressions {paired ? "on the later dates shown" : "in the latest week"}.</p>}
       {needPages && (
         <p className="mb-1 text-[var(--ink-2)]">
@@ -184,8 +202,8 @@ export function MarketRows({ apps, focus }: {
             <div className="min-w-0">
               <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <Metric title="Impressions" pair={row.impressions} />
-                <Metric title="Product page views" pair={row.views} />
-                <Metric title="First downloads" pair={row.downloads} />
+                <Metric title="Product page views" pair={row.views} impressions={rates ? row.impressions : undefined} />
+                <Metric title="First downloads" pair={row.downloads} impressions={rates ? row.impressions : undefined} />
               </dl>
               {row.pages && (
                 <>
@@ -209,7 +227,7 @@ export function MarketRows({ apps, focus }: {
   );
 }
 
-function Metric({ title, pair }: { title: string; pair?: [number, number] }) {
+function Metric({ title, pair, impressions }: { title: string; pair?: [number, number]; impressions?: [number, number] }) {
   const delta = pair && pair[1] - pair[0];
   return (
     <div className="flex flex-wrap justify-between gap-x-2 break-words sm:block">
@@ -221,6 +239,7 @@ function Metric({ title, pair }: { title: string; pair?: [number, number] }) {
             ({delta.toLocaleString("en-US", { signDisplay: "always" })})
           </span>
         ) : null}
+        {pair && impressions && <MarketRate events={pair} impressions={impressions} />}
       </dd>
     </div>
   );

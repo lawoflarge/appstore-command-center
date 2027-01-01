@@ -451,3 +451,48 @@ test("reopening the same alert restores its app and metric after a manual select
   expect(link()).toBe("/keyword-lab?appId=10&view=markets&through=2026-12-28&metric=downloads");
   expect(view.getAllByRole("listitem")).toHaveLength(2);
 });
+
+test("compares country rates without applying a country filter to the app-wide change", async () => {
+  const view = render(<SearchMarkets insights={await snapshot(populated)} />);
+  const button = view.getByRole("button", { name: /Rates per 1,000/ });
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(button);
+  expect(view.queryByRole("region", { name: /Search change for/ })).toBeNull();
+  expect(view.getByText("650 → 23.8")).toBeTruthy();
+  expect(view.getByText("100 → 0")).toBeTruthy();
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "10" } });
+  const result = () => within(view.getByRole("region", { name: "Search change for App 1" }));
+  expect(result().getByText("16 → 6")).toBeTruthy();
+  expect(result().getByText("3 → 4")).toBeTruthy();
+  fireEvent.change(view.getByLabelText("Country"), { target: { value: "US" } });
+  expect(result().getByText("16 → 6")).toBeTruthy();
+  expect(view.queryByText("650 → 23.8")).toBeNull();
+  fireEvent.click(button);
+  expect(view.queryByText("16 → 6")).toBeNull();
+});
+
+test("uses the chosen weekdays and keeps zero exposure distinct from zero firsts", async () => {
+  const view = render(<SearchMarkets insights={await partialSnapshot()} />);
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "10" } });
+  fireEvent.click(view.getByRole("button", { name: /Rates per 1,000/ }));
+  const result = () => within(view.getByRole("region", { name: "Search change for App 1" }));
+  expect(result().getByText("13 → 11")).toBeTruthy();
+  expect(result().queryByText("3 → 1")).toBeNull();
+  fireEvent.click(view.getByRole("checkbox"));
+  expect(result().queryByText("13 → 11")).toBeNull();
+  expect(result().getByText("3 → 1")).toBeTruthy();
+  expect(result().getByText("+1")).toBeTruthy();
+  const jp = view.getAllByRole("listitem").find(r => r.textContent?.includes("Japan"))!;
+  expect(within(jp).getAllByText("— → —")).toHaveLength(2);
+  expect(jp.textContent).toContain("0 → 1");
+});
+
+test("keeps a small nonzero rate visible with no comparable countries", async () => {
+  const view = render(<SearchMarkets insights={await snapshot({
+    through, downloadsComplete: false, rows: [{ country: "US", impressions: [30000, 0], views: [1, 0] }],
+  })} />);
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "10" } });
+  fireEvent.click(view.getByRole("button", { name: /Rates per 1,000/ }));
+  expect(view.getByText("<0.1 → —")).toBeTruthy();
+  expect(view.getByText(/No country had Search impressions in both periods/)).toBeTruthy();
+});
