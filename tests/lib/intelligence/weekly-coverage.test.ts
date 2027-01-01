@@ -60,7 +60,9 @@ test("compares only matching weekdays even across the year boundary", () => {
   expect(partial.comparison?.coverage).toEqual({ prior: 5, current: 3 });
   expect(partial.rates.pvd).toBeNull();
   expect(partial.leak).toBe("none");
-  expect(inspect(full()).comparison?.matched).toBeUndefined();
+  expect(inspect(full()).comparison?.matched).toMatchObject({
+    days: 7, prior: 6, current: 1, search: { downloads: { prior: 6, current: 1 } },
+  });
   expect(inspect(rows.slice(1)).comparison).toBeUndefined();
 });
 

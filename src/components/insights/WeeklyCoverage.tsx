@@ -20,7 +20,7 @@ function counts(pair: { prior: number; current: number }) {
 }
 
 // An older or inconsistent snapshot can still show its original Search detail.
-function verifiedSources(matched: DownloadWindow["matched"]) {
+export function verifiedSources(matched: DownloadWindow["matched"]) {
   const sources = matched?.otherSources;
   const search = matched?.search?.downloads;
   if (!matched || !sources || !search) return;
