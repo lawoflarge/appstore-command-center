@@ -22,7 +22,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "googleSearch" | "sourceCoverage" | "storefrontContext";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "googleSearch" | "sourceCoverage" | "storefrontContext" | "storefrontWindows";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -307,6 +307,16 @@ server.registerTool(
         popularity ?? w.seeds.find((r) => r.country === app.country && fold(r.term) === fold(term))?.popularity;
       return { source, sample, popularity: observed ?? null, estimates: score(sample, listing, locale, observed) };
     }),
+);
+
+server.registerTool(
+  "storefront_windows",
+  {
+    description: "Recheck a visible portfolio app and storefront across two full Search weeks ending within two days of through (a completed Apple date in the past 90 days). Counts are [prior, current]. Views are product pages. withoutPair gives the min and max change after removing each matched weekday pair. held requires the same nonzero direction every time. Null means incomplete, and omitted future dates are unfinished. Daily data can revise storefront_context. Windows overlap. Do not sum them, infer independence, or attribute first downloads to individual keywords.",
+    inputSchema: actions.storefrontWindows,
+    annotations,
+  },
+  input => reply(() => run("storefrontWindows", input)),
 );
 
 server.registerTool(

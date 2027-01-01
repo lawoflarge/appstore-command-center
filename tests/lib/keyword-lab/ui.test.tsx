@@ -692,3 +692,49 @@ test("distinguishes an incomplete focus app from one with no activity in the sto
   fireEvent.change(filter, { target: { value: "43" } });
   expect(screen.getByText("No matching storefront changes.")).toBeTruthy();
 });
+
+test("nearby dates read only the chosen storefront on demand and flag a revised baseline", async () => {
+  const through = "2026-01-01";
+  const group = { appId: "42", downloadsComplete: true,
+    rows: [{ country: "ES", impressions: [10, 9], views: [1, 0], downloads: [11, 4] }] };
+  const mock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: { through, visibleIds: ["42"], groups: [group] } }))
+    .mockResolvedValueOnce(Response.json({ data: { through, appId: "42", country: "ES", windows: [
+      { through, downloads: { counts: [11, 5], change: -6, held: false, withoutPair: [-7, 0] }, views: null, impressions: null, pages: null },
+    ] } }));
+  vi.stubGlobal("fetch", mock);
+  render(<Portfolio apps={[app]} busy={false} selectApp={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare storefronts" }));
+  const check = await screen.findByRole("button", { name: /Check nearby dates/ });
+  expect(mock).toHaveBeenCalledTimes(1);
+  fireEvent.click(check);
+  expect((await screen.findByRole("alert")).textContent).toContain("daily reports differ");
+  expect(JSON.parse(mock.mock.calls[1][1].body)).toEqual({
+    action: "storefrontWindows", input: { appId: "42", country: "ES", through },
+  });
+  expect(screen.getByText(/A weekday pair can erase/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search measure"), { target: { value: "views" } });
+  expect(screen.queryByText(/daily reports differ/)).toBeNull();
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  { pages: null },
+  { pages: { list: [6, 1], product: [5, 3], other: [0, 0] } },
+])("detects page corrections even with the same weekly first downloads", async ({ pages }) => {
+  const through = "2026-01-01";
+  const group = { appId: "42", downloadsComplete: true,
+    rows: [{ country: "ES", impressions: [10, 9], views: [1, 0], downloads: [11, 4], pages: { list: [6, 3], product: [5, 1], other: [0, 0] } }] };
+  const mock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: { through, visibleIds: ["42"], groups: [group] } }))
+    .mockResolvedValueOnce(Response.json({ data: { through, appId: "42", country: "ES", windows: [
+      { through, downloads: { counts: [11, 4], change: -7, held: false, withoutPair: [-7, 0] }, views: null, impressions: null, pages },
+    ] } }));
+  vi.stubGlobal("fetch", mock);
+  render(<Portfolio apps={[app]} busy={false} selectApp={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare storefronts" }));
+  const check = await screen.findByRole("button", { name: /Check nearby dates/ });
+  expect(mock).toHaveBeenCalledTimes(1);
+  fireEvent.click(check);
+  expect((await screen.findByRole("alert")).textContent).toContain("daily reports differ");
+});

@@ -28,6 +28,69 @@ function breakdown({ pages }: Row) {
   return `Search first downloads · Results list ${pair(pages.list)} · Product page ${pair(pages.product)} · Other ${pair(pages.other)}`;
 }
 
+function NearbyDates({ row, metric, through }: { row: Row; metric: SearchMeasure; through: string }) {
+  const [data, display] = useState<Results["storefrontWindows"]>();
+  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+  const { appId, country } = row;
+  async function check() {
+    setStatus("loading");
+    try {
+      const result = await request("storefrontWindows", { appId, country, through });
+      if (result.appId !== appId || result.country !== country || result.through !== through) throw Error();
+      display(result);
+      setStatus("idle");
+    } catch { setStatus("error"); }
+  }
+  if (!data) return <div className={s.storeDetail}>
+    <button className={s.btn} disabled={status === "loading"} onClick={check}>
+      {status === "loading" ? "Checking daily reports…" : "Check nearby dates"}
+    </button>
+    {status === "error" && <p role="alert">Could not verify the daily reports. Check the latest comparison.</p>}
+  </div>;
+  const selected = data.windows.find(w => w.through === through);
+  const center = selected?.[metric];
+  const splitChanged = metric === "downloads" && (["list", "product", "other"] as const).some(key =>
+    [0, 1].some(i => selected?.pages?.[key][i] !== row.pages?.[key][i]));
+  const changed = center && (splitChanged || center.counts.some((n, i) => row.counts[i] !== n));
+  const measured = data.windows.flatMap(w => w[metric] ?? []);
+  const up = measured.filter(m => m.change > 0).length;
+  const down = measured.filter(m => m.change < 0).length;
+  const pair = ([a, b]: number[]) => num(a) + " → " + num(b);
+  return <div className={s.storeDetail}>
+    <div className={s.spread}>
+      <strong>Nearby dates · {measures[metric]}</strong>
+      <button className={s.btn} onClick={() => display(undefined)}>Close date check</button>
+    </div>
+    {!center ? <p className={s.alert}>The daily reports do not fully cover the selected comparison.</p> :
+      changed && <p role="alert" className={s.alert}>The daily reports differ from the saved comparison above. Use the latest daily counts here.</p>}
+    <p role="status">{measured.length} of {data.windows.length} comparisons complete · {down} down · {up} up · {measured.length - down - up} flat</p>
+    <p className={s.muted}>Each week is compared with the week before. The range shows the change after leaving out each matched weekday in turn. These dates overlap and cannot be added together.</p>
+    <ol className={s.dateChecks}>
+      {data.windows.map(w => {
+        const value = w[metric];
+        return <li key={w.through} aria-current={w.through === through ? "date" : undefined}>
+          <div>
+            <strong>Ending {w.through}</strong>
+            {w.through === through && <small>Selected date</small>}
+          </div>
+          {value ? <>
+            <div>
+              <strong>{pair(value.counts)} ({signed(value.change)})</strong>
+              {metric === "downloads" && (w.pages ?
+                <small>List {pair(w.pages.list)} · Product {pair(w.pages.product)} · Other {pair(w.pages.other)}</small> :
+                <small>Page split unavailable</small>)}
+            </div>
+            <div>
+              {value.change === 0 ? "Flat for the full week" : value.held ? "Direction holds" : "A weekday pair can erase or reverse the change"}
+              <small>Range {signed(value.withoutPair[0])} to {signed(value.withoutPair[1])}</small>
+            </div>
+          </> : <span>Incomplete reports</span>}
+        </li>;
+      })}
+    </ol>
+  </div>;
+}
+
 function Compare({ report, apps }: { report: Report; apps: App[] }) {
   const [metric, measure] = useState<SearchMeasure>("downloads");
   const [country, selectCountry] = useState("");
@@ -108,6 +171,7 @@ function Compare({ report, apps }: { report: Report; apps: App[] }) {
               <p>{summary(r)}</p>
               {metric === "downloads" && <small>{breakdown(r)}</small>}
             </div>
+            <NearbyDates key={metric} row={r} metric={metric} through={through} />
           </li>;
         })}
       </ul>

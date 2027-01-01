@@ -29,6 +29,7 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
       "search",
       "source_coverage",
       "storefront_context",
+      "storefront_windows",
       "traffic",
       "workspace",
     ]);
@@ -64,6 +65,11 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     expect(sf?.description).toContain("withoutLargest");
     for (const bad of [{ showHidden: true }, { metric: "sales" }, { country: "nonmarket" }, { offset: -1 }]) {
       const result = await client.callTool({ name: "storefront_context", arguments: bad });
+      expect(result.isError).toBe(true);
+    }
+    for (const bad of [{ showHidden: true }, { country: "nonmarket" }, { through: "2026-02-29" }]) {
+      const result = await client.callTool({ name: "storefront_windows",
+        arguments: { appId: "42", country: "ES", through: "2026-01-01", ...bad } });
       expect(result.isError).toBe(true);
     }
     const privateFilter = await client.callTool({ name: "source_coverage", arguments: { showHidden: true } });
