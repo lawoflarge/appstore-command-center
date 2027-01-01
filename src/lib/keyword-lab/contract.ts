@@ -77,6 +77,7 @@ export const actions = {
   googleSearch: z.strictObject({ appId }),
   sourceCoverage: z.strictObject({}),
   storefrontContext: z.strictObject({}),
+  storefrontWindows: z.strictObject({ appId, country, through: z.iso.date() }),
   releasePositions: z.strictObject({
     appId,
     version: z.string().max(40).regex(/^\d+(?:\.\d+){0,2}$/),
@@ -96,6 +97,7 @@ export type Results = {
   portfolio: App[];
   sourceCoverage: Awaited<ReturnType<typeof import("./source-coverage").sourceCoverage>>;
   storefrontContext: import("./storefront-context").StorefrontReport;
+  storefrontWindows: import("./storefront-windows").StorefrontWindows;
   workspace: Workspace;
   discover: Sample;
   search: Sample;

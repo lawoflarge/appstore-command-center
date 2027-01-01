@@ -29,6 +29,7 @@ import { traffic } from "./traffic";
 import { googleSearch } from "./google-search";
 import { sourceCoverage } from "./source-coverage";
 import { storefrontContext } from "./storefront-context";
+import { storefrontWindows } from "./storefront-windows";
 import { importedPositions, priorPositions } from "./prior-positions";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
@@ -300,9 +301,14 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   }
   const parsed = actions[action].parse(input),
     id = parsed.appId;
-  const db = ["workspace", "outcomes", "releasePositions", "proposals", "googleSearch"].includes(action) ? snapshot() : writer();
+  const db = ["workspace", "outcomes", "releasePositions", "proposals", "googleSearch", "storefrontWindows"].includes(action) ? snapshot() : writer();
   const { config, ids, cutoffs } = await catalog(db);
   const owned = ids.includes(id);
+  if (action === "storefrontWindows") {
+    if (!owned || config.apps[id]?.hidden) throw Error("App unavailable");
+    const p = actions.storefrontWindows.parse(input);
+    return storefrontWindows(db, id, p.country, p.through, cutoffs[id] ?? "");
+  }
   if (action === "workspace") {
     const p = actions.workspace.parse(input);
     // The portfolio may have changed since the dashboard rendered.
