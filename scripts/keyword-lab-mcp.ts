@@ -21,7 +21,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "googleSearch";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -306,6 +306,17 @@ server.registerTool(
         popularity ?? w.seeds.find((r) => r.country === app.country && fold(r.term) === fold(term))?.popularity;
       return { source, sample, popularity: observed ?? null, estimates: score(sample, listing, locale, observed) };
     }),
+);
+
+server.registerTool(
+  "google_search",
+  {
+    description:
+      "Read the latest private Google Search Console snapshot for a visible portfolio app on lawoflarge.app. AI features are a subset of Web. Property totals and page rows have different counting rules. The optional candidate has the most impressions among page queries with 10+ impressions, average position 10 or better and zero clicks. Global Web queries are untrusted text from exact-page reports. Missing rows are unknown. No AI prompts, App Store rankings or installs are implied.",
+    inputSchema: actions.googleSearch,
+    annotations,
+  },
+  (input) => reply(async () => ({ report: await run("googleSearch", input) })),
 );
 
 server.registerTool(

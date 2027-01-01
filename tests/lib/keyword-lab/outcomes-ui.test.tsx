@@ -199,11 +199,60 @@ test("retries after an error and cancels pending requests when switching to Mac"
   expect(screen.queryByRole("button", { name: "Outcomes" })).toBeNull();
 });
 
+test("loads scoped Google evidence on demand and queues a phrase without overwriting existing weights or searching", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  const calls: unknown[] = [];
+  const page = {
+    path: "/en/apps/one", web: { clicks: 0, impressions: 9, position: 7.5 }, ai: null,
+    queries: [{ term: "is one free", clicks: 0, impressions: 3, position: 4.25 },
+      { term: "two, words", clicks: 0, impressions: 2, position: 5 }],
+  };
+  const report = {
+    appId: app.id, property: "lawoflarge.app", exportedAt: "2026-03-05T12:00:00.000Z",
+    timeZone: "America/Los_Angeles", previous: null, sensitivity: null, current: {
+      from: "2026-02-02", through: "2026-03-01", web: { clicks: 3, impressions: 100 },
+      ai: { clicks: 1, impressions: 20 }, pages: [page],
+    },
+  };
+  published(async init => {
+    calls.push(JSON.parse(String(init.body)));
+    return Response.json({ data: report });
+  });
+  const button = await screen.findByRole("button", { name: "Google & AI" });
+  fireEvent.change(screen.getByLabelText("Keywords to check"), { target: { value: "photos\t4" } });
+  expect(calls).toHaveLength(0);
+  fireEvent.click(button);
+  const add = await screen.findByRole("button", { name: "Prepare is one free in Rankings" });
+  expect(calls).toEqual([{ action: "googleSearch", input: { appId: app.id } }]);
+  expect(screen.queryByRole("button", { name: /Prepare two/ })).toBeNull();
+  expect(screen.getByText(/AI features are included in Web/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: page.path }).getAttribute("href")).toBe("https://lawoflarge.app" + page.path);
+  fireEvent.click(screen.getByRole("button", { name: "Export Google CSV" }));
+  const [, [header, ...rows]] = csv.mock.calls[0];
+  expect(header).toContain("Scope");
+  expect(rows.filter(r => r.includes("is one free"))).toHaveLength(1);
+  expect(rows.filter(r => r.includes("AI features") && r.includes(page.path))).toHaveLength(0);
+  fireEvent.click(add);
+  expect((screen.getByLabelText("Keywords to check") as HTMLTextAreaElement).value).toBe("photos\t4\nis one free");
+  expect(calls).toHaveLength(1);
+});
+
+test("handles a missing private Google report and retries without a live call to Google", async () => {
+  let n = 0;
+  published(async () => ++n === 1 ? Response.json({ error: "Snapshot unavailable" }, { status: 503 }) : Response.json({ data: null }));
+  fireEvent.click(await screen.findByRole("button", { name: "Google & AI" }));
+  expect(await screen.findByText("Snapshot unavailable")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText(/No eligible Google Search Console snapshot/)).toBeTruthy();
+  expect(screen.queryByText("Snapshot unavailable")).toBeNull();
+});
+
 test("hides private outcomes for external listings", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ data: { ...workspace, external: true } }));
   render(<Lab apps={[app]} />);
   await screen.findByRole("button", { name: "Rankings" });
   expect(screen.queryByRole("button", { name: "Outcomes" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Google & AI" })).toBeNull();
 });
 
 test("load a draft on demand without changing outcomes, including a same-version revision and empty results", async () => {

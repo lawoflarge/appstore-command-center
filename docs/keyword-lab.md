@@ -44,6 +44,19 @@ Top ten visibility counts comparable query and storefront pairs, including searc
 
 In `release_positions`, `topTen.observed` and `topTen.fullLists` report pair counts, prior and current top ten appearances, entries and exits. Null means no eligible pairs. A measured zero is kept. `largestRepeatedLoss` identifies the largest net drop for a normalized phrase across at least two full-list storefronts or returns null when there is no such decline. Summaries respect the storefront and query filters and cover all result pages. Count them once.
 
+## Google & AI
+
+For a visible portfolio app, open **Google & AI** to read the last private Search Console export. The source covers worldwide text results for lawoflarge.app. Selecting a storefront does not filter these results. Search Console dates stay on the Pacific calendar. The save time is shown in Berlin. Separate app websites and paid ads are outside this source.
+
+- A page row refers to a canonical directory URL mapped to this app. The directory totals below it count the full property. Google can count two page impressions and only one property impression for the same result. Never sum URLs to reconstruct the chart.
+- [Google includes its generative AI feature report in overall Web performance](https://developers.google.com/search/blog/2026/06/gen-ai-performance-reports). Avoid adding the two counts. No AI prompt, Apple search term or install can be recovered from a site click.
+- Only a separate, exact-URL Web export can supply a query row. Queries may be withheld. Omitted values remain unknown. **Prepare** copies a single disclosed phrase into the research field and preserves existing entries. Check intent, language and trademarks before submitting a search. Nothing is sent to Apple by preparing a phrase.
+- The wording suggestion is a triage rule. It selects the most frequently shown app page query with at least ten impressions, average position ten or better and zero clicks. Check the original page. A weak click count alone does not establish a copy problem.
+- For comparable coverage, use two consecutive 28-day exports. The sensitivity check identifies the previous period's busiest pair of consecutive dates by Web impressions, choosing the first on ties. It excludes those dates and the same weekdays four weeks later from a second calculation. Selecting a historical peak introduces selection bias. Use the full 28 days as the primary comparison.
+- A period beginning before the app's transfer date is withheld in full. An ineligible current period or missing file returns no report. A missing AI report and an observed zero are distinct.
+
+Only a private operator publishes `data/keyword-lab/google-search.json`. Validate with `googleSnapshot` in `src/lib/keyword-lab/google-search.ts`. Preserve the original exports outside Git. Verify each app ID against the directory catalog and each page against its actual canonical URL. Keep only reviewed, non-sensitive search terms from the corresponding page report. Exclude raw ZIP files, URL parameters, user identifiers and report links. The dashboard and MCP have no import or write action for this data.
+
 ## Interpretation and limits
 
 Title rarity shows how many of the sampled titles omit the exact normalized sequence of words. A score of 80% with two matches in ten titles can signal an opening or a query few people use. This measure shares the title signal already used in difficulty, so it does not add another bonus to effectiveness. Empty samples stay unknown.
@@ -68,6 +81,7 @@ From the repository root with dependencies installed and the existing private da
 | `workspace` | Inspect version text, watchlists, drafts, saved samples and history |
 | `outcomes` | Compare saved and released iOS keywords with worldwide app-wide Search results |
 | `release_positions` | Use `appId`, a `version` with `canComparePositions` in outcomes and `days` of 7 or 28. Pass `betweenReleases: true` to match the dashboard’s default and read `boundaries` for the preceding and next launch dates. Omit the option for the original calendar window. The overlap flag refers to that wider window. Optional `country` and `term` filter before counting and paging. By default any query containing the term matches. Supply `term` with `exact` set to true for a whole phrase. The default `offset` is 0 and `limit` is 50, up to 200. `allStorefrontConflicts` covers the entire report. Reads stored data without performing new Apple searches. |
+| `google_search` | Read an owned app’s Google Search Console evidence, including AI visibility, page-specific queries and matched dates. Supply only `appId`. |
 | `proposals` | Read a private iOS proposal, its original indexed fields and dated storefront samples |
 | `traffic` | Inspect weekly Search totals and first downloads by page type through `listDownloads`, `productDownloads`, and `otherDownloads` |
 | `search` | Measure a specific term, inspect top results and calculate scores |

@@ -74,6 +74,7 @@ export const actions = {
   discover: z.object({ country, term, platform }),
   search: z.object({ appId, country, term, platform }),
   outcomes: z.object({ appId }).strict(),
+  googleSearch: z.strictObject({ appId }),
   releasePositions: z.strictObject({
     appId,
     version: z.string().max(40).regex(/^\d+(?:\.\d+){0,2}$/),
@@ -95,6 +96,7 @@ export type Results = {
   discover: Sample;
   search: Sample;
   outcomes: import("./outcomes").Outcome[];
+  googleSearch: Awaited<ReturnType<typeof import("./google-search").googleSearch>>;
   releasePositions: import("./release-positions").PositionReport;
   proposals: Awaited<ReturnType<typeof import("./proposals").proposals>>;
   traffic: TrafficRow[];

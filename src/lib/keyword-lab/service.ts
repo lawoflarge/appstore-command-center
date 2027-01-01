@@ -26,6 +26,7 @@ import { comparePositions, type PositionReport } from "./release-positions";
 import { compareWeekdays, weekdayWindow } from "./weekday-positions";
 import { appendProposal, proposals } from "./proposals";
 import { traffic } from "./traffic";
+import { googleSearch } from "./google-search";
 import { importedPositions, priorPositions } from "./prior-positions";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
@@ -290,7 +291,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
   }
   const parsed = actions[action].parse(input),
     id = parsed.appId;
-  const db = ["workspace", "outcomes", "releasePositions", "proposals"].includes(action) ? snapshot() : writer();
+  const db = ["workspace", "outcomes", "releasePositions", "proposals", "googleSearch"].includes(action) ? snapshot() : writer();
   const { config, ids, cutoffs } = await catalog(db);
   const owned = ids.includes(id);
   if (action === "workspace") {
@@ -317,6 +318,10 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     return sample;
   }
   if (!owned) throw Error("Portfolio app required");
+  if (action === "googleSearch") {
+    if (config.apps[id]?.hidden) throw Error("App unavailable");
+    return googleSearch(db, id, cutoffs[id]);
+  }
   if (action === "proposals") return proposals(db, id, actions.proposals.parse(input).revision, cutoffs[id]);
   if (action === "releasePositions") {
     const { version, days, betweenReleases, includeRecentSearch } = actions.releasePositions.parse(input);

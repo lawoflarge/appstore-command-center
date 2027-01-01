@@ -2,18 +2,19 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { country as shopCountry } from "@/lib/keyword-lab/contract";
 import type { App, Workspace, TrafficRow } from "@/lib/keyword-lab/contract";
-import { blank, languages, markets, plan, latest, key, type Sample, type Copy } from "@/lib/keyword-lab/engine";
+import { blank, fold, split, languages, markets, plan, latest, key, type Sample, type Copy } from "@/lib/keyword-lab/engine";
 import { language, market, MarketOptions, Modal, message, num, request, type Platform } from "./common";
 import Rankings from "./Rankings";
 import ReleaseCheck from "./ReleaseCheck";
 import Outcomes from "./Outcomes";
+import GoogleSearch from "./GoogleSearch";
 import { Ideas, Editor, Competitors, Research } from "./Research";
 import { RankingDates, type RankingContext } from "./RankingDates";
 import { marketPeriod, rankingPeriod, type MarketPeriod, type RankingPeriod } from "@/lib/keyword-lab/market-period";
 import { Markets, Portfolio } from "./Overview";
 import s from "./lab.module.css";
 
-const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Outcomes", "Markets", "Portfolio"] as const;
+const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Outcomes", "Google & AI", "Markets", "Portfolio"] as const;
 type Tab = (typeof sections)[number];
 
 type LabProps = { apps: App[]; requested?: string; marketsView?: boolean; storefront?: string; period?: MarketPeriod; ranking?: RankingContext };
@@ -419,6 +420,7 @@ function Workbench({
     setStatus("");
   }, [country]);
   const store = market(country);
+  const canViewGoogle = !data.external && apps.some(app => app.id === data.id && !app.hidden);
   const canViewOutcomes = platform === "IOS" && !data.external && apps.some((app) => app.id === data.id);
   const versions = data.versions.filter((v) => v.platform === platform);
   const version =
@@ -582,6 +584,7 @@ function Workbench({
       <nav className={s.tabs} aria-label="Keyword Lab sections">
         {sections
           .filter((t) => t !== "Outcomes" || canViewOutcomes)
+          .filter((t) => t !== "Google & AI" || canViewGoogle)
           .filter((t) => !(t === "Markets" && data.external))
           .map((t) => (
             <button key={t} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
@@ -656,6 +659,13 @@ function Workbench({
         />
       )}
       {tab === "Outcomes" && canViewOutcomes && <Outcomes key={data.id} appId={data.id} locale={locale} />}
+      {tab === "Google & AI" && canViewGoogle && (
+        <GoogleSearch key={data.id} appId={data.id} name={data.name} busy={busy} prepare={phrase => {
+          const included = split(terms).some(t => fold(t.split("\t")[0]) === fold(phrase));
+          if (!included) setTerms(terms.trim() ? terms + "\n" + phrase : phrase);
+          setTab("Rankings");
+        }} />
+      )}
       {tab === "Markets" && (
         <Markets
           key={entry}
