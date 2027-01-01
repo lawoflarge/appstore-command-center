@@ -327,7 +327,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     const { version, days, betweenReleases, includeRecentSearch } = actions.releasePositions.parse(input);
     const now = new Date();
     const window = await positionWindow(db, id, version, days, cutoffs[id] ?? "", ymd(now), betweenReleases);
-    const report: PositionReport = comparePositions(await positionHistory(db, id, window, now), window, now);
+    const report: PositionReport = comparePositions(await positionHistory(db, id, window, now), window, now, id);
     if (includeRecentSearch) {
       // A late or malformed traffic file must not erase the position comparison.
       const markets = new Set(report.rows.map(r => r.country));

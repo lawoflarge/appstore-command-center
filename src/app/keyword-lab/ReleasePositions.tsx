@@ -5,6 +5,7 @@ import { fullLists, matchingPositions, recheckSummary, topTenOutcome, topTenSumm
 import type { PositionReport } from "@/lib/keyword-lab/release-positions";
 import { exportCSV, Limit, market, message, num, request } from "./common";
 import MarketEvidence from "./MarketEvidence";
+import { TopTenContext, OtherApps } from "./TopTenContext";
 import s from "./lab.module.css";
 
 type Anchor = { appId: string; version: string; baseline: string; release: string };
@@ -39,6 +40,7 @@ function exportPositions(appId: string, report: PositionReport, rows: Row[]) {
       "Scope", "Baseline release UTC", "Next release UTC",
       "Prior post-release rank", "Prior post-release depth", "Prior post-release checked UTC",
       "Prior post-release source", "Top ten recheck",
+      "Other apps before", "Other apps still in top ten", "Three complete lists", "New top ten IDs", "New IDs on both later checks",
     ],
     ...rows.map((r) => [
       appId, baseline, version, release, days, from, through, open ? "yes" : "no", overlap ? "yes" : "no", asOf,
@@ -47,6 +49,10 @@ function exportPositions(appId: string, report: PositionReport, rows: Row[]) {
       bounds ? "Between releases" : "Calendar", bounds?.baseline ?? null, bounds?.next ?? null,
       r.previousAfter?.rank ?? null, r.previousAfter?.returned ?? null, r.previousAfter?.checkedAt ?? null,
       r.previousAfter?.source ?? null, r.recheck ? rechecks[r.recheck] : null,
+      r.competition?.original ?? null, r.competition?.retained ?? null,
+      r.competition ? (r.competition.rechecked ? "yes" : "no") : null,
+      r.competition?.entrants.map(a => a.id).join(" ") ?? null,
+      r.competition?.rechecked ? r.competition.entrants.filter(a => a.priorRank !== null).map(a => a.id).join(" ") : null,
     ]),
   ]);
 }
@@ -93,6 +99,7 @@ function Movement({ row }: { row: Row }) {
       </div>
       <Reading label="Before" item={row.before} />
       <Reading label="After" item={row.after} />
+      <OtherApps row={row} />
     </dl>
   );
 }
@@ -207,6 +214,7 @@ function Matches({ appId, report, loading, failed, load }: {
       )}
       <Visibility rows={rows} />
       <Rechecks rows={rows} />
+      <TopTenContext rows={matching} />
       {report.recentSearch === undefined && matching.length > 0 ? (
         <div className={s.row}>
           {failed && <p role="alert" className={s.alert}>Could not connect to load country data.</p>}

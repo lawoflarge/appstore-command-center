@@ -2,6 +2,7 @@ import { z } from "zod";
 import { berlinDay, ymd } from "@/lib/dates";
 import { country, term, type Workspace } from "./contract";
 import { key } from "./engine";
+import { compareLineups, competitionSummary, readLineup, type Lineup } from "./competitor-summary";
 import { marketEvidence, type RecentSearch } from "./market-evidence";
 import { matchingPositions, recheckSummary, topTenSummary, type PositionQuery } from "./position-summary";
 
@@ -26,8 +27,8 @@ const point = z.object({
   source: z.enum(["catalog-position", "sample"]).default("sample"),
 }).refine((p) => p.rank === null || p.rank <= p.returned);
 
-type Point = z.output<typeof point>;
-type Side = Omit<Point, "term" | "country"> & { observedDays: number };
+type Point = z.output<typeof point> & { lineup?: Lineup | null };
+type Side = Omit<Point, "term" | "country" | "lineup"> & { observedDays: number };
 
 function latestSide(days: Point[]): Side | null {
   const p = days.at(-1);
@@ -76,13 +77,14 @@ export function dailyPositions(
   history: Workspace["history"],
   window: { from: string; through: string; release?: string; country?: string },
   now: Date,
+  owner?: string,
 ) {
   const series = new Map<string, Map<string, Point>>();
   const conflicts = new Set<Point>();
   for (const raw of history) {
     const parsed = point.safeParse(raw);
     if (!parsed.success) continue;
-    const p = parsed.data;
+    const p: Point = parsed.data;
     if (window.country && window.country !== p.country) continue;
     const at = new Date(p.checkedAt);
     const date = p.checkedAt.slice(0, 10);
@@ -93,11 +95,15 @@ export function dailyPositions(
     const previous = dates.get(date);
     // A regular check wins over imported history on the same UTC day.
     if (previous?.source === "sample" && p.source === "catalog-position") continue;
+    if (owner && p.source === "sample") p.lineup = readLineup(raw, owner, p.rank, p.returned);
     if (!previous || previous.source !== p.source || previous.checkedAt < p.checkedAt) {
       if (previous) conflicts.delete(previous);
       dates.set(date, p);
     } else if (p.checkedAt === previous.checkedAt && (p.rank !== previous.rank || p.returned !== previous.returned)) {
       conflicts.add(previous);
+    } else if (p.checkedAt === previous.checkedAt && previous.lineup?.some((app, i) => app.id !== p.lineup?.[i].id)) {
+      // A disputed lineup does not invalidate an otherwise consistent rank.
+      previous.lineup = null;
     }
     series.set(id, dates);
   }
@@ -105,13 +111,14 @@ export function dailyPositions(
   return { series, conflicts: conflicts.size };
 }
 
-export function comparePositions(history: Workspace["history"], window: ReleaseWindow, now: Date) {
-  const { series, conflicts } = dailyPositions(history, window, now);
+export function comparePositions(history: Workspace["history"], window: ReleaseWindow, now: Date, owner?: string) {
+  const { series, conflicts } = dailyPositions(history, window, now, owner);
   const rows = [...series.values()].flatMap((dates) => {
     const points = [...dates.values()].sort((a, b) => a.checkedAt.localeCompare(b.checkedAt));
     const last = points.at(-1);
     if (!last) return [];
-    const before = latestSide(points.filter((s) => s.checkedAt.slice(0, 10) < window.release));
+    const earlier = points.filter((s) => s.checkedAt.slice(0, 10) < window.release);
+    const before = latestSide(earlier);
     const later = points.filter((s) => s.checkedAt.slice(0, 10) > window.release);
     const previousAfter = latestSide(later.slice(-2, -1));
     const after = latestSide(later);
@@ -119,6 +126,7 @@ export function comparePositions(history: Workspace["history"], window: ReleaseW
     return [{
       term: last.term, country: last.country, before, previousAfter, after, change,
       status: status(before, after), recheck: recheck(before, previousAfter, after),
+      competition: owner ? compareLineups(owner, earlier.at(-1)?.lineup, later.at(-2)?.lineup, later.at(-1)?.lineup) : null,
     }];
   }).sort((a, b) =>
     order.indexOf(a.status) - order.indexOf(b.status) ||
@@ -141,7 +149,7 @@ export function positionPage(
   return {
     ...window, allStorefrontConflicts: conflicts, country: country ?? null, counts, total: matching.length, offset,
     ...(query.term ? { term: query.term, exact: query.exact ?? false } : {}),
-    topTen: topTenSummary(matching), rechecks: recheckSummary(matching),
+    topTen: topTenSummary(matching), rechecks: recheckSummary(matching), competition: competitionSummary(matching),
     ...(recentSearch !== undefined ? { recentSearch: recentSearch && marketEvidence(recentSearch, matching) } : {}),
     rows: matching.slice(offset, offset + limit),
   };
