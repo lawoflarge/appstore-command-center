@@ -113,3 +113,39 @@ test("incomplete Search detail never creates a zero or an inferred page count", 
   expect(second.textContent).toContain("Search page breakdown unavailable");
   expect(queryByText(/Results list/)).toBeNull();
 });
+
+test("partial weeks show reconciled sources without naming a referring website or app", () => {
+  const app = example("Overlap");
+  Object.assign(app.funnel.comparison!, {
+    matched: {
+      days: 2, prior: 6, current: 4, search: { downloads: { prior: 1, current: 1 } },
+      otherSources: {
+        browse: { prior: 1, current: 0 }, app: { prior: 4, current: 0 },
+        web: { prior: 0, current: 2 }, other: { prior: 0, current: 1 },
+      },
+    },
+  });
+  const { getByText, getByRole } = render(<WeeklyCoverage entries={[["12", app]]} />);
+  getByText(/1 app has complete traffic/).click();
+  const group = getByRole("group", { name: /shared weekdays for Overlap/i });
+  expect(group.textContent).toContain("Browse 1 → 0");
+  expect(group.textContent).toContain("App referrals 4 → 0");
+  expect(group.textContent).toContain("Web referrals 0 → 2");
+  expect(group.textContent).toContain("Other sources 0 → 1");
+  expect(group.textContent).not.toContain("TikTok");
+});
+
+test("older or inconsistent channel data cannot imply a referral count", () => {
+  const app = example("Broken");
+  const pair = { prior: 0, current: 0 };
+  Object.assign(app.funnel.comparison!, {
+    matched: {
+      days: 2, prior: 6, current: 4, search: { downloads: { prior: 1, current: 1 } },
+      otherSources: { browse: pair, app: pair, web: pair, other: pair },
+    },
+  });
+  const { getByText, queryByText } = render(<WeeklyCoverage entries={[["12", app]]} />);
+  getByText(/1 app has complete traffic/).click();
+  expect(getByText("Search first downloads 1 → 1")).toBeTruthy();
+  expect(queryByText(/Web referrals/)).toBeNull();
+});

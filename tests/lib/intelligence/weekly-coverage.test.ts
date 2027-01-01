@@ -69,6 +69,10 @@ test("one complete week uses only the days present in the other", () => {
   for (const r of rows.slice(7)) r.downloadsProcessed = r.day;
   expect(inspect(rows).comparison?.matched).toEqual({
     days: 5, prior: 6, current: 0,
+    otherSources: {
+      browse: { prior: 0, current: 0 }, app: { prior: 0, current: 0 },
+      web: { prior: 0, current: 0 }, other: { prior: 0, current: 0 },
+    },
     search: { impressions: { prior: 175, current: 60 }, downloads: { prior: 6, current: 0 } },
   });
   for (const r of rows.slice(0, 7)) {
@@ -107,6 +111,10 @@ test("Search uses the exact matched dates and shows page shifts even with equal 
   const funnel = inspect(rows.reverse());
   expect(funnel.comparison?.matched).toEqual({
     days: 2, prior: 7, current: 3,
+    otherSources: {
+      browse: { prior: 4, current: 0 }, app: { prior: 0, current: 0 },
+      web: { prior: 0, current: 0 }, other: { prior: 0, current: 0 },
+    },
     search: {
       impressions: { prior: 70, current: 12 }, downloads: { prior: 3, current: 3 },
       pages: {
@@ -244,6 +252,7 @@ test("coverage is preserved across snapshots without extra per-app reads", async
   const partial = inspect(paired());
   const legacy = inspect(paired());
   delete legacy.comparison!.matched!.search;
+  delete legacy.comparison!.matched!.otherSources;
   let reads = 0;
   const result = await readInsights({
     readJson: async <T>() => {
@@ -281,4 +290,39 @@ test("a confirmed zero Discovery day retains a complete Search decline", () => {
   expect(inspect(rows).comparison).toBeUndefined();
   rows[13] = { ...last, discoveryProcessed: addDays(day, 1) };
   expect(inspect(rows).comparison).toBeUndefined();
+});
+
+test("reconciles all first-download sources on exactly the shared weekdays", () => {
+  const rows = paired();
+  rows[0].downloads = 6;
+  rows[0].bySource = { "App referrer": 4, "App Store browse": 1, Unavailable: 1 };
+  rows[1].bySource = { "Institutional purchase": 1 };
+  rows[7].bySource = {};
+  rows[8].bySource = { "App Store search": 1, "Web referrer": 2 };
+  rows[12].downloads = 100;
+  rows[12].bySource = { "App referrer": 100 };
+  delete rows[0].trafficBySource;
+  const c = inspect(rows.reverse()).comparison;
+  expect(c?.downloads).toBe(103);
+  expect(c?.matched).toEqual({
+    days: 2, prior: 7, current: 3, search: { downloads: { prior: 0, current: 1 } },
+    otherSources: {
+      browse: { prior: 1, current: 0 }, app: { prior: 4, current: 0 },
+      web: { prior: 0, current: 2 }, other: { prior: 2, current: 0 },
+    },
+  });
+});
+
+test("incomplete and legacy sources do not shrink the matched cohort", () => {
+  const cases: (Record<string, number> | undefined)[] = [undefined, {}, { "Web referrer": 3 }, { Unexpected: 2 }];
+  for (const bySource of cases) {
+    const rows = paired();
+    rows[0].bySource = bySource;
+    const matched = inspect(rows).comparison?.matched;
+    expect(matched).toMatchObject({ days: 2, prior: 3, current: 3 });
+    expect(matched?.otherSources).toBeUndefined();
+  }
+  const legacy = paired();
+  delete legacy[0].downloadsProcessed;
+  expect(inspect(legacy).comparison?.matched?.otherSources).toBeUndefined();
 });

@@ -26,6 +26,7 @@ function weekdayPair(prior: FunnelDay, current: FunnelDay): WeekdayPair {
 
 type MatchedDownloads = Counts & {
   days: number;
+  otherSources?: { browse: Counts; app: Counts; web: Counts; other: Counts };
   search?: {
     impressions?: Counts;
     downloads?: Counts;
@@ -132,7 +133,14 @@ function matchedDownloads(prior: FunnelDay[], current: FunnelDay[]): MatchedDown
   if (!first || !last) return matched;
   // Each reconciled source and page count is bounded by the safe total above.
   matched.search ??= {};
-  matched.search.downloads = { prior: first.get("App Store search") ?? 0, current: last.get("App Store search") ?? 0 };
+  const channel = (name: string) => ({ prior: first.get(name) ?? 0, current: last.get(name) ?? 0 });
+  const other = (sources: Map<string, number>) =>
+    (sources.get("Institutional purchase") ?? 0) + (sources.get("Unavailable") ?? 0);
+  matched.search.downloads = channel("App Store search");
+  matched.otherSources = {
+    browse: channel("App Store browse"), app: channel("App referrer"), web: channel("Web referrer"),
+    other: { prior: other(first), current: other(last) },
+  };
   const pages = dated.map(reconciledSearchPages);
   if (pages.every(p => p !== undefined)) matched.search.pages = {
     list: counts(pages.map(p => p.list)), product: counts(pages.map(p => p.product)), other: counts(pages.map(p => p.other)),

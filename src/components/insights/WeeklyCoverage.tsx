@@ -2,7 +2,7 @@ import Link from "next/link";
 import { marketsHref } from "@/lib/keyword-lab/market-period";
 import { addDays } from "@/lib/dates";
 import type { AppInsight } from "@/lib/intelligence/engine";
-import { weeklyCoverage } from "@/lib/intelligence/funnel";
+import { weeklyCoverage, type DownloadWindow } from "@/lib/intelligence/funnel";
 
 type Entry = [string, AppInsight];
 
@@ -17,6 +17,19 @@ function observed(count: number, days: number) {
 
 function counts(pair: { prior: number; current: number }) {
   return `${pair.prior.toLocaleString("en-US")} → ${pair.current.toLocaleString("en-US")}`;
+}
+
+// An older or inconsistent snapshot can still show its original Search detail.
+function verifiedSources(matched: DownloadWindow["matched"]) {
+  const sources = matched?.otherSources;
+  const search = matched?.search?.downloads;
+  if (!matched || !sources || !search) return;
+  for (const side of ["prior", "current"] as const) {
+    const values = [search, sources.browse, sources.app, sources.web, sources.other].map(row => row?.[side]);
+    if (values.some(n => !Number.isSafeInteger(n) || n < 0) ||
+        !Number.isSafeInteger(matched[side]) || values.reduce((n, value) => n + value, 0) !== matched[side]) return;
+  }
+  return sources;
 }
 
 export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
@@ -35,6 +48,7 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
             Traffic compares the prior week with the latest week, sorted by change in Search impressions.
             Page views include all page types. First downloads cover reported dates only. Missing dates can change the totals.
             Shared weekdays compare only dates Apple reported in both weeks. The Search markets link covers full weeks.
+            App and web referrals show the channel only. They don’t identify the referring app or website.
           </p>
           <ul className="divide-y divide-[var(--chart-grid)]">
             {partial.map(([id, app]) => {
@@ -44,6 +58,7 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
               const matched = c.matched;
               const sameDays = matched?.search;
               const pages = sameDays?.pages;
+              const sources = verifiedSources(matched);
               return (
                 <li key={id} className="grid gap-1 py-3 md:grid-cols-3 md:gap-4">
                   <div className="min-w-0 break-words">
@@ -84,6 +99,15 @@ export function WeeklyCoverage({ entries }: { entries: Entry[] }) {
                             <p>Results list {counts(pages.list)} · Product page {counts(pages.product)}
                               {pages.other.prior || pages.other.current ? ` · Other ${counts(pages.other)}` : ""}</p>
                           ) : <p>Search page breakdown unavailable</p>)}
+                          {sources && (
+                            <div className="flex flex-wrap gap-x-4">
+                              <p>Browse {counts(sources.browse)}</p>
+                              <p>App referrals {counts(sources.app)}</p>
+                              <p>Web referrals {counts(sources.web)}</p>
+                              {(sources.other.prior > 0 || sources.other.current > 0) &&
+                                <p>Other sources {counts(sources.other)}</p>}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
