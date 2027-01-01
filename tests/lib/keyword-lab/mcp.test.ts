@@ -18,6 +18,7 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
       "audit",
       "compare_release",
       "discover",
+      "google_search",
       "markets",
       "optimize",
       "optimize_locales",
@@ -36,6 +37,11 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     expect(result.structuredContent).toMatchObject({ markets: [{ code: "DE", territory: "DEU" }] });
     const invalid = await client.callTool({ name: "markets", arguments: { country: "ZZ" } });
     expect(invalid.isError).toBe(true);
+    expect(tools.find(t => t.name === "google_search")?.description).toMatch(/Search Console.*subset/i);
+    for (const args of [{appId: "1", write: true}, {appId: "1", path: "/en/apps/test"}, {appId: "../other"}]) {
+      const bad = await client.callTool({ name: "google_search", arguments: args });
+      expect(bad.isError).toBe(true);
+    }
     const positions = { appId: "123", version: "1.0", days: 7 };
     expect(tools.find((t) => t.name === "release_positions")?.inputSchema.properties).toMatchObject({
       term: { type: "string" }, exact: { type: "boolean", default: false }, betweenReleases: { type: "boolean" },
