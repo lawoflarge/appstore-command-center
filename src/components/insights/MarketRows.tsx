@@ -25,7 +25,8 @@ function matches(row: Row, pattern: string) {
 
 function change(row: Row, sort: string) {
   if (sort === "volume") return -row.impressions[1];
-  const values = sort === "impressions" ? row.impressions : sort === "views" ? row.views : row.downloads;
+  const values = sort === "list" || sort === "product" ? row.pages?.[sort]
+    : sort === "impressions" ? row.impressions : sort === "views" ? row.views : row.downloads;
   if (!values) return 0;
   return sort === "gains" ? values[0] - values[1] : values[1] - values[0];
 }
@@ -41,10 +42,12 @@ export function MarketRows({ apps }: { apps: App[] }) {
   const selectedApp = apps.find(a => a.id === app);
   const selected = selectedApp?.id ?? "";
   const market = countries.includes(country) ? country : "";
-  const needDownloads = sort === "downloads" || sort === "gains" || (pattern !== "" && pattern !== "reach-views");
+  const needPages = sort === "list" || sort === "product";
+  const needDownloads = needPages || sort === "downloads" || sort === "gains" || (pattern !== "" && pattern !== "reach-views");
   const rows = apps.flatMap(a => {
     if ((selected && a.id !== selected) || (needDownloads && !a.downloadsComplete)) return [];
-    return a.rows.filter(row => (!market || market === row.country) && (!needDownloads || row.downloads) && matches(row, pattern))
+    return a.rows.filter(row => (!market || market === row.country) && (!needDownloads || row.downloads) &&
+      (!needPages || row.pages) && matches(row, pattern))
       .map(row => ({ ...row, name: a.name, id: a.id, downloads: a.downloadsComplete ? row.downloads : undefined }));
   });
   const matchingApps = new Set(rows.map(row => row.id)).size;
@@ -83,10 +86,20 @@ export function MarketRows({ apps }: { apps: App[] }) {
             <option value="volume">Most impressions</option>
             <option value="downloads">Largest download drops</option>
             <option value="gains">Largest download gains</option>
+            <option value="list">Results list drops</option>
+            <option value="product">Product page drops</option>
           </select>
         </label>
       </div>
       {sort === "volume" && <p className="mb-1 text-[var(--ink-2)]">Sorted by Search impressions in the latest week.</p>}
+      {needPages && (
+        <p className="mb-1 text-[var(--ink-2)]">
+          First downloads from the {sort === "list" ? "results list" : "product page"}, largest drop first.
+          {rows[0] && change(rows[0], sort) < 0 && (sort === "list"
+            ? " Check rankings and impressions before testing the first screenshot."
+            : " Check product page views before testing the gallery.")}
+        </p>
+      )}
       {pattern === "no-downloads" && (
         <p className="mb-1 text-[var(--ink-2)]">
           Shows countries with Search impressions and zero first downloads from Search in the latest week.
@@ -95,7 +108,10 @@ export function MarketRows({ apps }: { apps: App[] }) {
       <p aria-live="polite" className="text-xs text-[var(--ink-2)]">
         {rows.length ? `Showing ${Math.min(limit, rows.length)} of ${rows.length}` : "No matching rows"}
         {matchingApps > 0 && ` across ${matchingApps} ${matchingApps === 1 ? "app" : "apps"}`}
-        {needDownloads && (selectedApp?.downloadsComplete === false
+        {needPages && (selectedApp && !selectedApp.rows.some(r => r.pages)
+          ? " · Page types unavailable for this app"
+          : " · Only apps with 14 days of download page types")}
+        {!needPages && needDownloads && (selectedApp?.downloadsComplete === false
           ? " · This app has incomplete Search download data by country"
           : " · Only apps with complete download breakdowns by country")}
       </p>
@@ -110,11 +126,25 @@ export function MarketRows({ apps }: { apps: App[] }) {
                     aria-label={`Rankings for ${row.name} in ${region(row.country)}`}>Rankings →</a>}
               </div>
             </div>
-            <dl className="grid gap-2 sm:grid-cols-3">
-              <Metric title="Impressions" pair={row.impressions} />
-              <Metric title="Product page views" pair={row.views} />
-              <Metric title="First downloads" pair={row.downloads} />
-            </dl>
+            <div className="min-w-0">
+              <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <Metric title="Impressions" pair={row.impressions} />
+                <Metric title="Product page views" pair={row.views} />
+                <Metric title="First downloads" pair={row.downloads} />
+              </dl>
+              {row.pages && (
+                <>
+                  <p aria-hidden="true" className="mt-2 border-t border-dashed border-[var(--chart-grid)] pt-2 text-xs font-medium">
+                    First downloads by page type
+                  </p>
+                  <dl aria-label="First downloads by page type" className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <Metric title="Results list" pair={row.pages.list} />
+                    <Metric title="Product page" pair={row.pages.product} />
+                    <Metric title="Other" pair={row.pages.other} />
+                  </dl>
+                </>
+              )}
+            </div>
           </li>
         ))}
       </ul>

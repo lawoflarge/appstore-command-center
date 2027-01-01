@@ -16,6 +16,7 @@ const breakdown = z.object({
     impressions: pair,
     views: pair,
     downloads: pair.optional(),
+    pages: z.object({ list: pair, product: pair, other: pair }).optional().catch(undefined),
   })).max(26 * 26),
 }).refine(group =>
   group.rows.every(row => group.downloadsComplete === Boolean(row.downloads)) &&
@@ -28,7 +29,16 @@ export function SearchMarkets({ insights }: { insights: Insights }) {
   const apps = entries.flatMap(([id, { name, searchMarkets }]) => {
     if (searchMarkets?.through !== through) return [];
     const result = breakdown.safeParse(searchMarkets);
-    return result.success ? [{ id, name, ...result.data }] : [];
+    if (!result.success) return [];
+    const group = result.data;
+    // Page types are all-or-nothing for the app. A bad split should
+    // never hide a valid country total or create a synthetic zero.
+    const reconciled = group.downloadsComplete && group.rows.every(({ pages, downloads }) =>
+      pages && downloads?.every((count, i) => pages.list[i] + pages.product[i] + pages.other[i] === count));
+    if (!reconciled) {
+      for (const row of group.rows) delete row.pages;
+    }
+    return [{ id, name, ...group }];
   });
   if (!apps.length) return null;
   const complete = apps.filter(a => a.downloadsComplete).length;

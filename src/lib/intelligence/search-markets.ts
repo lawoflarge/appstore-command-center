@@ -1,6 +1,6 @@
 import { isCalendarDay } from "@/lib/countFrom";
 import { addDays, dayRange } from "@/lib/dates";
-import { reportedSearchDownloads, reportedSearchMarkets } from "@/lib/sources/analytics";
+import { reportedSearchDownloadPagesByCountry, reportedSearchDownloads, reportedSearchMarkets } from "@/lib/sources/analytics";
 import type { AnalyticsDay } from "@/lib/store/paths";
 import { funnelThrough, reportedDiscovery, reportedDownloads } from "./funnel";
 
@@ -12,6 +12,7 @@ export interface SearchMarkets {
     impressions: [number, number];
     views: [number, number];
     downloads?: [number, number];
+    pages?: { list: [number, number]; product: [number, number]; other: [number, number] };
   }[];
 }
 
@@ -48,10 +49,21 @@ export function compareSearchMarkets(rows: AnalyticsDay[], snapshot: string): Se
     [0, 1].every(i => Number.isSafeInteger(markets.reduce((n, r) => n + r[key][i], 0)));
   if (!safe("impressions") || !safe("views")) return;
   const downloadsComplete = firsts.length === 14 && safe("downloads");
+  const splits = downloadsComplete ? days.map(reportedSearchDownloadPagesByCountry) : [];
+  const pages = splits.length === 14 && splits.every(d => d !== undefined) ? splits : undefined;
   return {
     through, downloadsComplete,
     rows: markets.filter(r => r.impressions.some(Boolean) || r.views.some(Boolean) ||
       (downloadsComplete && r.downloads.some(Boolean)))
-      .map(({ downloads, ...traffic }) => downloadsComplete ? { ...traffic, downloads } : traffic),
+      .map(({ downloads, ...traffic }) => {
+        if (!downloadsComplete) return traffic;
+        if (!pages) return { ...traffic, downloads };
+        const counts = pages.map(d => d[traffic.country]);
+        return { ...traffic, downloads, pages: {
+          list: pair(counts.map(d => d?.list ?? 0)),
+          product: pair(counts.map(d => d?.product ?? 0)),
+          other: pair(counts.map(d => d?.other ?? 0)),
+        } };
+      }),
   };
 }

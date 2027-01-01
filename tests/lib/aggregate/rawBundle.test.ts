@@ -31,7 +31,7 @@ test("the default dashboard includes the first tracked month and sends only char
   expect(raw.ratings["1"]).toEqual([{ day: "2026-03-16", avg: 4, count: 5 }]);
 });
 
-test("chart payloads omit only the two Search country maps and preserve the shared Insights snapshot", async () => {
+test("chart payloads omit the Search country maps and preserve the shared Insights snapshot", async () => {
   const day = {
     day: "2026-03-16", impressions: 9, pageViews: 4, downloads: 2,
     sessions: 1, activeDevices: 1, deletions: 0, crashes: 0,
@@ -42,8 +42,8 @@ test("chart payloads omit only the two Search country maps and preserve the shar
   const pending = { day: "2026-03-17", downloads: 0, downloadsPending: true };
   const stored = [
     { ...day, searchDiscoveryByCountry: { US: { impressions: 9, pageViews: 4, productViews: 3 } },
-      searchDownloadsByCountry: { US: 2 } },
-    { ...pending, searchDiscoveryByCountry: null, searchDownloadsByCountry: null },
+      searchDownloadsByCountry: { US: 2 }, searchDownloadPagesByCountry: { US: day.searchDownloadPages } },
+    { ...pending, searchDiscoveryByCountry: null, searchDownloadsByCountry: null, searchDownloadPagesByCountry: null },
   ];
   const original = structuredClone(stored);
   const store = makeStore({
