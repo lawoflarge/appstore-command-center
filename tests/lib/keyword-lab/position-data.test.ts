@@ -130,3 +130,74 @@ test("archived, external, ambiguous and unpublished releases never load rank fil
   expect(db.readJson.mock.calls.some(([p]) => /IOS-|keywords\//.test(p))).toBe(false);
   expect(db.writeJson).not.toHaveBeenCalled();
 });
+
+const prior = { ...published, version: "1.5", baseline: "", release: "2026-03-19" };
+const successor = { ...published, version: "2.1", baseline: "2.0", release: "2026-03-27" };
+
+test("selects again inside both release boundaries, excluding all three launch days", async () => {
+  const files = requests([successor, prior, published]);
+  const march = files.get(keywordsPath(appId, "2026-03")) as unknown[];
+  march.push(
+    instant("cut", "2026-03-19T23:12:00.000Z", 50),
+    instant("cut", "2026-03-25T10:12:00.000Z", 8),
+    instant("cut", "2026-03-26T23:12:00.000Z", 6),
+    instant("cut", "2026-03-27T00:00:00.000Z", 7),
+  );
+  for (const days of [7, 28] as const) {
+    const report = await run("releasePositions", { ...input, days, betweenReleases: true });
+    expect(report).toMatchObject({
+      days, from: "2026-03-20", through: "2026-03-26", overlap: true, open: false,
+      boundaries: { baseline: "2026-03-19", next: "2026-03-27", sameDay: false },
+      rows: [
+        { term: "cut", before: { rank: 10, observedDays: 1 }, after: { rank: 6, observedDays: 2 }, change: 4 },
+        { term: "sheet", before: { rank: 20 }, after: null, status: "missingAfter" },
+      ],
+    });
+  }
+  expect(db.writeJson).not.toHaveBeenCalled();
+});
+
+test("bounds stay within the requested days and ignore future dates and unshipped plans", async () => {
+  requests([
+    { ...prior, release: "2026-02-08" }, published,
+    { ...successor, status: "WAITING_FOR_REVIEW", release: null },
+    { ...successor, version: "2.2", release: "2026-04-06" },
+  ]);
+  const report = await run("releasePositions", { ...input, betweenReleases: true });
+  expect(report).toMatchObject({
+    from: "2026-03-17", through: "2026-03-31", overlap: false, boundaries: { baseline: "2026-02-08", next: null },
+  });
+  const calendar = await run("releasePositions", { ...input, betweenReleases: false });
+  expect(report.rows).toEqual(calendar.rows);
+  expect(calendar).not.toHaveProperty("boundaries");
+});
+
+test("missing or ambiguous baselines cannot produce a before reading", async () => {
+  for (const rows of [[], [prior, prior], [prior, { ...prior, version: "1.6" }],
+    [prior, { ...prior, version: "1.6", release: "2026-03-21" }]]) {
+    requests([...rows, published]);
+    const report = await run("releasePositions", { ...input, betweenReleases: true });
+    expect(report.boundaries?.baseline).toBeNull();
+    expect(report.from).toBe(published.release);
+    expect(report.rows.length).toBeGreaterThan(0);
+    expect(report.rows.every(p => p.status === "missingBefore")).toBe(true);
+  }
+});
+
+test("versions that ship on the same UTC day or consecutive days do not borrow adjacent observations", async () => {
+  for (const sameDay of [true, false]) {
+    requests([
+      { ...prior, release: "2026-03-23" }, published,
+      { ...successor, release: sameDay ? published.release : "2026-03-25" },
+    ]);
+    const result = await run("releasePositions", { ...input, betweenReleases: true });
+    expect(result).toMatchObject({ from: published.release, through: published.release, boundaries: { sameDay }, rows: [] });
+  }
+});
+
+test("a same-day collision is already closed on launch day", async () => {
+  requests([prior, published, { ...successor, release: published.release }]);
+  vi.setSystemTime(new Date("2026-03-24T11:00:00Z"));
+  const result = await run("releasePositions", { ...input, betweenReleases: true });
+  expect(result).toMatchObject({ open: false, boundaries: { sameDay: true }, rows: [] });
+});
