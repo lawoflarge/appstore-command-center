@@ -557,3 +557,81 @@ test("portfolio report links target the visible app and leave the current draft 
   expect(outcomes.getAttribute("href")).toBe("/keyword-lab?appId=42&view=outcomes");
   expect(screen.queryByRole("link", { name: /Private/ })).toBeNull();
 });
+
+test("portfolio source comparison keeps the two date ranges, missing cells and destinations distinct", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => csv.mockRestore());
+  const mock = vi.fn(async () => Response.json({ data: {
+    apps: 1, visibleIds: ["42"],
+    apple: { checkedApps: 1, eligibleWeeks: 4, downloadWeeks: 1, viewWeeks: 3, namedDownloads: 1, namedViews: 0, viewTies: 0, downloadTies: 0,
+      from: "2026-03-02", through: "2026-03-29", firstCheck: "2026-04-04T10:00:00Z", lastCheck: "2026-04-04T11:00:00Z",
+      disclosures: [{ appId: "42", from: "2026-03-02", source: "chatGPT", label: "ChatGPT app", downloads: 5, views: null,
+        weekly: [{ week: "2026-03-02", downloads: 5, views: null }, { week: "2026-03-09", downloads: null, views: null }] }],
+    },
+    google: { appsWithPages: 1, from: "2026-03-05", through: "2026-04-01", property: "lawoflarge.app",
+      exportedAt: "2026-04-04T13:00:00Z",
+      pages: [{ appId: "42", path: "/en/apps/example", web: { clicks: 0, impressions: 9, position: 7 }, ai: null, queries: 3 }],
+    },
+  } }));
+  vi.stubGlobal("fetch", mock);
+  render(<Portfolio apps={[app]} busy={false} selectApp={() => {}} />);
+  expect(mock).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Compare referral sources" }));
+  expect(await screen.findByText("ChatGPT app")).toBeTruthy();
+  fireEvent.click(screen.getByText("Weekly counts"));
+  expect(screen.getByText(/Week of 2026-03-02 · First downloads 5 · Views —/)).toBeTruthy();
+  expect(screen.getByText(/1 of 4 app weeks for first downloads/)).toBeTruthy();
+  expect(screen.getByText(/Tracked sources appeared in 1 app week for downloads and 0 app weeks for page views/)).toBeTruthy();
+  expect(screen.getByText(/2026-03-02 to 2026-03-29/)).toBeTruthy();
+  expect(screen.getByText(/2026-03-05 to 2026-04-01/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Workshop weekly referrals" }).getAttribute("href"))
+    .toBe("/app/42?referrals=1#weekly-referrals");
+  expect(screen.getByRole("link", { name: "/en/apps/example" }).getAttribute("href"))
+    .toBe("/keyword-lab?appId=42&view=google");
+  fireEvent.click(screen.getByRole("button", { name: "Export source evidence" }));
+  const [, [header, apple, nextWeek, google]] = csv.mock.calls[0];
+  expect(apple[header.indexOf("Through")]).toBe("2026-03-08");
+  expect(nextWeek[header.indexOf("From")]).toBe("2026-03-09");
+  expect(nextWeek[header.indexOf("Disclosed first downloads")]).toBeNull();
+  expect(apple[header.indexOf("Disclosed first downloads")]).toBe(5);
+  expect(apple[header.indexOf("Disclosed Apple page views")]).toBeNull();
+  expect(google[header.indexOf("Disclosed first downloads")]).toBeNull();
+  expect(google[header.indexOf("Web clicks")]).toBe(0);
+  expect(google[header.indexOf("AI clicks")]).toBeNull();
+  expect(mock).toHaveBeenCalledTimes(1);
+});
+
+test("checking portfolio sources can be retried after an unavailable snapshot", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ error: "Try again later" }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ data: { apps: 1, visibleIds: ["42"], apple: null, google: null } }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<Portfolio apps={[app]} busy={false} selectApp={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare referral sources" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry source comparison" }));
+  expect(await screen.findByText(/No eligible Apple referral snapshot/)).toBeTruthy();
+  expect(screen.getByText(/No eligible Google snapshot/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Export source evidence" })).toBeNull();
+});
+
+test("portfolio never describes missing files as a measured absence of referral names", async () => {
+  const apple = {
+    from: "2026-03-02", through: "2026-03-29", firstCheck: "2026-04-04T10:00:00Z", lastCheck: "2026-04-04T11:00:00Z",
+    checkedApps: 1, eligibleWeeks: 4, downloadWeeks: 0, viewWeeks: 0, downloadTies: 1, viewTies: 0, disclosures: [],
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ data: { apps: 1, visibleIds: ["42"], apple, google: null } }));
+  render(<Portfolio apps={[app]} busy={false} selectApp={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare referral sources" }));
+  expect(await screen.findByText("No weekly reports were verified for these dates.")).toBeTruthy();
+  expect(screen.queryByText(/Apple disclosed no/)).toBeNull();
+});
+
+test("portfolio rejects stale source totals when an app with no rows is replaced", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ data: {
+    apps: 2, visibleIds: ["42", "43"], apple: null, google: null,
+  } }));
+  render(<Portfolio apps={[app, { ...app, id: "44", name: "Replacement" }]} busy={false} selectApp={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare referral sources" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Your portfolio changed");
+  expect(screen.queryByText(/No eligible Apple/)).toBeNull();
+});

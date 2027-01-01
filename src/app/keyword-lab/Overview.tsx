@@ -6,6 +6,7 @@ import { localePlan } from "@/lib/keyword-lab/locales";
 import { addDays } from "@/lib/dates";
 import { exportCSV, language, Limit, market, num } from "./common";
 import s from "./lab.module.css";
+import SourceCoverage from "./SourceCoverage";
 
 type MarketsProps = {
   busy: boolean;
@@ -410,6 +411,7 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
           Export CSV
         </button>
       </div>
+      <SourceCoverage apps={apps} />
       <p className={s.muted}>
         {complete
           ? "Each app compares two consecutive weeks with complete Search impressions and first downloads. The end date can move back up to seven days while reports arrive."
