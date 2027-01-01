@@ -11,7 +11,13 @@ export const result = z.object({
   currentVersionReleaseDate: z.string().optional(),
   formattedPrice: z.string().optional(),
 });
-export const catalog = z.object({ resultCount: z.number().int(), results: z.array(result).max(200) });
+// A duplicated app can push the target down or even replace it in a capped list.
+export function validOrder({ results, resultCount }: { results: { trackId: number }[]; resultCount?: number }) {
+  return (resultCount === undefined || resultCount === results.length) &&
+    new Set(results.map(r => r.trackId)).size === results.length;
+}
+
+export const catalog = z.object({ resultCount: z.number().int(), results: z.array(result).max(200) }).refine(validOrder);
 export type Catalog = z.infer<typeof catalog> & { checkedAt: string };
 
 export function summarize(hit: Catalog, id: string, country: string, term: string): Sample {

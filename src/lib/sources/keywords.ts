@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { berlinDay } from "@/lib/dates";
-import { catalog, result, summarize } from "@/lib/keyword-lab/catalog";
+import { catalog, result, summarize, validOrder } from "@/lib/keyword-lab/catalog";
 import type { KeywordRank } from "@/lib/store/paths";
 
 // Ranks require a complete ordered list of IDs, even when title or rating
@@ -8,9 +8,7 @@ import type { KeywordRank } from "@/lib/store/paths";
 const positions = z.object({
   resultCount: z.number().int().optional(),
   results: z.array(result.pick({ trackId: true })).max(200),
-}).refine(({ results, resultCount }) =>
-  (resultCount === undefined || resultCount === results.length) &&
-  new Set(results.map(r => r.trackId)).size === results.length);
+}).refine(validOrder);
 
 export async function collectKeywordRanks(
   appId: string, watch: { term: string; country: string }[],
