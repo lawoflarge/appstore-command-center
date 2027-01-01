@@ -59,20 +59,35 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   const first = sourceTotals(initial), last = sourceTotals(current);
   const shifts = first && last ? channels.map(([name, label]) => {
     const start = first.get(name) ?? 0, end = last.get(name) ?? 0;
-    return { label, start, end, loss: start - end };
+    return { name, label, start, end, loss: start - end };
   }).filter(r => r.loss).sort((a, b) => b.loss - a.loss) : [];
   if (shifts.length) text.push("Observed first downloads by source · " + shifts.map(
     r => `${r.label} ${format(r.start)} → ${format(r.end)}`,
   ).join(" · ") + ".");
   const total = (values: number[]) => values.reduce((n, v) => n + v, 0);
   const pair = (values: number[]) => [total(values.slice(0, 7)), total(values.slice(7))];
+  // Removing the largest paired loss leaves the smallest decline among all
+  // six-day comparisons. Only the overall alert has a two-download floor.
+  function onePairLoss(label: string, values: number[], margin = 0) {
+    const [from, to] = pair(values);
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from <= to + margin) return;
+    const losses = initial.map((_, i) => values[i] - values[i + 7]);
+    const i = losses.indexOf(Math.max(...losses));
+    const before = from - values[i], after = to - values[i + 7];
+    if (before <= after + margin)
+      return `${label} on ${initial[i].day} and ${current[i].day} · ${format(values[i])} → ${format(values[i + 7])} · other six weekdays ${format(before)} → ${format(after)}.`;
+  }
   const traffic = days.map(reportedTraffic);
   let lostReach = false;
+  let reachNote: string | undefined;
   if (traffic.every(t => t !== undefined)) {
-    const [a, b] = pair(traffic.map(t => t["App Store search"]?.impressions ?? 0));
+    const impressions = traffic.map(t => t["App Store search"]?.impressions ?? 0);
+    const [a, b] = pair(impressions);
     if (a !== b && saved.leak !== "search_visibility")
       text.push(`Search impressions ${format(a)} → ${format(b)}.`);
     lostReach = 4 * (b + 1) <= 3 * a;
+    if (lostReach && days.every(r => r.discoveryProcessed))
+      reachNote = onePairLoss("Search impressions", impressions);
     // Search first downloads include installs from results without a page view.
     // Use this event ratio only with complete Search splits for both weeks.
     if (prior.search && now.search && a > 0 && b > 0 &&
@@ -97,6 +112,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   const lead = leaders.length === 1 ? leaders[0].label : undefined;
   const searchChanged = shifts.some(s => s.label === "Search");
   let listLoss = false;
+  let pageNote: string | undefined;
   // First downloads can move between surfaces while the Search total stays flat.
   let pageShift = false;
   if (days.every(row => row.downloadsProcessed) && pages.every(p => p !== undefined)) {
@@ -105,6 +121,12 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     const [e, f] = pair(pages.map(p => p.other));
     pageShift = a !== b || c !== d || e !== f;
     listLoss = a - b > Math.max(0, c - d, e - f);
+    if (listLoss)
+      pageNote = onePairLoss("Search results list first downloads", pages.map(p => p.list));
+    else if (c - d > Math.max(0, a - b, e - f))
+      pageNote = onePairLoss("Search product page first downloads", pages.map(p => p.product));
+    else if (e - f > Math.max(0, a - b, c - d))
+      pageNote = onePairLoss("Search first downloads from other pages", pages.map(p => p.other));
     if (pageShift) text.push(`Search first downloads · Results list ${format(a)} → ${format(b)} · Product page ${format(c)} → ${format(d)}` +
       (e || f ? ` · Other ${format(e)} → ${format(f)}.` : "."));
   } else if (searchChanged) {
@@ -139,16 +161,28 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     nextCheck = { destination: "referrals", recommendation: "Check the last available referral week and look for changes in the referring apps or sites." };
   else if (lead === "Browse")
     nextCheck = { destination: "app", recommendation: "Review Browse traffic and featured placements before changing keywords." };
-  // Keep the full week and its source splits visible. If one date pair alone
-  // clears the two-download floor, investigate those dates before a creative test.
+  // The weekly alert can survive even if the source or page behind the
+  // recommendation no longer shows a loss. Check the overall decline first.
   if (saved.leak !== "search_downloads" && weekdayPairs?.length === 7 &&
       prior.downloads > now.downloads + 1 && days.every(r => r.downloadsProcessed)) {
-    const largest = weekdayPairs.reduce((a, b) => a.prior - a.current >= b.prior - b.current ? a : b);
-    const before = prior.downloads - largest.prior, after = now.downloads - largest.current;
-    if (before <= after + 1) {
-      text.push(`First downloads on ${addDays(largest.day, -7)} and ${largest.day} · ${format(largest.prior)} → ${format(largest.current)} · other six weekdays ${format(before)} → ${format(after)}.`);
+    const overall = onePairLoss("First downloads", days.map(r => r.downloads), 1);
+    let note = overall;
+    if (!note && nextCheck && leaders.length === 1) {
+      const visibility = nextCheck.metric === "impressions";
+      const source = visibility ? shifts.find(s => s.label === "Search") : leaders[0];
+      if (source) {
+        const label = nextCheck.destination === "referrals"
+          ? `First downloads from ${source.label.toLowerCase()}` : `${source.label} first downloads`;
+        note = onePairLoss(label, days.map(r => r.bySource[source.name] ?? 0));
+      }
+      if (!note && source?.label === "Search") note = visibility ? reachNote : pageNote;
+    }
+    if (note) {
+      text.push(note);
       nextCheck = { destination: nextCheck?.destination ?? "app", metric: nextCheck?.metric,
-        recommendation: "Check those two dates before changing the listing. The other six weekdays alone would not trigger this alert." };
+        recommendation: overall
+          ? "Check those two dates before changing the listing. The other six weekdays alone would not trigger this alert."
+          : "Check those two dates before changing the listing. The other six weekdays combined show no decline in this measure." };
     }
   }
   return { diagnosis: check, weekdayPairs, searchMarkets, text: text.join(" "), nextCheck };
