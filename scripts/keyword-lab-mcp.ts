@@ -1,6 +1,7 @@
 // Run from the repository root with Node's --env-file=.env.local --import tsx.
 // Only the SDK transport writes to stdout. Never forward Apple or GitHub errors.
 import { audit } from "@/lib/keyword-lab/audit";
+import { storefrontChanges } from "@/lib/keyword-lab/storefront-changes";
 import { positionPage } from "@/lib/keyword-lab/release-positions";
 import { releaseCheck } from "@/lib/keyword-lab/release-check";
 import { localePlan } from "@/lib/keyword-lab/locales";
@@ -21,7 +22,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "googleSearch" | "sourceCoverage";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "googleSearch" | "sourceCoverage" | "storefrontContext";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -306,6 +307,34 @@ server.registerTool(
         popularity ?? w.seeds.find((r) => r.country === app.country && fold(r.term) === fold(term))?.popularity;
       return { source, sample, popularity: observed ?? null, estimates: score(sample, listing, locale, observed) };
     }),
+);
+
+server.registerTool(
+  "storefront_context",
+  {
+    description: "Compare Search across owned apps in the same storefront and two full weeks. Views are product page views. Rows are ordered by change, lowest first. Other apps had activity on that measure. withoutLargest is their change after removing the strongest contributor in the same direction. opposite means the direction opposes the app and holds after any single other app is excluded. No market size, keyword attribution or causality. Filters never alter the comparison set. If focusCovered is false the selected app lacks complete reports.",
+    inputSchema: z.strictObject({
+      appId: actions.workspace.shape.appId.optional(),
+      country: country.optional(),
+      metric: z.enum(["impressions", "views", "downloads"]).default("downloads"),
+      oppositeOnly: z.boolean().default(false),
+      offset: z.int().min(0).max(1_000_000).default(0),
+    }),
+    annotations,
+  },
+  ({ appId, country, metric, oppositeOnly, offset }) => reply(async () => {
+    const report = await run("storefrontContext", {});
+    if (appId && !report.visibleIds.includes(appId)) throw new MissingListing("Select a visible portfolio app.");
+    const { covered, coveredIds, rows } = storefrontChanges(report, metric);
+    const selected = rows.filter(r => (!appId || r.appId === appId) &&
+      (!country || r.country === country) && (!oppositeOnly || r.opposite));
+    const page = selected.slice(offset, offset + 25);
+    return {
+      through: report.through, metric, covered, focusCovered: appId ? coveredIds.includes(appId) : null,
+      apps: report.visibleIds.length, total: selected.length,
+      nextOffset: offset + page.length < selected.length ? offset + page.length : null, rows: page,
+    };
+  }),
 );
 
 server.registerTool(

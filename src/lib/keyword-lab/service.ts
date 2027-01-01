@@ -28,6 +28,7 @@ import { appendProposal, proposals } from "./proposals";
 import { traffic } from "./traffic";
 import { googleSearch } from "./google-search";
 import { sourceCoverage } from "./source-coverage";
+import { storefrontContext } from "./storefront-context";
 import { importedPositions, priorPositions } from "./prior-positions";
 
 const snapshot = () => makeStore(ghBackendFromEnv(), { cacheReads: true });
@@ -282,12 +283,12 @@ export async function run<K extends Action>(action: K, input: Input<K>, write = 
 
 async function dispatch(action: Action, input: unknown, write: boolean) {
   if (action === "portfolio") return portfolio();
-  if (action === "sourceCoverage") {
-    actions.sourceCoverage.parse(input);
+  if (action === "sourceCoverage" || action === "storefrontContext") {
+    actions[action].parse(input);
     const db = snapshot();
     const { config, ids, cutoffs } = await catalog(db);
     const visible = new Map(ids.filter(id => !config.apps[id]?.hidden).map(id => [id, cutoffs[id] ?? ""]));
-    return sourceCoverage(db, visible);
+    return action === "sourceCoverage" ? sourceCoverage(db, visible) : storefrontContext(db, visible);
   }
   if (action === "discover") {
     const p = actions.discover.parse(input);

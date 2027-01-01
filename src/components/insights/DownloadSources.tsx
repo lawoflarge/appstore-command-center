@@ -5,7 +5,7 @@ import type { Insights } from "@/lib/intelligence/engine";
 import { funnelThrough, type DownloadWindow } from "@/lib/intelligence/funnel";
 import { weekdayImpact } from "@/lib/intelligence/weekday-impact";
 import { rollingMarketsHref } from "@/lib/keyword-lab/market-period";
-import { checkedRows } from "./SearchMarkets";
+import { checkedRows } from "@/lib/intelligence/market-rows";
 import { verifiedSources } from "./WeeklyCoverage";
 
 type Pair = { prior: number; current: number };

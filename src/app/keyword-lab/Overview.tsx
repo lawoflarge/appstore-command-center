@@ -7,6 +7,7 @@ import { addDays } from "@/lib/dates";
 import { exportCSV, language, Limit, market, num } from "./common";
 import s from "./lab.module.css";
 import SourceCoverage from "./SourceCoverage";
+import StorefrontContext from "./StorefrontContext";
 
 type MarketsProps = {
   busy: boolean;
@@ -411,6 +412,7 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
           Export CSV
         </button>
       </div>
+      <StorefrontContext apps={apps} />
       <SourceCoverage apps={apps} />
       <p className={s.muted}>
         {complete

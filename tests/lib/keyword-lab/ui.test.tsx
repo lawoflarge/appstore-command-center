@@ -635,3 +635,60 @@ test("portfolio rejects stale source totals when an app with no rows is replaced
   expect((await screen.findByRole("alert")).textContent).toContain("Your portfolio changed");
   expect(screen.queryByText(/No eligible Apple/)).toBeNull();
 });
+
+test("storefront comparison holds other apps fixed when filtering and links to the same dates", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => csv.mockRestore());
+  const group = (appId: string, a: number, b: number) => ({
+    appId, downloadsComplete: true,
+    rows: [{ country: "ES", impressions: [10, 9], views: [1, 0], downloads: [a, b] }],
+  });
+  const mock = vi.fn(async () => Response.json({ data: {
+    through: "2026-03-19", visibleIds: ["42", "43", "44"],
+    groups: [group("42", 11, 4), group("43", 1, 6), group("44", 2, 4)],
+  } }));
+  vi.stubGlobal("fetch", mock);
+  const apps = [app, { ...app, id: "43", name: "Timer" }, { ...app, id: "44", name: "Cash" }];
+  render(<Portfolio apps={apps} busy={false} selectApp={() => {}} />);
+  expect(mock).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Compare storefronts" }));
+  const filter = await screen.findByRole("combobox", { name: "Focus app" });
+  fireEvent.change(filter, { target: { value: "42" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Only opposite/ }));
+  const link = screen.getByRole("link", { name: "Rankings for Workshop in Spain" });
+  expect(link.getAttribute("href")).toBe("/keyword-lab?appId=42&country=ES&view=rankings&through=2026-03-19&metric=downloads");
+  expect(screen.getByText(/Without the biggest gain, the other apps still gained 2/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export storefront changes" }));
+  const [, [header, first]] = csv.mock.calls[0];
+  expect(first[header.indexOf("Change")]).toBe(-7);
+  expect(first[header.indexOf("Other apps")]).toBe(2);
+  expect(first[header.indexOf("Other change without largest mover")]).toBe(2);
+  fireEvent.change(screen.getByRole("combobox", { name: "Search measure" }), { target: { value: "impressions" } });
+  expect(screen.getByText(/No matching storefront changes/)).toBeTruthy();
+  expect(mock).toHaveBeenCalledTimes(1);
+});
+
+test("storefront comparison refuses to show aggregate changes for a different visible portfolio", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ data: { through: "2026-03-19", visibleIds: ["99"], groups: [] } }));
+  render(<Portfolio apps={[app]} busy={false} selectApp={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare storefronts" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Your portfolio changed");
+  expect(screen.queryByRole("button", { name: "Export storefront changes" })).toBeNull();
+});
+
+test("distinguishes an incomplete focus app from one with no activity in the storefront", async () => {
+  const mock = vi.fn(async () => Response.json({ data: {
+    through: "2026-03-19", visibleIds: ["42", "43"], groups: [
+      { appId: "42", downloadsComplete: false, rows: [] },
+      { appId: "43", downloadsComplete: true, rows: [] },
+    ],
+  } }));
+  vi.stubGlobal("fetch", mock);
+  render(<Portfolio apps={[app, { ...app, id: "43", name: "Timer" }]} busy={false} selectApp={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare storefronts" }));
+  const filter = await screen.findByRole("combobox", { name: "Focus app" });
+  fireEvent.change(filter, { target: { value: "42" } });
+  expect(screen.getByText("Workshop has incomplete reports for this measure.")).toBeTruthy();
+  fireEvent.change(filter, { target: { value: "43" } });
+  expect(screen.getByText("No matching storefront changes.")).toBeTruthy();
+});
