@@ -40,9 +40,10 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     return;
   }
   if (now.downloads !== saved.comparison.downloads || prior.downloads !== saved.comparison.baselineDownloads) return;
+  const searchMarkets = compareSearchMarkets(days, snapshotDay);
   // Pre-coverage snapshots may have counted undated zeros as actual losses.
   if (!saved.comparison.coverage && weeklyCoverage(check) === "partial") {
-    return { diagnosis: check, weekdayPairs, text: "", nextCheck: undefined };
+    return { diagnosis: check, weekdayPairs, searchMarkets, text: "", nextCheck: undefined };
   }
   if (check.leak !== saved.leak || (Object.keys(check.rates) as (keyof typeof check.rates)[]).some(k => check.rates[k] !== saved.rates[k])) return;
   if (saved.leak === "search_visibility") {
@@ -96,15 +97,27 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   const lead = leaders.length === 1 ? leaders[0].label : undefined;
   const searchChanged = shifts.some(s => s.label === "Search");
   let listLoss = false;
-  if (searchChanged && pages.every(p => p !== undefined)) {
+  // First downloads can move between surfaces while the Search total stays flat.
+  let pageShift = false;
+  if (days.every(row => row.downloadsProcessed) && pages.every(p => p !== undefined)) {
     const [a, b] = pair(pages.map(p => p.list));
     const [c, d] = pair(pages.map(p => p.product));
     const [e, f] = pair(pages.map(p => p.other));
+    pageShift = a !== b || c !== d || e !== f;
     listLoss = a - b > Math.max(0, c - d, e - f);
-    text.push(`Search first downloads · Results list ${a} → ${b} · Product page ${c} → ${d}` +
-      (e || f ? ` · Other ${e} → ${f}.` : "."));
+    if (pageShift) text.push(`Search first downloads · Results list ${format(a)} → ${format(b)} · Product page ${format(c)} → ${format(d)}` +
+      (e || f ? ` · Other ${format(e)} → ${format(f)}.` : "."));
   } else if (searchChanged) {
     text.push("Search page breakdown unavailable.");
+  }
+
+  // Discovery counts only product views here. Its coverage is independent of
+  // whether Apple supplied a country split for first downloads.
+  if (searchMarkets) {
+    const views = (i: 0 | 1) => total(searchMarkets.rows.map(row => row.views[i]));
+    const before = views(0), after = views(1);
+    if (before !== after || pageShift || searchChanged)
+      text.push(`Search product page views ${format(before)} → ${format(after)}.`);
   }
 
   let nextCheck: NextCheck | undefined;
@@ -123,7 +136,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     nextCheck = { destination: "referrals", recommendation: "Check the last available referral week and look for changes in the referring apps or sites." };
   else if (lead === "Browse")
     nextCheck = { destination: "app", recommendation: "Review Browse traffic and featured placements before changing keywords." };
-  return { diagnosis: check, weekdayPairs, text: text.join(" "), nextCheck };
+  return { diagnosis: check, weekdayPairs, searchMarkets, text: text.join(" "), nextCheck };
 }
 
 export function sourceNote(rows: AnalyticsDay[], snapshotDay: string, saved: AppInsight["funnel"]) {
@@ -246,7 +259,7 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
       // Apple may revise a source without changing the total. Show the same
       // validated delivery in the weekly alert and the shared weekday table.
       insight.weekdayPairs = note.weekdayPairs;
-      insight.searchMarkets = compareSearchMarkets(analytics, day);
+      insight.searchMarkets = note.searchMarkets;
       insight.funnel = {
         ...note.diagnosis,
         message: [note.diagnosis.message, note.text].filter(Boolean).join(" "),
