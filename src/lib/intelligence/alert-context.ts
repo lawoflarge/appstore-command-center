@@ -40,7 +40,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     return;
   }
   if (now.downloads !== saved.comparison.downloads || prior.downloads !== saved.comparison.baselineDownloads) return;
-  const searchMarkets = compareSearchMarkets(days, snapshotDay);
+  const searchMarkets = compareSearchMarkets(days, snapshotDay, weekdayPairs);
   // Pre-coverage snapshots may have counted undated zeros as actual losses.
   if (!saved.comparison.coverage && weeklyCoverage(check) === "partial") {
     return { diagnosis: check, weekdayPairs, searchMarkets, text: "", nextCheck: undefined };

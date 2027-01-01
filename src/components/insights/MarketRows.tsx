@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { addDays } from "@/lib/dates";
 import type { SearchMarkets } from "@/lib/intelligence/search-markets";
 import markets from "@/lib/keyword-lab/markets.json";
 
@@ -37,14 +38,17 @@ export function MarketRows({ apps }: { apps: App[] }) {
   const [pattern, setPattern] = useState("");
   const [sort, setSort] = useState("views");
   const [limit, setLimit] = useState(batch);
-  const countries = [...new Set(apps.flatMap(a => a.rows.map(r => r.country)))];
-  if (!countries.length) return <p className="mt-3">No country rows to compare for these metrics.</p>;
+  const [shared, setShared] = useState(false);
   const selectedApp = apps.find(a => a.id === app);
   const selected = selectedApp?.id ?? "";
+  const paired = shared ? selectedApp?.paired : undefined;
+  const scope = paired && selectedApp ? [{ ...selectedApp, rows: paired.rows, downloadsComplete: true }] : apps;
+  const countries = [...new Set(scope.flatMap(a => a.rows.map(r => r.country)))];
+  if (!countries.length && !apps.some(a => a.paired)) return <p className="mt-3">No country rows to compare for these metrics.</p>;
   const market = countries.includes(country) ? country : "";
   const needPages = sort === "list" || sort === "product";
   const needDownloads = needPages || sort === "downloads" || sort === "gains" || (pattern !== "" && pattern !== "reach-views");
-  const rows = apps.flatMap(a => {
+  const rows = scope.flatMap(a => {
     if ((selected && a.id !== selected) || (needDownloads && !a.downloadsComplete)) return [];
     return a.rows.filter(row => (!market || market === row.country) && (!needDownloads || row.downloads) &&
       (!needPages || row.pages) && matches(row, pattern))
@@ -57,7 +61,7 @@ export function MarketRows({ apps }: { apps: App[] }) {
     <>
       <div className="my-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <label className="min-w-0">App
-          <select className={control} value={selected} onChange={e => { setApp(e.target.value); setLimit(batch); }}>
+          <select className={control} value={selected} onChange={e => { setApp(e.target.value); if (paired) setCountry(""); setShared(false); setLimit(batch); }}>
             <option value="">All reporting apps</option>
             {[...apps].sort((a, b) => a.name.localeCompare(b.name, "en")).map(a =>
               <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -91,7 +95,25 @@ export function MarketRows({ apps }: { apps: App[] }) {
           </select>
         </label>
       </div>
-      {sort === "volume" && <p className="mb-1 text-[var(--ink-2)]">Sorted by Search impressions in the latest week.</p>}
+      {selectedApp?.paired && (
+        <div className="mb-3 rounded-lg border border-[var(--chart-grid)] px-3">
+          <label className="flex cursor-pointer items-center gap-2 py-3 font-medium">
+            <input type="checkbox" checked={!!paired} onChange={e => {
+              setShared(e.target.checked); setCountry(""); setLimit(batch);
+            }} />
+            Compare only {selectedApp.paired.dates.length} shared {selectedApp.paired.dates.length === 1 ? "weekday" : "weekdays"}
+          </label>
+          {paired && (
+            <div className="pb-3 text-[var(--ink-2)]">
+              <p>Every metric below uses these dates only. Missing dates are excluded from both weeks.</p>
+              <div className="num mt-1 flex flex-wrap gap-x-4 text-xs">
+                {paired.dates.map(day => <span key={day}>{addDays(day, -7)} → {day}</span>)}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {sort === "volume" && <p className="mb-1 text-[var(--ink-2)]">Sorted by Search impressions {paired ? "on the later dates shown" : "in the latest week"}.</p>}
       {needPages && (
         <p className="mb-1 text-[var(--ink-2)]">
           First downloads from the {sort === "list" ? "results list" : "product page"}, largest drop first.
@@ -102,16 +124,18 @@ export function MarketRows({ apps }: { apps: App[] }) {
       )}
       {pattern === "no-downloads" && (
         <p className="mb-1 text-[var(--ink-2)]">
-          Shows countries with Search impressions and zero first downloads from Search in the latest week.
+          Shows countries with Search impressions and zero first downloads from Search {paired ? "on the later dates shown" : "in the latest week"}.
         </p>
       )}
       <p aria-live="polite" className="text-xs text-[var(--ink-2)]">
         {rows.length ? `Showing ${Math.min(limit, rows.length)} of ${rows.length}` : "No matching rows"}
         {matchingApps > 0 && ` across ${matchingApps} ${matchingApps === 1 ? "app" : "apps"}`}
-        {needPages && (selectedApp && !selectedApp.rows.some(r => r.pages)
+        {paired && " · Shared weekdays only"}
+        {paired && needPages && !paired.rows.some(r => r.pages) && " · Page types unavailable for these dates"}
+        {!paired && needPages && (selectedApp && !selectedApp.rows.some(r => r.pages)
           ? " · Page types unavailable for this app"
           : " · Only apps with 14 days of download page types")}
-        {!needPages && needDownloads && (selectedApp?.downloadsComplete === false
+        {!paired && !needPages && needDownloads && (selectedApp?.downloadsComplete === false
           ? " · This app has incomplete Search download data by country"
           : " · Only apps with complete download breakdowns by country")}
       </p>

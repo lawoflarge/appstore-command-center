@@ -270,3 +270,115 @@ test("strips private fields and refuses page detail without complete downloads",
   fireEvent.change(view.getByLabelText("Sort by"), { target: { value: "list" } });
   expect(view.queryByRole("listitem")).toBeNull();
 });
+
+async function partialSnapshot() {
+  const insights = await snapshot({
+    through, downloadsComplete: false,
+    rows: [{ country: "US", impressions: [127, 80], views: [13, 11] }],
+    paired: {
+      dates: ["2026-12-22", "2026-12-25"],
+      rows: [
+        { country: "JP", impressions: [0, 0], views: [0, 0], downloads: [0, 1],
+          pages: { list: [0, 1], product: [0, 0], other: [0, 0] } },
+        { country: "US", impressions: [41, 27], views: [8, 2], downloads: [3, 0],
+          pages: { list: [2, 0], product: [1, 0], other: [0, 0] } },
+      ],
+    },
+  }, populated);
+  const app = insights.apps["10"];
+  app.weekdayPairs = [
+    { day: "2026-12-22", prior: 2, current: 0, search: { prior: 2, current: 0 } },
+    { day: "2026-12-25", prior: 1, current: 1, search: { prior: 1, current: 1 } },
+  ];
+  app.funnel.comparison = {
+    through, downloads: 5, baselineDownloads: 3, coverage: { prior: 2, current: 4 },
+    matched: { prior: 3, current: 1, days: 2, search: {
+      impressions: { prior: 41, current: 27 }, downloads: { prior: 3, current: 1 },
+      pages: { list: { prior: 2, current: 1 }, product: { prior: 1, current: 0 }, other: { prior: 0, current: 0 } },
+    } },
+  };
+  return insights;
+}
+
+test("shared weekdays are opt-in for one app and never enter cross-app rankings", async () => {
+  const view = render(<SearchMarkets insights={await partialSnapshot()} />);
+  const select = (value: string) => fireEvent.change(view.getByLabelText("App"), { target: { value } });
+  expect(view.queryByRole("checkbox")).toBeNull();
+  expect(view.queryByText("Japan")).toBeNull();
+  select("10");
+  expect(view.getByRole("listitem").textContent).toContain("Incomplete");
+  fireEvent.change(view.getByLabelText("Sort by"), { target: { value: "list" } });
+  expect(view.queryByRole("listitem")).toBeNull();
+  fireEvent.click(view.getByRole("checkbox", { name: /2 shared weekdays/ }));
+  expect(view.container.textContent).toContain("2026-12-15 → 2026-12-22");
+  expect(view.container.textContent).toContain("2026-12-18 → 2026-12-25");
+  expect(view.container.textContent).not.toContain("Only apps with 14 days");
+  const rows = view.getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].textContent).toContain("41 → 27");
+  expect(rows[0].textContent).toContain("3 → 0");
+  expect(rows[1].textContent).toContain("Japan");
+  expect(rows[1].textContent).toContain("0 → 1");
+  expect(within(rows[1]).getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=10&country=JP");
+  fireEvent.change(view.getByLabelText("Country"), { target: { value: "JP" } });
+  expect(view.getAllByRole("listitem")).toHaveLength(1);
+  select("");
+  expect(view.queryByRole("checkbox")).toBeNull();
+  expect(view.queryByRole("listitem")).toBeNull();
+  select("10");
+  expect((view.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+});
+
+test("stale, invalid or unreconciled paired market data cannot replace weekly traffic", async () => {
+  const insights = await partialSnapshot();
+  const app = insights.apps["10"];
+  const view = render(<SearchMarkets insights={insights} />);
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "10" } });
+  const paired = app.searchMarkets!.paired!;
+  for (const dates of [[], ["2026-12-23", "2026-12-25"], ["2026-12-22", "2026-12-22"]]) {
+    app.searchMarkets!.paired = { ...paired, dates };
+    view.rerender(<SearchMarkets insights={insights} />);
+    expect(view.queryByRole("checkbox")).toBeNull();
+    expect(view.getByRole("listitem").textContent).toContain("127 → 80");
+  }
+  app.searchMarkets!.paired = paired;
+  app.funnel.comparison!.coverage = { prior: 7, current: 7 };
+  view.rerender(<SearchMarkets insights={insights} />);
+  expect(view.queryByRole("checkbox")).toBeNull();
+  app.funnel.comparison!.coverage = { prior: 2, current: 4 };
+  paired.rows[0].downloads = [0, 8];
+  view.rerender(<SearchMarkets insights={insights} />);
+  expect(view.queryByRole("checkbox")).toBeNull();
+  paired.rows[0].downloads = [0, 1];
+  paired.rows[0].pages!.list = [0, 8];
+  view.rerender(<SearchMarkets insights={insights} />);
+  fireEvent.click(view.getByRole("checkbox"));
+  expect(view.queryByText("Results list")).toBeNull();
+  expect(view.getAllByRole("listitem")).toHaveLength(2);
+});
+
+test("paired markets reject contradictory weekday and full-week reports independently", async () => {
+  const clean = await partialSnapshot();
+  const view = render(<SearchMarkets insights={clean} />);
+  fireEvent.change(view.getByLabelText("App"), { target: { value: "10" } });
+  for (const defect of ["count", "search", "negative", "views", "impressions", "weekly", "browse", "matched", "onetime"]) {
+    const next = structuredClone(clean);
+    const app = next.apps["10"];
+    const first = app.weekdayPairs![0];
+    const { rows, paired } = app.searchMarkets!;
+    switch (defect) {
+      case "count": first.prior = 5; break;
+      case "search": first.search!.prior = 0; break;
+      case "negative": first.search!.current = -1; app.weekdayPairs![1].search!.current = 2; break;
+      case "views": paired!.rows[1].views[0] = 14; break;
+      case "impressions": paired!.rows[0].impressions[1] = 1; paired!.rows[1].impressions[1]--; break;
+      case "weekly": app.funnel.comparison!.baselineDownloads = 2; break;
+      case "browse": first.browse = { prior: 1, current: 0 }; break;
+      case "matched": app.funnel.comparison!.matched!.current = 0; break;
+      case "onetime": paired!.rows[0].views[1] = 1; break;
+    }
+    view.rerender(<SearchMarkets insights={next} />);
+    expect(view.queryByRole("checkbox"), defect).toBeNull();
+    expect(view.getByRole("listitem").textContent).toContain(rows[0].impressions.join(" → "));
+  }
+});
