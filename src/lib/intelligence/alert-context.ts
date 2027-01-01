@@ -237,23 +237,37 @@ function oneDownloadNote(prior: AnalyticsDay[], alert: NonNullable<AppInsight["a
     return `One ${drop ? "more" : "fewer"} first download would have cleared this alert.`;
 }
 
-function dailySources(rows: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>, snapshotDay: string, complete: boolean) {
+function dailyEvidence(rows: AnalyticsDay[], alert: NonNullable<AppInsight["anomaly"]>, snapshotDay: string,
+  complete: boolean, canReprioritize: boolean) {
   const match = rows.filter(r => r.day === alert.day);
   if (alert.metric !== "downloads" || match.length !== 1 || match[0].downloads !== alert.value) return;
   const row = match[0];
   if (!reportedDownloads(row, snapshotDay)) return;
   const text: string[] = [];
+  // A later batch can backfill a weekday without changing the alert day.
+  // Verify counts independently of the optional source and Discovery files.
+  const cohort = priorWeekdays(rows, alert.day);
+  const prior = cohort.filter(r => reportedDownloads(r, snapshotDay));
+  const total = prior.reduce((sum, r) => sum + r.downloads, 0);
+  const matches = complete && prior.length >= 3 && prior.length === alert.weekdayCount &&
+    new Set(cohort.map(r => r.day)).size === cohort.length &&
+    Number.isSafeInteger(total) && total / prior.length === alert.baseline;
+  // The parser marks a Discovery-only placeholder pending without a date.
+  // Never count that zero. A dated dispute or late delivery prevents a downgrade.
+  const settled = cohort.every(r => reportedDownloads(r, snapshotDay) ||
+    (r.downloads === 0 && r.downloadsProcessed === undefined && Object.values(r.bySource ?? {}).every(n => n === 0)));
+  const note = matches && settled && oneDownloadNote(prior, alert);
+  if (note) text.push(note);
+  // A stream averaging at most two first downloads can cross the alert
+  // threshold on a single count. Keep the signal, below weekly losses.
+  const watchOnly = canReprioritize && !!note && alert.direction === "drop" && alert.baseline <= 2 &&
+    !!row.downloadsProcessed && prior.every(r => !!r.downloadsProcessed || (r.downloads > 0 && !!sourceTotals([r])));
+  const excluded = cohort.length - prior.length;
+  if (watchOnly && excluded) {
+    text.push(`${excluded} earlier ${excluded === 1 ? "weekday" : "weekdays"} excluded because no download count was verified.`);
+  }
   const sources = sourceTotals(match);
   if (sources) {
-    // Match the exact weekday cohort used to compute this alert. A later
-    // batch may have backfilled an older day without changing today's value.
-    const prior = priorWeekdays(rows, alert.day).filter(r => reportedDownloads(r, snapshotDay));
-    const total = prior.reduce((sum, r) => sum + r.downloads, 0);
-    const matches = complete && prior.length >= 3 && prior.length === alert.weekdayCount &&
-      new Set(prior.map(r => r.day)).size === prior.length &&
-      Number.isSafeInteger(total) && total / prior.length === alert.baseline;
-    const note = matches && oneDownloadNote(prior, alert);
-    if (note) text.push(note);
     const previous = matches ? sourceTotals(prior) : undefined;
     const parts = channels.flatMap(([name, label]) => {
       const current = sources.get(name) ?? 0, before = previous?.get(name) ?? 0;
@@ -278,7 +292,7 @@ function dailySources(rows: AnalyticsDay[], alert: NonNullable<AppInsight["anoma
   } else {
     text.push("Discovery data pending or unavailable.");
   }
-  return text.join(" ");
+  return { detail: text.join(" "), watchOnly };
 }
 
 type Reader = Pick<Store, "readJson">;
@@ -325,7 +339,12 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
         if (replay) insight.anomaly = replay(match[0].downloads);
       }
     }
-    insight.dailySources = insight.anomaly ? dailySources(rows, insight.anomaly, day, complete) : undefined;
+    if (insight.anomaly) {
+      const confirmed = insight.anomaly.appId === id && history.every(m => files.get(m)?.length);
+      const evidence = dailyEvidence(rows, insight.anomaly, day, complete, confirmed);
+      insight.dailySources = evidence?.detail;
+      if (evidence?.watchOnly) insight.anomaly = { ...insight.anomaly, watchOnly: true };
+    }
   }
   if (funnel) {
     const analytics = months.flatMap(m => files.get(m) ?? []);

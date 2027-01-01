@@ -243,3 +243,82 @@ test("undated country downloads cannot supply a count or an inferred zero alongs
     expect(s).not.toContain("0 product page views ·");
   }
 });
+
+async function priority(rows: AnalyticsDay[], changes: Partial<Anomaly> = {}, missingMonth = false) {
+  const saved = { generatedAt: "2026-12-31", apps: { "12": {
+    name: "Example", opportunities: [], forecast: { soFar: 42, projected: 60 }, funnel: pendingFunnel(),
+    anomaly: { ...drop, appId: "12", day: "2026-12-29", metric: "downloads",
+      nearRelease: false, cause: "Unverified", ...changes },
+  } } };
+  const reader = { readJson: async <T>(key: string, fallback: T) => {
+    if (missingMonth && key.endsWith("/analytics/2026-11.json")) throw Error("offline");
+    return (key === "data/insights.json" ? saved : key.includes("/analytics/") ? rows : fallback) as T;
+  } };
+  const before = structuredClone(saved);
+  const read = () => readInsights(reader, { apps: {} });
+  const result = await read();
+  expect(await read()).toEqual(result);
+  expect(saved).toEqual(before);
+  return { alert: result.apps["12"].anomaly, item: buildActionItems(result)[0] };
+}
+
+test("a tiny drop cleared by one first download ranks below larger changes even before Discovery", async () => {
+  const rows = quietDay().map(r => ({ ...row(r.day, r.downloads), bySource: {} }));
+  const { alert, item } = await priority(rows);
+  expect(alert?.watchOnly).toBe(true);
+  expect(item).toMatchObject({ kind: "anomaly_drop", severity: "opportunity", destination: "app" });
+  expect(item.score).toBeLessThan(400);
+  expect(item.detail).toContain("One more first download");
+  expect(item.detail).toContain("0 first downloads");
+  expect(item.detail).toContain("Discovery data pending");
+});
+
+test("incomplete or disputed data cannot lower priority or reuse a cached watch flag", async () => {
+  const rows = quietDay();
+  const cached = { watchOnly: true as const };
+  for (const result of [
+    await priority(rows, { ...cached, z: -3 }),
+    await priority([...rows, rows[1]], cached),
+    await priority([...rows, { ...rows[2], downloadsPending: true }], cached),
+    await priority([...rows, { ...row("2026-12-15", 0), downloadsPending: true }], cached),
+    await priority([...rows, { ...row("2026-12-15", 0), downloadsProcessed: "2027-01-01" }], cached),
+    await priority(rows, cached, true),
+    await priority([...rows.slice(0, -1), { ...rows[5], downloadsProcessed: "2027-01-01" }], cached),
+    await priority([{ ...rows[0], downloadsProcessed: undefined, bySource: {} }, ...rows.slice(1)], cached),
+    await priority(rows.slice(0, -1), { ...cached, cause: "" }),
+  ]) {
+    expect(result.alert?.watchOnly).toBeUndefined();
+    expect(result.item.severity).toBe("critical");
+  }
+});
+
+test("a large drop stays critical even when one more first download would clear the threshold", async () => {
+  const rows = quietDay().slice(1).map((r, i) => row(r.day, [70, 130, 70, 130, 25][i]));
+  const { item } = await priority(rows, { baseline: 100, weekdayCount: 4, value: 25, z: -2.5 });
+  expect(item.detail).toContain("One more first download");
+  expect(item.severity).toBe("critical");
+});
+
+test("a cached alert for a different app cannot supply detail or a priority", async () => {
+  const { alert, item } = await priority(quietDay(), { appId: "99", watchOnly: true });
+  expect(alert).toBeNull();
+  expect(item).toBeUndefined();
+});
+
+test("an older Discovery row alone contributes no download evidence", async () => {
+  const rows: AnalyticsDay[] = [...quietDay(), { ...row("2026-12-15", 0), downloadsProcessed: undefined, discoveryReported: true }];
+  expect((await priority(rows)).alert?.watchOnly).toBe(true);
+});
+
+test("older positive counts need reconciled sources, and the placeholder for a missing delivery stays excluded", async () => {
+  const rows = quietDay();
+  rows[0].downloadsProcessed = undefined;
+  rows.push({ ...row("2026-12-15", 0), downloadsProcessed: undefined, downloadsPending: true, discoveryReported: true });
+  const result = await priority(rows);
+  expect(result.alert?.watchOnly).toBe(true);
+  expect(result.item.detail).toContain("5 earlier Tuesdays");
+  expect(result.item.detail).toContain("1 earlier weekday excluded");
+  expect(result.item.detail).toContain("One more first download");
+  rows[0].bySource = { "App referrer": 777 };
+  expect((await priority(rows)).item.severity).toBe("critical");
+});

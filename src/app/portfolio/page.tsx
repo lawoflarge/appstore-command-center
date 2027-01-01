@@ -22,13 +22,13 @@ export default async function Portfolio() {
   const today = berlinDay();
   const g = await buildGlance(store, ids, today.slice(0, 7));
   const rows = rankPortfolio(g.apps.map((a) => ({
-    ...a, score: attentionScore({ anomalyDrop: a.anomaly?.direction === "drop", ratingDelta: 0, unresponded: 0 }),
+    ...a, score: attentionScore({ anomalyDrop: a.anomaly?.direction === "drop" && !a.anomaly.watchOnly, ratingDelta: 0, unresponded: 0 }),
   })));
   return (
     <main>
       <Nav asOf={today} />
       <h1 className="mb-1 text-2xl font-bold tracking-tight">Portfolio</h1>
-      <p className="mb-5 text-sm text-[var(--ink-2)]">Ranked by attention — anomalies and unresponded reviews float to the top. Tap an app for its full dashboard.</p>
+      <p className="mb-5 text-sm text-[var(--ink-2)]">Urgent download drops appear first. Tap an app for its full dashboard.</p>
       <div className="grid gap-3">
         {rows.map((a, i) => (
           <Link key={a.appId} href={`/app/${a.appId}`} className="glass glass-link block p-5">
@@ -39,7 +39,7 @@ export default async function Portfolio() {
                   <div className="truncate font-semibold">{a.name}</div>
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--ink-2)]">
                     {a.rating?.count ? <span className="text-[var(--star)]">★ {a.rating.avg.toFixed(2)}</span> : <span>No ratings yet</span>}
-                    {a.anomaly && <span className={a.anomaly.direction === "drop" ? "text-[var(--bad)]" : "text-[var(--ok)]"}>{a.anomaly.direction === "drop" ? "▼" : "▲"} {a.anomaly.metric}</span>}
+                    {a.anomaly?.watchOnly ? <span>Watch downloads</span> : a.anomaly && <span className={a.anomaly.direction === "drop" ? "text-[var(--bad)]" : "text-[var(--ok)]"}>{a.anomaly.direction === "drop" ? "▼" : "▲"} {a.anomaly.metric}</span>}
                   </div>
                 </div>
               </div>

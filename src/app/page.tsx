@@ -158,7 +158,9 @@ export default async function Glance() {
                 <span aria-hidden className="text-[var(--ink-2)]">›</span>
               </span>
             </div>
-            {a.anomaly && (
+            {a.anomaly?.watchOnly ? (
+              <div className="mt-2 text-sm text-[var(--ink-2)]">Watch downloads · One more first download on {fmtDay(a.anomaly.day)} would have cleared the alert.</div>
+            ) : a.anomaly && (
               <div className={`mt-2 text-sm ${a.anomaly.direction === "drop" ? "text-[var(--bad)]" : "text-[var(--ok)]"}`}>
                 {a.anomaly.direction === "drop" ? "▼" : "▲"} {a.anomaly.metric}: {a.anomaly.cause}
               </div>

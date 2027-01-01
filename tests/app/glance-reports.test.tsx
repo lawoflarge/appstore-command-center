@@ -2,15 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { analyticsPath, appMetaPath, runStatusPath } from "@/lib/store/paths";
 import Glance from "@/app/page";
+import Portfolio from "@/app/portfolio/page";
 
-const { records } = vi.hoisted(() => ({ records: new Map<string, unknown>() }));
+const { records, cards } = vi.hoisted(() => ({ records: new Map<string, unknown>(), cards: [] as unknown[] }));
 vi.mock("@/lib/store/store", () => ({
   ghBackendFromEnv: () => ({}),
   makeStore: () => ({ readJson: async (path: string, fallback: unknown) => records.get(path) ?? fallback }),
 }));
 vi.mock("@/lib/aggregate/api", () => ({
   visibleAppIds: async () => ["100", "200", "300"],
-  buildGlance: async () => ({ apps: [], blendedRating: { count: 0 } }),
+  buildGlance: async () => ({ apps: cards, blendedRating: { count: 0 } }),
 }));
 vi.mock("@/components/glass/Nav", () => ({ Nav: () => null }));
 vi.mock("@/components/dashboard/ConfigurableDashboard", () => ({ ConfigurableDashboard: () => null }));
@@ -18,6 +19,7 @@ vi.mock("@/components/dashboard/ConfigurableDashboard", () => ({ ConfigurableDas
 afterEach(() => {
   vi.useRealTimers();
   records.clear();
+  cards.length = 0;
 });
 
 it("keeps sync health, late reports and partial totals distinct when active apps have disjoint dates", async () => {
@@ -51,4 +53,20 @@ it("keeps sync health, late reports and partial totals distinct when active apps
   expect(shared).toContain("Downloads on 21 Dec");
   expect(shared).toContain("7 first-time downloads from 1 of 2 reporting apps");
   expect(shared).not.toContain("Partial downloads on 26 Dec");
+});
+
+it("watch items keep their count and leave portfolio priority to the urgent drop", async () => {
+  const app = { today: 0, total: 25, anomaly: { direction: "drop", metric: "downloads", day: "2026-12-29" } };
+  cards.push(
+    { ...app, appId: "100", name: "Regular", anomaly: null },
+    { ...app, appId: "200", name: "Small", anomaly: { ...app.anomaly, watchOnly: true } },
+    { ...app, appId: "300", name: "Urgent" },
+  );
+  const glance = renderToStaticMarkup(await Glance());
+  expect(glance).toContain("Watch downloads · One more first download on 29 Dec");
+  const portfolio = renderToStaticMarkup(await Portfolio());
+  expect(portfolio).toContain("Watch downloads");
+  const links = Array.from(portfolio.matchAll(/href="\/app\/(\d+)"/g), match => match[1]);
+  expect(links).toEqual(["300", "100", "200"]);
+  for (const html of [glance, portfolio]) expect(html.match(/▼ downloads/g)).toHaveLength(1);
 });

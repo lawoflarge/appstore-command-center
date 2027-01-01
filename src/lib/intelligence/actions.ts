@@ -38,7 +38,14 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
   if (a.anomaly) {
     const z = Math.abs(a.anomaly.z);
     const detail = [anomalyDetail(a.anomaly), a.dailySources].filter(Boolean).join(" ");
-    if (a.anomaly.direction === "drop") {
+    if (a.anomaly.direction === "drop" && a.anomaly.watchOnly) {
+      items.push({
+        appId, appName: a.name, kind: "anomaly_drop", severity: "opportunity",
+        title: "Watch daily downloads", destination: "app", detail,
+        recommendation: "Check the next report and the seven-day total before changing the listing.",
+        score: 300,
+      });
+    } else if (a.anomaly.direction === "drop") {
       items.push({
         appId, appName: a.name, kind: "anomaly_drop", severity: "critical",
         title: "Downloads dropped sharply", destination: "app",
