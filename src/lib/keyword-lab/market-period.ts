@@ -10,6 +10,10 @@ export function marketPeriod(through: unknown, metric: unknown = "impressions"):
   return { through, metric };
 }
 
+export function rollingMarketsHref(appId: string, period: MarketPeriod) {
+  return `/insights?appId=${appId}&through=${period.through}&metric=${period.metric}#search-markets`;
+}
+
 export function marketsHref(appId: string, period?: MarketPeriod) {
   const valid = marketPeriod(period?.through, period?.metric);
   const suffix = valid ? `&through=${valid.through}&metric=${valid.metric}` : "";

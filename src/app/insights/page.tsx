@@ -68,7 +68,9 @@ const SECTIONS: { tier: Severity; heading: string }[] = [
   { tier: "good", heading: "Good news" },
 ];
 
-export default async function InsightsPage() {
+export default async function InsightsPage({ searchParams }: {
+  searchParams?: Promise<Partial<Record<"appId" | "through" | "metric", string | string[]>>>;
+}) {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
   const insights = await readInsights(store);
   const status = await store.readJson<RunStatus | null>(runStatusPath(), null).catch(() => null);
@@ -146,7 +148,7 @@ export default async function InsightsPage() {
       )}
 
       <WeekdayImpact insights={insights} />
-      <SearchMarkets insights={insights} />
+      <SearchMarkets insights={insights} query={await searchParams} />
       {incomplete.length > 0 && <WeeklyCoverage entries={incomplete} />}
 
       {(items.length > 0 || incomplete.length > 0) && allClear.length > 0 && (

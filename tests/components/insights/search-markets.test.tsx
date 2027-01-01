@@ -382,3 +382,72 @@ test("paired markets reject contradictory weekday and full-week reports independ
     expect(view.getByRole("listitem").textContent).toContain(rows[0].impressions.join(" → "));
   }
 });
+
+test("selects just the linked app and its exact reporting dates before sorting by losses", async () => {
+  const insights = await snapshot(populated, populated);
+  const selection = { appId: "11", through, metric: "downloads" };
+  const view = render(<SearchMarkets insights={insights} query={selection} />);
+  expect((view.getByLabelText("App") as HTMLSelectElement).value).toBe("11");
+  expect((view.getByLabelText("Sort by") as HTMLSelectElement).value).toBe("downloads");
+  expect(view.getAllByRole("listitem")).toHaveLength(2);
+  expect(view.getAllByRole("listitem")[0].textContent).toContain("Spain");
+  expect(view.getByRole("link", { name: /full weeks/i }).getAttribute("href")).toBe(
+    "/keyword-lab?appId=11&view=markets&through=2026-12-28&metric=downloads",
+  );
+  fireEvent.change(view.getByLabelText("Country"), { target: { value: "ES" } });
+  view.rerender(<SearchMarkets insights={insights} query={{ ...selection, appId: "10", metric: "impressions" }} />);
+  expect((view.getByLabelText("App") as HTMLSelectElement).value).toBe("10");
+  expect((view.getByLabelText("Country") as HTMLSelectElement).value).toBe("");
+  expect(view.getAllByRole("listitem")[0].textContent).toContain("United States");
+  expect(view.getByRole("link", { name: /full weeks/i }).getAttribute("href")).toContain("appId=10&");
+});
+
+test("never presents a later week or another app as the alert comparison", async () => {
+  const insights = await snapshot(populated);
+  const selection = { appId: "10", through: "2026-12-25", metric: "downloads" };
+  const view = render(<SearchMarkets insights={insights} query={selection} />);
+  expect(view.getByText(/link is for/i).textContent).toContain("2026-12-25");
+  expect((view.getByLabelText("App") as HTMLSelectElement).value).toBe("");
+  expect(view.queryByRole("link", { name: /full weeks/i })).toBeNull();
+  view.rerender(<SearchMarkets insights={insights} query={{ ...selection, through, appId: "11" }} />);
+  expect(view.getByText(/country breakdown is unavailable/i)).toBeTruthy();
+  expect((view.getByLabelText("App") as HTMLSelectElement).value).toBe("");
+  view.rerender(<SearchMarkets insights={await snapshot(undefined)} query={{ ...selection, through }} />);
+  expect(view.getByText(/country breakdown is unavailable/i)).toBeTruthy();
+  expect(view.queryByRole("listitem")).toBeNull();
+});
+
+test("a link cannot force invented dates, repeated parameters, or a fabricated download order", async () => {
+  const insights = await snapshot(populated);
+  const valid = { appId: "10", through, metric: "downloads" };
+  for (const q of [{ appId: ["10", "10"] }, { appId: "10&country=US" }, { metric: ["downloads"] },
+    { metric: "unavailable" }, { through: "2026-02-31" }, { through: [through] }, { metric: undefined }]) {
+    const view = render(<SearchMarkets insights={insights} query={{ ...valid, ...q }} />);
+    expect((view.getByLabelText("App") as HTMLSelectElement).value).toBe("");
+    expect((view.getByLabelText("Sort by") as HTMLSelectElement).value).toBe("views");
+    expect(view.queryByRole("link", { name: /full weeks/i })).toBeNull();
+    view.unmount();
+  }
+});
+
+test("reopening the same alert restores its app and metric after a manual selection", async () => {
+  const insights = await snapshot(populated, populated);
+  const query = { appId: "10", through, metric: "downloads" };
+  const view = render(<>
+    <a href={"/insights?appId=10&through=" + through + "&metric=downloads#search-markets"}
+      onClick={event => event.preventDefault()}><span>Open comparison</span></a>
+    <SearchMarkets insights={insights} query={query} />
+  </>);
+  const select = (name: string) => view.getByLabelText(name) as HTMLSelectElement;
+  for (const [label, value] of [["App", "11"], ["Country", "US"], ["Sort by", "views"], ["Pattern", "no-downloads"]]) {
+    fireEvent.change(select(label), { target: { value } });
+  }
+  const link = () => view.getByRole("link", { name: /full weeks/i }).getAttribute("href");
+  expect(link()).toContain("appId=11&");
+  fireEvent.click(view.getByText("Open comparison"), { metaKey: true });
+  expect(select("App").value).toBe("11");
+  fireEvent.click(view.getByText("Open comparison"));
+  expect(["App", "Country", "Sort by", "Pattern"].map(label => select(label).value)).toEqual(["10", "", "downloads", ""]);
+  expect(link()).toBe("/keyword-lab?appId=10&view=markets&through=2026-12-28&metric=downloads");
+  expect(view.getAllByRole("listitem")).toHaveLength(2);
+});

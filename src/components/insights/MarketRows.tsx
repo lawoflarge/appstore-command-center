@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { marketsHref, rollingMarketsHref, type MarketPeriod } from "@/lib/keyword-lab/market-period";
 import { addDays } from "@/lib/dates";
 import type { SearchMarkets } from "@/lib/intelligence/search-markets";
 import markets from "@/lib/keyword-lab/markets.json";
@@ -32,13 +33,35 @@ function change(row: Row, sort: string) {
   return sort === "gains" ? values[0] - values[1] : values[1] - values[0];
 }
 
-export function MarketRows({ apps }: { apps: App[] }) {
-  const [app, setApp] = useState("");
+export function MarketRows({ apps, focus }: {
+  apps: App[];
+  focus?: MarketPeriod & { appId: string };
+}) {
+  const [app, setApp] = useState(focus?.appId ?? "");
   const [country, setCountry] = useState("");
   const [pattern, setPattern] = useState("");
-  const [sort, setSort] = useState("views");
+  const [sort, setSort] = useState<string>(focus?.metric ?? "views");
   const [limit, setLimit] = useState(batch);
   const [shared, setShared] = useState(false);
+  // Next preserves this component when a link targets the same URL.
+  // A second visit to the current alert should undo any manual filtering.
+  useEffect(() => {
+    if (!focus) return;
+    const href = rollingMarketsHref(focus.appId, focus);
+    const reopen = (event: MouseEvent) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+          !(event.target instanceof Element) || event.target.closest("a")?.getAttribute("href") !== href) return;
+      setApp(focus.appId);
+      setSort(focus.metric);
+      setCountry("");
+      setPattern("");
+      setShared(false);
+      setLimit(batch);
+    };
+    document.addEventListener("click", reopen);
+    return () => document.removeEventListener("click", reopen);
+  }, [focus]);
+
   const selectedApp = apps.find(a => a.id === app);
   const selected = selectedApp?.id ?? "";
   const paired = shared ? selectedApp?.paired : undefined;
@@ -95,6 +118,12 @@ export function MarketRows({ apps }: { apps: App[] }) {
           </select>
         </label>
       </div>
+      {focus && selectedApp && /^[1-9]\d{0,11}$/.test(selectedApp.id) && (
+        <a className="inline-flex min-h-11 items-center underline underline-offset-4"
+          href={marketsHref(selectedApp.id, { through: selectedApp.through, metric: needDownloads ? "downloads" : "impressions" })}>
+          Compare full weeks in Keyword Lab →
+        </a>
+      )}
       {selectedApp?.paired && (
         <div className="mb-3 rounded-lg border border-[var(--chart-grid)] px-3">
           <label className="flex cursor-pointer items-center gap-2 py-3 font-medium">

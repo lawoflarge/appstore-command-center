@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { marketsHref } from "@/lib/keyword-lab/market-period";
+import { marketPeriod, marketsHref, rollingMarketsHref } from "@/lib/keyword-lab/market-period";
 import { Card } from "@/components/glass/Card";
 import type { ActionItem, Severity } from "@/lib/intelligence/actions";
 
@@ -19,7 +19,13 @@ export function ActionCard({ item, variant = "full" }: { item: ActionItem; varia
   const fallback = ["anomaly_drop", "anomaly_spike", "funnel_pvd", "funnel_ipv"].includes(item.kind);
   const target = item.destination ?? (fallback ? "referrals" : undefined);
   const country = item.storefront && /^[a-z]{2}$/i.test(item.storefront) ? `&country=${item.storefront.toUpperCase()}` : "";
-  const [label, href] = target === "markets" ? ["Search markets", marketsHref(item.appId, item.period)]
+  // Keyword Lab uses Monday–Sunday weeks. Keep the primary action on
+  // the exact rolling dates behind this card, including from Glance.
+  const period = item.period && marketPeriod(item.period.through, item.period.metric);
+  const markets = period
+    ? rollingMarketsHref(item.appId, period)
+    : marketsHref(item.appId);
+  const [label, href] = target === "markets" ? ["Search markets", markets]
     : target === "rankings" ? ["Rankings", `/keyword-lab?appId=${item.appId}${country}`]
     : target === "app" ? ["App details", `/app/${item.appId}`]
     : ["Referrals", `/app/${item.appId}?referrals=1#weekly-referrals`];

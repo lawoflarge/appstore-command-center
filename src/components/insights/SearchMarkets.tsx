@@ -3,6 +3,7 @@ import { isCalendarDay } from "@/lib/countFrom";
 import { addDays } from "@/lib/dates";
 import type { Insights } from "@/lib/intelligence/engine";
 import { funnelThrough } from "@/lib/intelligence/funnel";
+import { marketPeriod } from "@/lib/keyword-lab/market-period";
 import { MarketRows } from "./MarketRows";
 
 // Persisted snapshots can predate today's contract. Check the whole app
@@ -89,7 +90,10 @@ function sharedDays(app: Insights["apps"][string], weekly: CheckedMarkets) {
   return { dates, rows };
 }
 
-export function SearchMarkets({ insights }: { insights: Insights }) {
+export function SearchMarkets({ insights, query }: {
+  insights: Insights;
+  query?: Partial<Record<"appId" | "through" | "metric", string | string[]>>;
+}) {
   if (!isCalendarDay(insights.generatedAt)) return null;
   const through = funnelThrough(insights.generatedAt);
   const entries = Object.entries(insights.apps);
@@ -99,11 +103,21 @@ export function SearchMarkets({ insights }: { insights: Insights }) {
     if (!group) return [];
     return [{ id, name: app.name, ...group, paired: group.downloadsComplete ? undefined : sharedDays(app, group) }];
   });
-  if (!apps.length) return null;
+  const id = typeof query?.appId === "string" ? query.appId : "";
+  const period = /^[1-9]\d{0,11}$/.test(id) && typeof query?.metric === "string"
+    ? marketPeriod(query.through, query.metric) : undefined;
+  const focus = period?.through === through && apps.some(a => a.id === id)
+    ? { appId: id, ...period } : undefined;
+  if (!apps.length && !period) return null;
   const complete = apps.filter(a => a.downloadsComplete).length;
   return (
     <section className="glass mb-5 px-4 py-4 text-sm" aria-labelledby="search-markets">
-      <h2 id="search-markets" className="mb-1 font-semibold">App Store Search by country</h2>
+      <h2 id="search-markets" tabIndex={-1} className="mb-1 scroll-mt-4 font-semibold">App Store Search by country</h2>
+      {period && !focus && <p className="mb-2 font-medium" role="status">
+        {period.through !== through
+          ? `This link is for the week ending ${period.through}. The current snapshot covers a different week.`
+          : "The app’s country breakdown is unavailable for these dates."}
+      </p>}
       <p className="mb-1 text-[var(--ink-2)]">Weeks ending {addDays(through, -7)} and {through}</p>
       <p className="text-[var(--ink-2)]">
         {apps.length} of {entries.length} {entries.length === 1 ? "app has" : "apps have"} 14 days of Search traffic by country.
@@ -111,7 +125,7 @@ export function SearchMarkets({ insights }: { insights: Insights }) {
         First downloads can happen directly in search results.
         {apps.some(a => a.paired) && " Select a single app to compare shared weekdays where available."}
       </p>
-      <MarketRows key={through} apps={apps} />
+      {!!apps.length && <MarketRows key={[through, focus?.appId, focus?.metric].join("/")} apps={apps} focus={focus} />}
     </section>
   );
 }

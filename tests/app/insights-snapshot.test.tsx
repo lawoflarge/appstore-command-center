@@ -34,7 +34,7 @@ it("labels the saved Berlin snapshot month even just after midnight", async () =
   readJson.mockResolvedValue(await runIntelligence({
     day: "2026-06-30", apps: [app("1", "2026-06-29", 29)],
   }));
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/Berlin snapshot.*2026-06-30/)).toBeTruthy();
   expect(screen.getByRole("heading", { name: "June 2026 forecast" })).toBeTruthy();
   expect(screen.getByText(/Through 2026-06-29/)).toBeTruthy();
@@ -47,7 +47,7 @@ it("converts a legacy timestamp to the correct Berlin date without shifting prov
   });
   for (const app of Object.values(snapshot.apps)) delete app.forecast.reportedThrough;
   readJson.mockResolvedValue({ ...snapshot, generatedAt: "2026-06-30T22:30:00Z" });
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/Berlin snapshot.*2026-07-01/)).toBeTruthy();
   expect(screen.getByRole("heading", { name: "July 2026 forecast" })).toBeTruthy();
   expect(screen.getByText(/1 of 2 apps reporting/)).toBeTruthy();
@@ -58,7 +58,7 @@ it("shows no projection until the first Apple report, even if a future row exist
   readJson.mockResolvedValue(await runIntelligence({
     day: "2026-07-01", apps: [app("1", "2026-06-30", 29), app("2", "2026-07-02", 50)],
   }));
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText("Awaiting reports")).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "July 2026 forecast" })).toBeNull();
 });
@@ -67,7 +67,7 @@ it("labels incomplete days and omits the range when reports have gaps", async ()
   readJson.mockResolvedValue(await runIntelligence({
     day: "2026-07-03", apps: [app("1", "2026-07-03", 3)],
   }));
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/1 of 3 days reported/)).toBeTruthy();
   expect(screen.queryByText(/\(31–31\)/)).toBeNull();
 });
@@ -76,7 +76,7 @@ it("keeps a confirmed zero separate from a missing report", async () => {
   readJson.mockResolvedValue(await runIntelligence({
     day: "2026-07-01", apps: [app("1", "2026-07-01", 0), app("2", "2026-06-30", 42)],
   }));
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/1 of 2 apps reporting/)).toBeTruthy();
   expect(screen.getByRole("heading", { name: "July 2026 forecast" })).toBeTruthy();
   expect(screen.getByText("Awaiting report")).toBeTruthy();
@@ -88,7 +88,7 @@ it("separates incomplete week coverage from checked apps and flags partial forec
   readJson.mockResolvedValue(await runIntelligence({
     day: "2026-07-03", apps: [waiting, app("2", "2026-07-03", 4)],
   }));
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/Waiting for two complete weeks/).textContent).toContain("App 1");
   expect(screen.getByText(/Waiting for two complete weeks/).textContent).not.toContain("App 2");
   expect(screen.getByText(/2 forecasts use partial months/)).toBeTruthy();
@@ -99,7 +99,7 @@ it("separates reported first downloads from the rounded forecast across differen
   readJson.mockResolvedValue(await runIntelligence({
     day: "2026-07-31", apps: [app("1", "2026-07-29", 29), app("2", "2026-07-22", 11), app("3", "2026-06-30", 123)],
   }));
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   // 31 + 15.5 projects to 47. The total additional estimate reconciles to 47 - 40.
   expect(screen.getByText("47")).toBeTruthy();
   expect(screen.getByText("40 reported + 7 estimated")).toBeTruthy();
@@ -119,7 +119,7 @@ it("respects app transfers and counts a confirmed zero as a reported day", async
   });
   config.apps = { "1": { countFrom: "2026-07-27" } };
   readJson.mockResolvedValue(snapshot);
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/2 of 32 eligible app-days/)).toBeTruthy();
   expect(screen.getByText("3 reported + 2 estimated")).toBeTruthy();
   expect(screen.getByText(/0 reported · 0 projected/)).toBeTruthy();
@@ -129,7 +129,7 @@ it("omits a totals comparison when older forecasts lack eligible-day evidence", 
   const snapshot = await runIntelligence({ day: "2026-07-30", apps: [app("1", "2026-07-29", 29)] });
   delete snapshot.apps["1"].forecast.eligibleDays;
   readJson.mockResolvedValue(snapshot);
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/1 of 1 app reporting/)).toBeTruthy();
   expect(screen.queryByText(/eligible app-days|reported \+|undefined/)).toBeNull();
 });
@@ -139,7 +139,7 @@ it("does not add coverage across months or display a negative estimate", async (
   snapshot.apps["1"].forecast.reportedThrough = "2026-06-29";
   snapshot.apps["1"].forecast.projected = 7;
   readJson.mockResolvedValue(snapshot);
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.queryByText(/eligible app-days|reported \+|reported ·/)).toBeNull();
 });
 
@@ -156,7 +156,7 @@ it("retains the last calendar month during the January reporting delay and filte
   }
   config.apps = { "2": { hidden: true } };
   readJson.mockResolvedValue(snapshot);
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText("Awaiting reports")).toBeTruthy();
   const previous = screen.getByText(/December 2026 · 40 first downloads reported/).closest("details")!;
   expect(previous.textContent).toContain("2 of 62");
@@ -172,7 +172,7 @@ it("hides stale previous-month figures and preserves the current forecast", asyn
     end: "2026-11-30", through: "2026-11-30", downloads: 999, days: 30, reported: 1, sources: null,
   };
   readJson.mockResolvedValue(snapshot);
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.queryByText(/first downloads reported/)).toBeNull();
   expect(screen.getByText(/5 reported · 39 projected/)).toBeTruthy();
 });
@@ -202,7 +202,7 @@ it("shows checked apps and flags stale or failed data without exposing service e
     },
   };
   readJson.mockImplementation(async (path: string) => path === "data/run-status.json" ? status : snapshot);
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/2 of 5 apps checked in the last 24 hours/)).toBeTruthy();
   const details = screen.getByText(/Check data for 4 apps/).closest("details")!;
   expect(details.textContent).toContain("App 2");
@@ -220,7 +220,7 @@ it("keeps the saved forecast when refresh status is unavailable", async () => {
     if (path === "data/run-status.json") throw Error("untrusted provider text");
     return snapshot;
   });
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/Analytics check times unavailable/)).toBeTruthy();
   expect(screen.getByRole("heading", { name: "January 2027 forecast" })).toBeTruthy();
   expect(document.body.textContent).not.toContain("untrusted provider text");
@@ -233,7 +233,7 @@ it("avoids a refresh warning for a successful check awaiting Apple reports", asy
   const snapshot = await runIntelligence({ day: "2027-01-01", apps: [app("1", "2026-12-30", 2)] });
   readJson.mockImplementation(async (path: string) => path === "data/run-status.json"
     ? { perApp: { "1": { analytics: ok, intelligence: ok } } } : snapshot);
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/1 of 1 app checked in the last 24 hours/)).toBeTruthy();
   expect(screen.getByText("Awaiting reports")).toBeTruthy();
   expect(screen.queryByText(/Check data for/)).toBeNull();
@@ -244,7 +244,23 @@ it("keeps the forecast if the saved active-app list is malformed", async () => {
   const snapshot = await runIntelligence({ day: "2027-01-02", apps: [app("1", "2027-01-01", 4)] });
   readJson.mockImplementation(async (path: string) => path === "data/run-status.json"
     ? { perApp: {}, activeAppIds: {} } : snapshot);
-  render(await InsightsPage());
+  render(await InsightsPage({}));
   expect(screen.getByText(/Analytics check times unavailable/)).toBeTruthy();
   expect(screen.getByRole("heading", { name: "January 2027 forecast" })).toBeTruthy();
+});
+
+it("applies the app and rolling week from an alert without an extra Apple report", async () => {
+  const snapshot = await runIntelligence({ day: "2027-01-01", apps: [app("1", "2026-12-30", 2)] });
+  snapshot.apps["1"].searchMarkets = {
+    through: "2026-12-29", downloadsComplete: true,
+    rows: [{ country: "PK", impressions: [31, 12], views: [4, 2], downloads: [6, 0] }],
+  };
+  readJson.mockImplementation(async (path: string) => path === "data/insights.json" ? snapshot : null);
+  const searchParams = Promise.resolve({ appId: "1", through: "2026-12-29", metric: "downloads" });
+  render(await InsightsPage({ searchParams }));
+  expect((screen.getByLabelText("App") as HTMLSelectElement).value).toBe("1");
+  expect((screen.getByLabelText("Sort by") as HTMLSelectElement).value).toBe("downloads");
+  expect(screen.getByText("Weeks ending 2026-12-22 and 2026-12-29")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Rankings for App 1 in Pakistan/ }).getAttribute("href"))
+    .toBe("/keyword-lab?appId=1&country=PK");
 });
