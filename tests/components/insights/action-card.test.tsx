@@ -62,8 +62,16 @@ test.each(["full", "compact"] as const)("validates the market period on %s links
   const update = { ...item, destination: "markets" as const, period: { through: "2026-12-28", metric: "impressions" as const } };
   const { getByRole, rerender } = render(<ActionCard item={update} variant={variant} />);
   expect(getByRole("link").getAttribute("href")).toBe(
-    "/keyword-lab?appId=1&view=markets&through=2026-12-28&metric=impressions",
+    "/insights?appId=1&through=2026-12-28&metric=impressions#search-markets",
   );
   rerender(<ActionCard item={{ ...update, period: { ...update.period, through: "2026-12-28&view=other" } }} variant={variant} />);
   expect(getByRole("link").getAttribute("href")).toBe("/keyword-lab?appId=1&view=markets");
+});
+
+test.each(["full", "compact"] as const)("opens the exact rolling period for %s Search first downloads", variant => {
+  const update = { ...item, kind: "search_downloads" as const, destination: "markets" as const,
+    period: { through: "2026-12-29", metric: "downloads" as const } };
+  const { getByRole } = render(<ActionCard item={update} variant={variant} />);
+  expect(getByRole("link", { name: "Search markets for Alpha" }).getAttribute("href"))
+    .toBe("/insights?appId=1&through=2026-12-29&metric=downloads#search-markets");
 });
