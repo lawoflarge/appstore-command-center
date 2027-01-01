@@ -171,3 +171,50 @@ test("a repeated term without a net loss is not reported as a declining phrase",
   const report = pairs([...checked("panel", "GB", 7, 17), ...checked("panel", "US", 15, 1)]);
   expect(positionPage(report, undefined, 0, 5).topTen.largestRepeatedLoss).toBeNull();
 });
+
+function triple(term: string, ranks: (number | null)[], country = "GB") {
+  return ranks.map((rank, i) => point(term, "2026-12-" + [26, 28, 29, 30][i] + "T12:00Z", rank, 45, country));
+}
+
+test("rechecks use the two most recent post-release UTC dates for the same query and market", () => {
+  const report = pairs([
+    ...triple("Panel", [10, 4, 11, null]), ...triple("panel", [9, null, 2], "IE"),
+    ...triple("panel saw", [12, 9, 10]), ...triple("rip", [null, 8, 11]),
+    ...triple("stock", [11, null, 10]), ...triple("shelf", [3, 5, null]),
+    ...triple("rails", [6, 8, 7]), ...triple("bar", [null, 12, 11]),
+    ...triple("single", [2, null]), ...triple("other", [15, 5]),
+    point("PANEL", "2026-12-30T00:01Z", 5),
+    point("panel", "2027-01-01T04:22Z", 4),
+  ].reverse());
+  expect(positionPage(report, undefined, 0, 1).rechecks).toEqual({
+    compared: 8, stayedOut: 1, backIn: 1, stayedIn: 1, backOut: 1,
+    freshEntry: 1, freshExit: 1, held: 1, alwaysOutside: 1, unconfirmed: 2,
+  });
+  const result = positionPage(report, undefined, 1, 1, { term: "PANEL", exact: true });
+  expect(result.rows).toHaveLength(1);
+  expect(result.rechecks).toMatchObject({ compared: 2, stayedOut: 1, backIn: 1, stayedIn: 0 });
+  const gb = positionPage(report, "GB", 0, 1, { term: "Panel", exact: true });
+  expect(gb.rechecks).toMatchObject({ compared: 1, stayedOut: 1, backIn: 0 });
+  expect(gb.rows[0]).toMatchObject({
+    recheck: "stayedOut", previousAfter: { rank: 11, checkedAt: "2026-12-29T12:00:00.000Z" },
+    after: { rank: null, observedDays: 3 },
+  });
+});
+
+test("launch dates, same-day repeats, conflicts and shallow checks cannot confirm a move", () => {
+  const report = pairs([
+    ...triple("repeat", [1, 15]), point("repeat", "2026-12-27T23:59Z", 12),
+    point("repeat", "2026-12-28T15:40Z", 15),
+    ...triple("conflict", [11, 5, 6]), point("conflict", "2026-12-28T12:00Z", 4),
+    ...triple("shallow", [10, 12]), point("shallow", "2026-12-29T23:58Z", 8, 9),
+    point("shallow", "2026-12-30T00:14Z", 15),
+    ...triple("empty", [1, 11]), point("empty", "2026-12-29T01:00Z", null, 0),
+    ...triple("short", [40, 4]), point("short", "2026-12-29T01:00Z", null, 10),
+    point("short", "2026-12-30T01:00Z", 7),
+    ...triple("first", [9, 11, 12]).slice(1),
+  ]);
+  expect(report.rows.find((row) => row.term === "empty")?.recheck).toBe("unconfirmed");
+  expect(report.rows.find((row) => row.term === "first")?.recheck).toBeNull();
+  expect(positionPage(report, undefined, 0, 10).rechecks).toMatchObject({ compared: 0, unconfirmed: 5 });
+  expect(report.rows.find((row) => row.term === "shallow")?.previousAfter?.returned).toBe(9);
+});

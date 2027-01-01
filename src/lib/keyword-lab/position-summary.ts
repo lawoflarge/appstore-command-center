@@ -66,3 +66,16 @@ export function topTenSummary(rows: Row[]) {
     largestRepeatedLoss: declines[0] ?? null,
   };
 }
+
+export function recheckSummary(rows: Row[]) {
+  const counts = {
+    compared: 0, stayedOut: 0, backIn: 0, stayedIn: 0, backOut: 0,
+    freshEntry: 0, freshExit: 0, held: 0, alwaysOutside: 0, unconfirmed: 0,
+  };
+  for (const row of rows) {
+    if (!row.recheck) continue;
+    counts[row.recheck]++;
+    if (row.recheck !== "unconfirmed") counts.compared++;
+  }
+  return counts;
+}

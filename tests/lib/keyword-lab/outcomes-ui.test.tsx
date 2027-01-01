@@ -351,3 +351,27 @@ test("switches to the wider calendar and labels the overlap without mixing old p
   expect(screen.queryByText("板取り 計算")).toBeNull();
   expect(calls).toEqual([true, false, true]);
 });
+
+test("recheck evidence can be isolated and exported with the intervening reading", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  const previousAfter = { ...later, rank: 12, checkedAt: "2026-03-11T09:00:00.000Z" };
+  const rows = [
+    { ...positions[3], previousAfter, recheck: "stayedOut" },
+    { ...positions[0], previousAfter, recheck: "backIn" },
+    { ...positions[3], term: "tools", previousAfter: null, recheck: "unconfirmed" },
+  ];
+  published(async () => Response.json({ data: { ...compared, rows } }));
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  expect(await screen.findByText(/1 of 2 exits held · 1 returned/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Position change"), { target: { value: "backIn" } });
+  expect(screen.getAllByText(/12 of 31/)).toHaveLength(1);
+  expect(screen.getByText("Missing a comparable second check for 1 change.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export 1 search" }));
+  const [, [header, record]] = csv.mock.calls[0];
+  expect(record[header.indexOf("Prior post-release checked UTC")]).toBe(previousAfter.checkedAt);
+  expect(record[header.indexOf("Top ten recheck")]).toBe("Back in top ten");
+  fireEvent.change(screen.getByLabelText("Storefront for positions"), { target: { value: "US" } });
+  expect(screen.getByText(/1 of 1 exit held · 0 returned/)).toBeTruthy();
+  expect(screen.getByText("No matching searches.")).toBeTruthy();
+});

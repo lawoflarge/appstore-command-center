@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { berlinDay, berlinTime } from "@/lib/dates";
 import { key } from "@/lib/keyword-lab/engine";
-import { fullLists, matchingPositions, topTenOutcome, topTenSummary } from "@/lib/keyword-lab/position-summary";
+import { fullLists, matchingPositions, recheckSummary, topTenOutcome, topTenSummary } from "@/lib/keyword-lab/position-summary";
 import type { PositionReport } from "@/lib/keyword-lab/release-positions";
 import { exportCSV, Limit, market, message, num, request } from "./common";
 import s from "./lab.module.css";
@@ -14,6 +14,14 @@ const labels = {
   shorter: "Inconclusive depth", empty: "Empty results", outside: "Outside both samples",
   missingBefore: "Missing before", missingAfter: "Missing after",
 } satisfies Record<Row["status"], string>;
+
+const rechecks = {
+  unconfirmed: "Needs another top ten check",
+  stayedOut: "Out of top ten twice", backIn: "Back in top ten",
+  stayedIn: "Top ten gain held", backOut: "Top ten gain reversed",
+  freshExit: "New top ten exit", freshEntry: "New top ten entry",
+  held: "Top ten on all three dates", alwaysOutside: "Outside top ten on all three dates",
+} satisfies Record<NonNullable<Row["recheck"]>, string>;
 
 function exportPositions(appId: string, report: PositionReport, rows: Row[]) {
   const { baseline, version, days, release, from, through, open, overlap, asOf } = report;
@@ -28,14 +36,23 @@ function exportPositions(appId: string, report: PositionReport, rows: Row[]) {
       ...fields.map((f) => "Before " + f), ...fields.map((f) => "After " + f),
       "Top ten outcome", "At least ten products on both dates",
       "Scope", "Baseline release UTC", "Next release UTC",
+      "Prior post-release rank", "Prior post-release depth", "Prior post-release checked UTC",
+      "Prior post-release source", "Top ten recheck",
     ],
     ...rows.map((r) => [
       appId, baseline, version, release, days, from, through, open ? "yes" : "no", overlap ? "yes" : "no", asOf,
       r.country, r.term, labels[r.status], r.change, ...values(r.before), ...values(r.after),
       topTenOutcome(r), r.before && r.after ? (fullLists(r) ? "yes" : "no") : null,
       bounds ? "Between releases" : "Calendar", bounds?.baseline ?? null, bounds?.next ?? null,
+      r.previousAfter?.rank ?? null, r.previousAfter?.returned ?? null, r.previousAfter?.checkedAt ?? null,
+      r.previousAfter?.source ?? null, r.recheck ? rechecks[r.recheck] : null,
     ]),
   ]);
+}
+
+function rankText(item: NonNullable<Row["before"]>) {
+  if (item.rank !== null) return num(item.rank) + " of " + num(item.returned);
+  return item.returned ? "Outside first " + num(item.returned) : "No results";
 }
 
 function Reading({ label, item }: { label: string; item: Row["before"] }) {
@@ -45,10 +62,7 @@ function Reading({ label, item }: { label: string; item: Row["before"] }) {
       <dt className={s.muted}>{label}</dt>
       {!item ? <dd>No check</dd> : (
         <>
-          <dd><strong>
-            {item.rank !== null ? num(item.rank) + " of " + num(item.returned)
-              : item.returned ? "Outside first " + num(item.returned) : "No results"}
-          </strong></dd>
+          <dd><strong>{rankText(item)}</strong></dd>
           <dd><small><time dateTime={item.checkedAt}>{berlinTime(item.checkedAt)}</time></small></dd>
           {berlinDay(new Date(item.checkedAt)) !== utc && <dd><small>{utc} UTC</small></dd>}
           <dd><small>
@@ -62,17 +76,41 @@ function Reading({ label, item }: { label: string; item: Row["before"] }) {
 }
 
 function Movement({ row }: { row: Row }) {
-  const { status, change } = row;
+  const { status, change, previousAfter: prior, recheck } = row;
   const tone = status === "up" || status === "entered" ? s.up : status === "down" || status === "left" ? s.down : s.muted;
   return (
     <dl className={s.window}>
       <div>
         <dt><strong><bdi dir="auto">{row.term}</bdi></strong> · {row.country}</dt>
         <dd className={tone}>{labels[status]}{change ? " " + num(Math.abs(change)) : ""}</dd>
+        {recheck && <dd><strong>{rechecks[recheck]}</strong></dd>}
+        {prior && <dd><small>
+          Prior check · {rankText(prior)} · <time dateTime={prior.checkedAt}>{berlinTime(prior.checkedAt)}</time>
+          {berlinDay(new Date(prior.checkedAt)) !== prior.checkedAt.slice(0, 10) && " · " + prior.checkedAt.slice(0, 10) + " UTC"}
+          {prior.source === "catalog-position" && " · Imported position only"}
+        </small></dd>}
       </div>
       <Reading label="Before" item={row.before} />
       <Reading label="After" item={row.after} />
     </dl>
+  );
+}
+
+function Rechecks({ rows }: { rows: Row[] }) {
+  const r = recheckSummary(rows);
+  const exits = r.stayedOut + r.backIn;
+  const entries = r.stayedIn + r.backOut;
+  const recent = r.freshExit + r.freshEntry;
+  if (!exits && !entries && !recent && !r.unconfirmed) return null;
+  return (
+    <div className={s.note}>
+      <strong>Did the top ten change hold?</strong>
+      <p className={s.muted}>Uses the last date checked before release and the last two dates checked afterward. A repeat requires at least ten results on all three dates.</p>
+      {exits > 0 && <p>{num(r.stayedOut)} of {num(exits)} {exits === 1 ? "exit" : "exits"} held · {num(r.backIn)} returned</p>}
+      {entries > 0 && <p>{num(r.stayedIn)} of {num(entries)} {entries === 1 ? "entry" : "entries"} held · {num(r.backOut)} dropped back out</p>}
+      {recent > 0 && <p>Changed on the latest check · {num(r.freshExit)} left · {num(r.freshEntry)} entered</p>}
+      {r.unconfirmed > 0 && <p>Missing a comparable second check for {num(r.unconfirmed)} {r.unconfirmed === 1 ? "change" : "changes"}.</p>}
+    </div>
   );
 }
 
@@ -115,7 +153,7 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
   function matches(r: Row, value: string) {
     if (value === "tenEntry") return fullLists(r) && topTenOutcome(r) === "Entry";
     if (value === "tenExit") return fullLists(r) && topTenOutcome(r) === "Exit";
-    return r.status === value;
+    return r.status === value || r.recheck === value;
   }
   const matching = status ? rows.filter((r) => matches(r, status)) : rows;
   const count = (value: string) => rows.filter((r) => matches(r, value)).length;
@@ -147,6 +185,10 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
             <option value="">All ({num(rows.length)})</option>
             <option value="tenExit">Left top ten · full lists ({num(count("tenExit"))})</option>
             <option value="tenEntry">Entered top ten · full lists ({num(count("tenEntry"))})</option>
+            <optgroup label="Top ten rechecks">
+              {Object.entries(rechecks).map(([id, name]) =>
+                <option key={id} value={id}>{name} ({num(count(id))})</option>)}
+            </optgroup>
             {Object.entries(labels).map(([id, name]) =>
               <option key={id} value={id}>{name} ({num(count(id))})</option>)}
           </select>
@@ -161,6 +203,7 @@ function Matches({ appId, report }: { appId: string; report: PositionReport }) {
         </div>
       )}
       <Visibility rows={rows} />
+      <Rechecks rows={rows} />
       <div className={s.spread}>
         <p role="status">{matching.length
           ? num(Math.min(shown, matching.length)) + " of " + num(matching.length) + " shown"
@@ -231,6 +274,9 @@ function Comparison({ appId, version, baseline, release, days, limited }: Anchor
             To confirm an entry or exit, the other list must reach the observed position.
             Top ten visibility includes comparable searches where both lists omitted the app. It excludes missing,
             empty and inconclusive results. Full lists contain at least ten products on each date.
+            Rechecks use distinct UTC dates. A move can reverse between samples. If only one of the last two
+            checks is usable, a change on it still needs another check. The recheck summary follows the
+            storefront and phrase filters, including when you filter rows by a specific change.
             The same phrase can move in several storefronts together.
             When Berlin and UTC dates differ, both appear. These checks cannot identify which keywords drove downloads.
           </details>

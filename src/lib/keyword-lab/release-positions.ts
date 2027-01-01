@@ -2,7 +2,7 @@ import { z } from "zod";
 import { berlinDay, ymd } from "@/lib/dates";
 import { country, term, type Workspace } from "./contract";
 import { key } from "./engine";
-import { matchingPositions, topTenSummary, type PositionQuery } from "./position-summary";
+import { matchingPositions, recheckSummary, topTenSummary, type PositionQuery } from "./position-summary";
 
 export type ReleaseWindow = {
   baseline: string;
@@ -49,6 +49,26 @@ function status(before: Side | null, after: Side | null): (typeof order)[number]
   return after.rank < before.rank ? "up" : after.rank > before.rank ? "down" : "same";
 }
 
+type Recheck = "unconfirmed" | "backIn" | "stayedOut" | "held" | "freshExit" | "stayedIn" | "backOut" | "freshEntry" | "alwaysOutside";
+
+// A top-ten change can be checked again only with two distinct dates
+// after release. Keep a weak reading visible instead of skipping over it.
+function recheck(before: Side | null, previous: Side | null, latest: Side | null): Recheck | null {
+  if (!before || before.returned < 10) return null;
+  const inside = (p: Side) => p.rank !== null && p.rank <= 10;
+  const usable = (p: Side | null): p is Side => !!p && p.returned >= 10 && status(before, p) !== "shorter";
+  if (!usable(previous) || !usable(latest)) {
+    const only = usable(previous) ? previous : usable(latest) ? latest : null;
+    return only && inside(before) !== inside(only) ? "unconfirmed" : null;
+  }
+  if (inside(before)) {
+    if (!inside(previous)) return inside(latest) ? "backIn" : "stayedOut";
+    return inside(latest) ? "held" : "freshExit";
+  }
+  if (inside(previous)) return inside(latest) ? "stayedIn" : "backOut";
+  return inside(latest) ? "freshEntry" : "alwaysOutside";
+}
+
 // The stored day is Berlin time. Select observations by their UTC instant
 // for both release windows and individual Apple reporting dates.
 export function dailyPositions(
@@ -91,9 +111,14 @@ export function comparePositions(history: Workspace["history"], window: ReleaseW
     const last = points.at(-1);
     if (!last) return [];
     const before = latestSide(points.filter((s) => s.checkedAt.slice(0, 10) < window.release));
-    const after = latestSide(points.filter((s) => s.checkedAt.slice(0, 10) > window.release));
+    const later = points.filter((s) => s.checkedAt.slice(0, 10) > window.release);
+    const previousAfter = latestSide(later.slice(-2, -1));
+    const after = latestSide(later);
     const change = before?.rank != null && after?.rank != null ? before.rank - after.rank : null;
-    return [{ term: last.term, country: last.country, before, after, change, status: status(before, after) }];
+    return [{
+      term: last.term, country: last.country, before, previousAfter, after, change,
+      status: status(before, after), recheck: recheck(before, previousAfter, after),
+    }];
   }).sort((a, b) =>
     order.indexOf(a.status) - order.indexOf(b.status) ||
     Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0) ||
@@ -115,7 +140,7 @@ export function positionPage(
   return {
     ...window, allStorefrontConflicts: conflicts, country: country ?? null, counts, total: matching.length, offset,
     ...(query.term ? { term: query.term, exact: query.exact ?? false } : {}),
-    topTen: topTenSummary(matching),
+    topTen: topTenSummary(matching), rechecks: recheckSummary(matching),
     rows: matching.slice(offset, offset + limit),
   };
 }
