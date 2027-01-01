@@ -34,7 +34,10 @@ type MatchedDownloads = Counts & {
   };
 };
 
+type TrafficSources = NonNullable<AnalyticsDay["trafficBySource"]>;
+
 export type FunnelStage = {
+  trafficSources?: TrafficSources;
   impressions: number; pageViews: number; downloads: number;
   downloadDays?: number;
   matched?: MatchedDownloads;
@@ -62,6 +65,7 @@ export interface FunnelDiagnosis {
     traffic?: {
       views: number; impressions: number; priorViews: number; priorImpressions: number;
       search?: { prior: number; current: number };
+      sources?: { prior: TrafficSources; current: TrafficSources };
     };
   };
 }
@@ -202,6 +206,18 @@ export function funnelWeeks(rows: FunnelDay[], day: string): {
     const traffic = week.map(reportedTraffic);
     if (!traffic.every(t => t !== undefined)) return totals;
     totals.searchImpressions = traffic.reduce((n, t) => n + (t["App Store search"]?.impressions ?? 0), 0);
+    // Discovery arrives separately. Keep its source counts even while Downloads lag.
+    if (week.every(row => row.discoveryProcessed)) {
+      const bySource: TrafficSources = {};
+      for (const day of traffic) {
+        for (const [source, counts] of Object.entries(day)) {
+          const total = bySource[source] ??= { impressions: 0, pageViews: 0 };
+          total.impressions += counts.impressions;
+          total.pageViews += counts.pageViews;
+        }
+      }
+      totals.trafficSources = bySource;
+    }
     // Search alerts additionally require a fully dated and reconciled split.
     if (!week.every((row): row is FunnelDay & Pick<AnalyticsDay, "bySource"> =>
         !!row.downloadsProcessed && !!row.bySource)) return totals;
@@ -255,6 +271,8 @@ export function diagnoseFunnel(
     coverage, through, downloads: today.downloads, baselineDownloads: baseline.downloads,
     traffic: { views: today.pageViews, impressions: today.impressions,
       priorViews: baseline.pageViews, priorImpressions: baseline.impressions,
+      sources: baseline.trafficSources && today.trafficSources
+        ? { prior: baseline.trafficSources, current: today.trafficSources } : undefined,
       search: baseline.searchImpressions !== undefined && today.searchImpressions !== undefined
         ? { prior: baseline.searchImpressions, current: today.searchImpressions } : undefined },
   };
