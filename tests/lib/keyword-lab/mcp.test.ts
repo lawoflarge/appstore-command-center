@@ -39,11 +39,12 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     const positions = { appId: "123", version: "1.0", days: 7 };
     expect(tools.find((t) => t.name === "release_positions")?.inputSchema.properties).toMatchObject({
       term: { type: "string" }, exact: { type: "boolean", default: false }, betweenReleases: { type: "boolean" },
+      includeRecentSearch: { type: "boolean" },
     });
     const empty = await client.callTool({ name: "release_positions", arguments: { ...positions, exact: true } });
     expect(empty.isError).toBe(true);
     expect(JSON.stringify(empty.content)).toContain("term");
-    for (const extra of [{ betweenReleases: "false" }, { days: 0 }, { country: "ZZ" }, { limit: 201 }, { release: "2026-03-01" }, { version: "../data" }]) {
+    for (const extra of [{ includeRecentSearch: "false" }, { betweenReleases: "false" }, { days: 0 }, { country: "ZZ" }, { limit: 201 }, { release: "2026-03-01" }, { version: "../data" }]) {
       const bad = await client.callTool({ name: "release_positions", arguments: { ...positions, ...extra } });
       expect(bad.isError).toBe(true);
     }
