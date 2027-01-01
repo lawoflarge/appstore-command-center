@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { berlinDay, berlinTime } from "@/lib/dates";
 import type { Workspace } from "@/lib/keyword-lab/contract";
 import { fold, key } from "@/lib/keyword-lab/engine";
-import { releaseCheck } from "@/lib/keyword-lab/release-check";
+import { isRejectedVersion, releaseCheck } from "@/lib/keyword-lab/release-check";
 import { exportCSV, language, market, num, type Platform } from "./common";
 import s from "./lab.module.css";
 
@@ -32,13 +32,14 @@ function repeatedWords(changes: Changes) {
 }
 
 export default function ReleaseCheck({ data, platform }: { data: Workspace; platform: Platform }) {
-  const report = useMemo(() => releaseCheck(data, platform), [data, platform]);
+  const report = useMemo(() => releaseCheck(data, platform) ?? releaseCheck(data, platform, "rejected"), [data, platform]);
   const groups = useMemo(() => repeatedWords(report?.changes ?? []), [report]);
   const [filter, setFilter] = useState("");
   const [limit, setLimit] = useState(4);
   const [all, setAll] = useState(false);
   if (!report) return null;
   const { live, staged, state, compared, added, unavailable, ranked, changes } = report;
+  const rejected = isRejectedVersion(state);
   const count = changes.length;
   const visible = changes.filter((r) => r.alsoVisibleIn.length).length;
   const selected = groups.find((g) => g.id === filter);
@@ -53,9 +54,9 @@ export default function ReleaseCheck({ data, platform }: { data: Workspace; plat
     setAll(false);
   }
   function download() {
-    exportCSV("release-searches-" + data.id + "-" + platform, [
-      ["App ID", "Platform", "Live", "Next", "State", "Store", "Query", "Position", "Results", "Berlin day",
-        "Checked UTC", "Locale", "Missing words", "Phrase removed from", "Compound lost", "Next keyword bytes",
+    exportCSV((rejected ? "rejected-wording-" : "release-searches-") + data.id + "-" + platform, [
+      ["App ID", "Platform", "Live", rejected ? "Rejected version" : "Next", "State", "Store", "Query", "Position", "Results", "Berlin day",
+        "Checked UTC", "Locale", "Missing words", "Phrase removed from", "Compound lost", rejected ? "Rejected keyword bytes" : "Next keyword bytes",
         "Still visible in"],
       ...changes.flatMap((r) => r.losses.map((l) => [
         data.id, platform, live, staged, state, r.country, r.term, r.rank, r.returned,
@@ -65,15 +66,16 @@ export default function ReleaseCheck({ data, platform }: { data: Workspace; plat
     ]);
   }
   return (
-    <details className={count || unavailable.length ? s.alert : s.note} aria-label="Release wording">
+    <details className={rejected || count || unavailable.length ? s.alert : s.note} aria-label="Release wording">
       <summary>
-        {live} → {staged} · {count ? num(count) + " ranked " + (count === 1 ? "query" : "queries") + " to review"
+        {rejected ? "Rejected " + staged + " vs live " + live : live + " → " + staged} · {count ? num(count) + " ranked " + (count === 1 ? "query" : "queries") + " to review"
           : !ranked ? "No comparable ranked searches" : "No wording losses found in ranked searches"}
         {unavailable.length > 0 && <> · {num(unavailable.length)} {unavailable.length === 1 ? "language" : "languages"} unverified</>}
       </summary>
       <div className={s.stack}>
         <p>
-          {staged} is {state.replaceAll("_", " ").toLowerCase()}. Compared {num(compared.length)} shared
+          {rejected ? "This wording check cannot establish why Apple rejected the version or whether a correction is ready." :
+            staged + " is " + state.replaceAll("_", " ").toLowerCase() + "."} Compared {num(compared.length)} shared
           {compared.length === 1 ? " language" : " languages"} across all storefronts using Apple’s name,
           subtitle and keyword fields. Private drafts are excluded.
           {added.length > 0 && <> {num(added.length)} new {added.length === 1 ? "language has" : "languages have"} no live baseline.</>}
@@ -127,7 +129,7 @@ export default function ReleaseCheck({ data, platform }: { data: Workspace; plat
           {rows.length > 5 && <button className={s.btn} onClick={() => setAll(!all)}>
             {all ? "Show fewer" : "Show all " + num(rows.length)}
           </button>}
-          <button className={s.btn} onClick={download}>Export release comparison</button>
+          <button className={s.btn} onClick={download}>{rejected ? "Export rejected wording" : "Export release comparison"}</button>
           {selected && rows.length < count && <small>Export includes all {num(count)} queries.</small>}
         </div>}
       </div>
