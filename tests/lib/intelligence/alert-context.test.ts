@@ -481,6 +481,95 @@ test("does not describe timing from a partial delivery or a refreshed total", as
   expect((await snapshotFor(rows, saved))[0].detail).not.toContain("other six weekdays");
 });
 
+function oneDayShift(withinSearch: boolean): AnalyticsDay[] {
+  return searchRows().map((row, i) => {
+    const list = i === 3 ? 14 : i === 10 ? 0 : 1;
+    const lost = i < 7 && i !== 3 ? 2 : 0;
+    const gained = i === 10 ? 14 : 0;
+    const product = withinSearch ? lost + gained : 0;
+    return {
+      ...row, impressions: 100, discoveryProcessed: row.day, downloads: list + lost + gained,
+      bySource: { "App Store search": list + product, "App Store browse": withinSearch ? 0 : lost,
+        "App referrer": withinSearch ? 0 : gained },
+      trafficBySource: { "App Store search": { impressions: 100, pageViews: row.pageViews } },
+      searchDownloadPages: { list, product, other: 0 },
+    };
+  });
+}
+
+test("isolates a Search loss even when the other six weekdays lost Browse downloads", async () => {
+  const [item] = await snapshotFor(oneDayShift(false));
+  expect(item.detail).toContain("First downloads went from 32 to 20");
+  expect(item.detail).toContain("Search 20 → 6");
+  expect(item.detail).toContain("Browse 12 → 0");
+  expect(item.detail).toContain("Search first downloads on 2026-06-24 and 2026-07-01 · 14 → 0 · other six weekdays 6 → 6");
+  expect(item.recommendation).toMatch(/dates/);
+  expect(item.recommendation).not.toMatch(/screenshot|keyword|would not trigger/i);
+  expect(item.period).toEqual({ through: "2026-07-04", metric: "downloads" });
+});
+
+test("keeps the referral destination and requires the complete source split", async () => {
+  const rows = oneDayShift(false);
+  for (const row of rows) {
+    const source = row.bySource;
+    [source["App Store search"], source["App referrer"]] = [source["App referrer"], source["App Store search"]];
+    delete row.searchDownloadPages;
+  }
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("First downloads from app referrals on 2026-06-24 and 2026-07-01");
+  expect(item.destination).toBe("referrals");
+  rows[0].bySource["App referrer"]++;
+  expect((await snapshotFor(rows))[0].detail).not.toContain("other six weekdays");
+});
+
+test("isolates a results list loss even when the rest of Search declined across the week", async () => {
+  const rows = oneDayShift(true);
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("Search 32 → 20");
+  expect(item.detail).toContain("Results list 20 → 6 · Product page 12 → 14");
+  expect(item.detail).toContain("Search results list first downloads on 2026-06-24 and 2026-07-01 · 14 → 0 · other six weekdays 6 → 6");
+  expect(item.recommendation).toMatch(/dates/);
+  expect(item.recommendation).not.toMatch(/screenshot|keyword|would not trigger/i);
+  delete rows[0].searchDownloadPages;
+  expect((await snapshotFor(rows))[0].detail).not.toContain("other six weekdays");
+});
+
+test("reports a reversal for the leading Search page without picking a page on a tie", async () => {
+  const rows = oneDayShift(true);
+  for (const row of rows) {
+    const page = row.searchDownloadPages!;
+    [page.list, page.product] = [page.product, page.list];
+  }
+  rows[13].searchDownloadPages!.product++;
+  rows[13].bySource["App Store search"]++;
+  rows[13].downloads++;
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("Search product page first downloads on 2026-06-24 and 2026-07-01 · 14 → 0 · other six weekdays 6 → 7");
+  expect(item.recommendation).not.toMatch(/screenshot|keyword/i);
+  rows[3].downloads = rows[3].bySource["App Store search"] = rows[3].searchDownloadPages!.product = 13;
+  rows[10].downloads = rows[10].bySource["App Store search"] = rows[10].searchDownloadPages!.list = 0;
+  const [tie] = await snapshotFor(rows);
+  expect(tie.detail).toContain("Results list 12 → 0 · Product page 19 → 7");
+  expect(tie.detail).not.toContain("other six weekdays");
+});
+
+test("isolates a Search visibility decline that disappears outside one date pair", async () => {
+  const rows: AnalyticsDay[] = searchRows().map((row, i) => {
+    const impressions = i === 6 ? 500 : 100, pageViews = row.downloads * 5;
+    return { ...row, impressions, pageViews, discoveryProcessed: row.day,
+      trafficBySource: { "App Store search": { impressions, pageViews } } };
+  });
+  const [item] = await snapshotFor(rows);
+  expect(item.kind).toBe("search_visibility");
+  expect(item.detail).toContain("Search impressions 1100 → 700");
+  expect(item.detail).toContain("Search impressions on 2026-06-27 and 2026-07-04 · 500 → 100 · other six weekdays 600 → 600");
+  expect(item.recommendation).toMatch(/dates/);
+  expect(item.recommendation).not.toMatch(/screenshot|keyword|would not trigger/i);
+  expect(item.period).toEqual({ through: "2026-07-04", metric: "impressions" });
+  delete rows[0].discoveryProcessed;
+  expect((await snapshotFor(rows))[0].detail).not.toContain("other six weekdays");
+});
+
 function decliningSearch() {
   // App referrals rise while Search falls. The totals and traffic stay flat.
   return traffic().map((row, i) => {
