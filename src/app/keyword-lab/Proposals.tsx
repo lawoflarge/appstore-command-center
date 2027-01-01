@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { BERLIN_TIME_ZONE } from "@/lib/dates";
-import type { Results } from "@/lib/keyword-lab/contract";
+import DraftChecks from "./DraftChecks";
+import { draftComparison } from "@/lib/keyword-lab/release-check";
+import type { Results, Workspace } from "@/lib/keyword-lab/contract";
 import type { Proposal } from "@/lib/keyword-lab/proposals";
 import { exportCSV, language, message, num, request } from "./common";
 import s from "./lab.module.css";
@@ -30,7 +32,10 @@ function download(p: Proposal) {
   exportCSV("proposal-" + p.appId + "-" + p.revision.slice(0, 10), values);
 }
 
-function Snapshot({ appId, locale }: { appId: string; locale: string }) {
+type Props = { data: Workspace; locale: string };
+
+function Snapshot({ data, locale }: Props) {
+  const appId = data.id;
   const [revision, choose] = useState<string>();
   const [languageCode, changeLanguage] = useState(locale);
   const [page, setPage] = useState<Results["proposals"]>();
@@ -71,7 +76,10 @@ function Snapshot({ appId, locale }: { appId: string; locale: string }) {
           </select>
         </label>
       </div>
-      {pending ? <p role="status">Loading saved revision…</p> : <Evidence proposal={p} row={row} />}
+      {pending ? <p role="status">Loading saved revision…</p> : <>
+        <DraftChecks report={draftComparison(data, "IOS", [{ ...row.proposed, locale: row.locale }])} />
+        <Evidence proposal={p} row={row} />
+      </>}
     </article>
   );
 }
@@ -119,14 +127,14 @@ function Evidence({ proposal: p, row }: { proposal: Proposal; row: Proposal["row
   );
 }
 
-export default function Proposals({ appId, locale }: { appId: string; locale: string }) {
+export default function Proposals({ data, locale }: Props) {
   const [open, toggle] = useState(false);
   return (
     <>
       <div><button className={s.btn} aria-expanded={open} onClick={() => toggle(!open)}>
         {open ? "Hide private proposals" : "Show private proposals"}
       </button></div>
-      {open && <Snapshot key={appId} appId={appId} locale={locale} />}
+      {open && <Snapshot key={data.id} data={data} locale={locale} />}
     </>
   );
 }

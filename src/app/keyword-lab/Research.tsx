@@ -1,7 +1,9 @@
 import { preview } from "@/lib/keyword-lab/audit";
 import { rankedChanges } from "@/lib/keyword-lab/locales";
 import { useState } from "react";
-import type { Draft } from "@/lib/keyword-lab/contract";
+import type { Draft, Workspace } from "@/lib/keyword-lab/contract";
+import { draftComparison } from "@/lib/keyword-lab/release-check";
+import DraftChecks from "./DraftChecks";
 import {
   blank,
   bytes,
@@ -409,7 +411,8 @@ export function Competitors({
 }
 
 type EditProps = {
-  samples: Sample[];
+  data: Workspace;
+  platform: string;
   draft: Copy;
   edit: (value: Copy) => void;
   listing?: Listing;
@@ -420,10 +423,11 @@ type EditProps = {
   canSave: boolean;
   save: () => void;
 };
-export function Editor({ draft, edit, listing, locale, research, busy, saved, canSave, save, samples }: EditProps) {
+export function Editor({ draft, edit, listing, locale, research, busy, saved, canSave, save, data, platform }: EditProps) {
   const alerts = issues(draft);
   const original = listing ?? blank;
-  const losses = listing ? rankedChanges(listing, draft, samples) : [];
+  const check = draftComparison(data, platform, [{ ...draft, locale }]);
+  const losses = listing && !data.external && !check?.locales.length ? rankedChanges(listing, draft, data.samples) : [];
   const proposal = optimize(draft, locale, research.candidates);
   const changes = preview(draft, research.ranked, locale).filter((c) => c.before !== c.after);
   const items = research.suggestions
@@ -526,6 +530,7 @@ export function Editor({ draft, edit, listing, locale, research, busy, saved, ca
           )}
         </div>
         <div className={s.stack}>
+          <DraftChecks report={check} />
           {losses.length > 0 && (
             <section aria-label="Ranked searches to review" className={s.alert}>
               <h3>Ranked searches to review</h3>

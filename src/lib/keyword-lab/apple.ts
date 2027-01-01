@@ -37,12 +37,15 @@ export async function metadata(id: string) {
     // Only the newest version and one public version survive below. Keep
     // conflicting rejected or in-flight rows from disappearing in that reduction.
     const rejected = isRejectedVersion(rows[0].attributes.appStoreState);
-    const releaseConflict = ambiguousReleases(candidates.map((v) => v.attributes.appStoreState), rejected ? "rejected" : "next");
-    return [...new Set([rows[0], ...(live ? [live] : [])])].map((v) => ({ v, releaseConflict }));
+    const states = candidates.map((v) => v.attributes.appStoreState);
+    const releaseConflict = ambiguousReleases(states, rejected ? "rejected" : "next");
+    // Drafts can compare against either type. Check for both before reducing the response.
+    const draftConflict = ambiguousReleases(states, "rejected");
+    return [...new Set([rows[0], ...(live ? [live] : [])])].map((v) => ({ v, releaseConflict, draftConflict }));
   });
   const infoCache = new Map<string, Promise<Resource[]>>();
   return Promise.all(
-    current.map(async ({ v, releaseConflict }) => {
+    current.map(async ({ v, releaseConflict, draftConflict }) => {
       const state = v.attributes.appStoreState ?? "UNKNOWN";
       const exact = infos.filter((i) => i.attributes.appStoreState === state);
       const info =
@@ -77,6 +80,7 @@ export async function metadata(id: string) {
         createdDate: v.attributes.createdDate ?? undefined,
         verifiedLocales,
         releaseConflict,
+        draftConflict,
         state,
         listings,
       };

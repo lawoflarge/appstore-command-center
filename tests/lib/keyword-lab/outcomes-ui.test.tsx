@@ -263,7 +263,17 @@ test("load a draft on demand without changing outcomes, including a same-version
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
     const { action, input } = JSON.parse(String(init.body));
     calls.push(action);
-    if (action === "workspace") return Response.json({ data: workspace });
+    if (action === "workspace") {
+      const common = { platform: "IOS", verifiedLocales: ["en-GB"] };
+      const entry = { locale: "en-GB", name: "Saw", subtitle: "Check offcuts", description: "" };
+      return Response.json({ data: { ...workspace, versions: [
+        { ...common, id: "v1", state: "READY_FOR_SALE", version: "1.0", createdDate: "2025-03-07T08:20:00Z",
+          listings: [{ ...entry, keywords: "timber" }] },
+        { ...common, id: "v2", state: "REJECTED", version: "1.1", createdDate: "2025-03-08T08:20:00Z",
+          listings: [{ ...entry, keywords: "sheets" }] },
+      ], samples: [{ term: "timber", country: "GB", rank: 7, returned: 13, top: [],
+        day: "2025-03-08", checkedAt: "2025-03-08T09:00:00Z" }] } });
+    }
     if (action === "outcomes") return Response.json({ data: [outcome] });
     const revisions = versions.map((revision) => ({
       revision, version: "2.0", build: "7", recorded: "2025-03-07T09:00:00.000Z", locales: 2,
@@ -289,6 +299,8 @@ test("load a draft on demand without changing outcomes, including a same-version
   fireEvent.click(screen.getByRole("button", { name: "Show private proposals" }));
   await screen.findByText("Board plans");
   expect(screen.getByText("Previous name")).toBeTruthy();
+  expect(screen.getByText(/Live 1\.0 → Rejected 1\.1 → Draft/)).toBeTruthy();
+  expect(screen.getByText(/Wording restored for 1 search/)).toBeTruthy();
   expect(screen.getByText(/Store copy · 1\.0/)).toBeTruthy();
   expect(screen.getByText("3 of 8")).toBeTruthy();
   expect(screen.getByText("No results")).toBeTruthy();
@@ -303,6 +315,8 @@ test("load a draft on demand without changing outcomes, including a same-version
   fireEvent.change(screen.getByLabelText("Proposal language"), { target: { value: "de-DE" } });
   expect(screen.getByText("Zuschnitt")).toBeTruthy();
   expect(screen.getByText("No prior listing")).toBeTruthy();
+  expect(screen.getByText(/Comparison unavailable/)).toBeTruthy();
+  expect(screen.queryByText(/Wording restored for 1 search/)).toBeNull();
   expect(screen.getByText("No saved searches for this language.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Export all 2 locales/ }));
   const [filename, csv] = exported.mock.calls[0];

@@ -3,7 +3,7 @@
 import { audit } from "@/lib/keyword-lab/audit";
 import { storefrontChanges } from "@/lib/keyword-lab/storefront-changes";
 import { positionPage } from "@/lib/keyword-lab/release-positions";
-import { releaseCheck } from "@/lib/keyword-lab/release-check";
+import { draftComparison, releaseCheck } from "@/lib/keyword-lab/release-check";
 import { localePlan } from "@/lib/keyword-lab/locales";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -233,7 +233,7 @@ server.registerTool(
   "optimize_locales",
   {
     description:
-      "Check up to 50 proposed listings for one owned version. Compare one query and up to four alternatives per locale. Flag ranked queries losing word coverage or disappearing as phrases from the name and subtitle. Only exact saved queries provide evidence. No live searches or writes.",
+      "Check up to 50 proposed listings for one owned version. Compare one query and up to four alternatives per locale. Flag ranked queries losing word coverage or disappearing as phrases from the name and subtitle. Compare proposals with both the live and upcoming or rejected version where available. Only exact saved queries provide evidence. No live searches or writes.",
     inputSchema: actions.workspace
       .omit({ country: true })
       .extend({
@@ -272,6 +272,7 @@ server.registerTool(
         state: version.state,
         reviewRequired: true,
         locales: localePlan(version, w, proposals),
+        wordingCheck: draftComparison(w, version.platform, proposals),
       };
     }),
 );

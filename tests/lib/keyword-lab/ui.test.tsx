@@ -770,3 +770,28 @@ test("the selected search shows word sources and a hyphenated spelling separatel
   expect(info.getByText("wifi").closest("li")?.textContent).toContain("No match");
   expect(info.getByText("wi-fi").closest("li")?.textContent).toContain("Title");
 });
+
+test("editing an incoming release catches a live loss and shows when both versions are covered", async () => {
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  const live = { ...w.versions[0], verifiedLocales: ["en-US"], createdDate: "2025-11-02T00:00:00Z" };
+  const staged = {
+    ...live, id: "v2", version: "1.1", state: "WAITING_FOR_REVIEW", createdDate: "2026-01-02T00:00:00Z",
+    listings: [{ ...listing, keywords: "steel,saw" }],
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, versions: [live, staged],
+    samples: [{ ...sample, checkedAt: "2026-01-03T09:00:00+01:00" }],
+  } }));
+  render(<Lab apps={[app]} />);
+  fireEvent.change(await screen.findByLabelText("Version"), { target: { value: "v2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Optimize" }));
+  const report = within(await screen.findByRole("region", { name: "Compare draft with both versions" }));
+  expect(report.getByText(/Wording missing for 1 search/)).toBeTruthy();
+  expect(report.getByText("wood")).toBeTruthy();
+  expect(report.getByText(/100% → 0% → 0%/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Keywords ·/), { target: { value: "steel,saw,wood" } });
+  expect(report.getByText(/Wording restored for 1 search/)).toBeTruthy();
+  expect(report.getByText(/100% → 0% → 100%/)).toBeTruthy();
+  fireEvent.click(report.getByRole("button", { name: "Export wording check" }));
+  expect(output.mock.calls[0][1][1]).toEqual(expect.arrayContaining(["en-US", "wood", "1.0", "1.1", 10, "2026-01-03T08:00:00.000Z"]));
+});

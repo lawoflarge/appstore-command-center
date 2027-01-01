@@ -30,6 +30,8 @@ export type Version = {
   createdDate?: string;
   /** Apple returned conflicting release candidates for this platform. */
   releaseConflict?: boolean;
+  /** A draft could refer to multiple rejected or upcoming versions. */
+  draftConflict?: boolean;
   /** Only locale pairs tied to a single App Info record in this exact state. */
   verifiedLocales?: string[];
 };

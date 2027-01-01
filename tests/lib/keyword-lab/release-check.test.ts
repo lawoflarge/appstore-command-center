@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Version, Workspace } from "@/lib/keyword-lab/contract";
-import { releaseCheck } from "@/lib/keyword-lab/release-check";
+import { draftComparison, releaseCheck } from "@/lib/keyword-lab/release-check";
 
 const listing = { locale: "en-US", name: "Wood shop", subtitle: "Cut list", keywords: "timber", description: "" };
 const live: Version = {
@@ -132,4 +132,54 @@ test("a direction mark in a ranked Arabic phrase does not hide a lost word", () 
   expect(result?.changes[0].losses[0]).toMatchObject({
     locale: "ar-SA", missing: ["الشبكة"], lostFrom: "name",
   });
+});
+
+const data = { external: false, metadataError: false, versions: [live, next], samples: [sample] };
+test("checks live and incoming wording even if the draft merely copies the incoming version", () => {
+  const draft = next.listings[0];
+  const check = (keywords: string) => draftComparison(data, "IOS", [{ ...draft, keywords }])?.locales[0];
+  expect(check("list,sheet")).toMatchObject({
+    locale: "en-US", ranked: 1, changes: [{
+      term: "timber sheet", country: "US", live: 50, incoming: 50, proposed: 50,
+      incomingLoss: { missing: ["timber"] }, vsLive: { missing: ["timber"] }, vsIncoming: null,
+    }],
+  });
+  expect(check("timber")).toMatchObject({
+    changes: [{ vsLive: null, vsIncoming: { missing: ["sheet"] } }],
+  });
+  expect(check("timber,sheet")).toMatchObject({
+    changes: [{ incomingLoss: { missing: ["timber"] }, proposed: 100, vsLive: null, vsIncoming: null }],
+  });
+});
+
+test("distinguishes restoring a visible phrase from retaining only its individual words", () => {
+  const draft = next.listings[0];
+  const copy = { ...data, samples: [{ ...sample, term: "cut list" }] };
+  const reviewed = draftComparison(copy, "IOS", [draft]);
+  expect(reviewed?.locales[0].changes[0]).toMatchObject({
+    vsLive: { lostFrom: "subtitle", missing: [] }, incomingLoss: { lostFrom: "subtitle" }, proposed: 100,
+  });
+  const restored = draftComparison(copy, "IOS", [{ ...draft, subtitle: "Cut list" }]);
+  expect(restored?.locales[0].changes[0].vsLive).toBeNull();
+});
+
+test("paired wording checks require current, unambiguous owner data and ranked evidence", () => {
+  const drafts = [listing];
+  for (const w of [
+    { ...data, external: true }, { ...data, metadataError: true },
+    ...[{ ...next, version: "0.9" }, { ...next, releaseConflict: true }, { ...next, id: live.id },
+      { ...next, createdDate: live.createdDate }, { ...next, platform: "MAC_OS" },
+    ].map((v) => ({ ...data, versions: [live, v] })),
+    { ...data, versions: [live, next, { ...next, id: "another", state: "REJECTED" }] },
+  ]) expect(draftComparison(w, "IOS", drafts)).toBeNull();
+  const rejection = { ...data, versions: [live, { ...next, state: "REJECTED" }] };
+  expect(draftComparison(rejection, "IOS", drafts)?.state).toBe("REJECTED");
+  for (const v of [{ ...next, listings: [listing, listing] }, { ...next, verifiedLocales: [] }]) {
+    expect(draftComparison({ ...data, versions: [live, v] }, "IOS", drafts)).toMatchObject({
+      locales: [], unavailable: ["en-US"],
+    });
+  }
+  for (const samples of [[], [sample, { ...sample, rank: 7 }], [{ ...sample, rank: null }]]) {
+    expect(draftComparison({ ...data, samples }, "IOS", drafts)?.locales[0]).toMatchObject({ ranked: 0, changes: [] });
+  }
 });
