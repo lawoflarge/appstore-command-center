@@ -176,3 +176,75 @@ it("hides stale previous-month figures and preserves the current forecast", asyn
   expect(screen.queryByText(/first downloads reported/)).toBeNull();
   expect(screen.getByText(/5 reported · 39 projected/)).toBeTruthy();
 });
+
+// A recent collection time alone does not mean every app was refreshed.
+it("shows checked apps and flags stale or failed data without exposing service errors", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2027-01-01T04:30:00Z"));
+  const at = "2027-01-01T04:00:00Z";
+  const ok = { ok: true, at };
+  const failed = { ok: false, at, error: "private details from the provider" };
+  const snapshot = await runIntelligence({
+    day: "2027-01-01", apps: ["1", "2", "3", "4", "5", "6", "7"].map(id => app(id, "2026-12-30", 2)),
+  });
+  config.apps = { "5": { hidden: true } };
+  const status = {
+    lastRun: at, activeAppIds: ["1", "2", "3", "4", "5", "7"],
+    cronAttempts: { "2": at },
+    perApp: {
+      "1": { analytics: ok, reviews: failed },
+      "2": { analytics: { ok: true, at: "2026-12-31T04:29:59Z" } },
+      "3": { analytics: failed },
+      "4": { analytics: { ok: true, at: "2026-12-31T04:30:00Z" }, intelligence: failed },
+      "5": { analytics: failed },
+      "6": { intelligence: failed },
+      "7": { analytics: { ok: true, at: "2027-01-01T05:30:00Z" } },
+    },
+  };
+  readJson.mockImplementation(async (path: string) => path === "data/run-status.json" ? status : snapshot);
+  render(await InsightsPage());
+  expect(screen.getByText(/2 of 5 apps checked in the last 24 hours/)).toBeTruthy();
+  const details = screen.getByText(/Check data for 4 apps/).closest("details")!;
+  expect(details.textContent).toContain("App 2");
+  expect(details.textContent).toMatch(/App 3.*Analytics check failed/);
+  expect(details.textContent).toMatch(/App 4.*Insights update incomplete/);
+  expect(details.textContent).toContain("App 7");
+  expect(details.textContent).not.toMatch(/App [156]|private details|2027-01-01T05:30/);
+  expect(details.textContent).toMatch(/31 Dec.*05:29.*CET/);
+  expect(document.body.textContent).not.toContain("private details");
+});
+
+it("keeps the saved forecast when refresh status is unavailable", async () => {
+  const snapshot = await runIntelligence({ day: "2027-01-02", apps: [app("1", "2027-01-01", 4)] });
+  readJson.mockImplementation(async (path: string) => {
+    if (path === "data/run-status.json") throw Error("untrusted provider text");
+    return snapshot;
+  });
+  render(await InsightsPage());
+  expect(screen.getByText(/Analytics check times unavailable/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "January 2027 forecast" })).toBeTruthy();
+  expect(document.body.textContent).not.toContain("untrusted provider text");
+});
+
+it("avoids a refresh warning for a successful check awaiting Apple reports", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2027-01-01T04:30:00Z"));
+  const ok = { ok: true, at: "2027-01-01T04:00:00Z" };
+  const snapshot = await runIntelligence({ day: "2027-01-01", apps: [app("1", "2026-12-30", 2)] });
+  readJson.mockImplementation(async (path: string) => path === "data/run-status.json"
+    ? { perApp: { "1": { analytics: ok, intelligence: ok } } } : snapshot);
+  render(await InsightsPage());
+  expect(screen.getByText(/1 of 1 app checked in the last 24 hours/)).toBeTruthy();
+  expect(screen.getByText("Awaiting reports")).toBeTruthy();
+  expect(screen.queryByText(/Check data for/)).toBeNull();
+  expect(document.body.textContent).not.toContain("every four hours");
+});
+
+it("keeps the forecast if the saved active-app list is malformed", async () => {
+  const snapshot = await runIntelligence({ day: "2027-01-02", apps: [app("1", "2027-01-01", 4)] });
+  readJson.mockImplementation(async (path: string) => path === "data/run-status.json"
+    ? { perApp: {}, activeAppIds: {} } : snapshot);
+  render(await InsightsPage());
+  expect(screen.getByText(/Analytics check times unavailable/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "January 2027 forecast" })).toBeTruthy();
+});

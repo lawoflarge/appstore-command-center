@@ -169,7 +169,7 @@ export default async function Glance() {
           <Card>
             <div className="text-sm">
               No apps to show yet. Apple&apos;s sales and analytics reports can take a day or
-              two to arrive. The dashboard checks for updates about every four hours.
+              two to arrive. Scheduled checks rotate through apps.
             </div>
           </Card>
         )}

@@ -1,3 +1,4 @@
+import { isCalendarDay } from "@/lib/countFrom";
 import type { RunStatus } from "@/lib/store/paths";
 
 // A manual refresh splits the full list into bounded requests.
@@ -33,13 +34,23 @@ export function selectOldestBatch(
     .slice(0, Math.max(0, size));
 }
 
+// Only a completed check has an instant. Apple day labels and reserved work do not.
+export function analyticsCheck(mark: RunStatus["perApp"][string]["analytics"] | undefined, now: number) {
+  if (mark?.ok === false) return "failed";
+  const iso = mark?.at;
+  if (mark?.ok !== true || typeof iso !== "string" || !isCalendarDay(iso.slice(0, 10)) ||
+      !/^T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(iso.slice(10))) return "unknown";
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at) || at > now) return "unknown";
+  return now - at <= 86_400_000 ? "recent" : "older";
+}
+
 export function syncCoverage(ids: string[], perApp: RunStatus["perApp"], now: number) {
   let recent = 0;
   let failed = 0;
   for (const id of ids) {
     const marks = perApp[id];
-    const analytics = marks?.analytics;
-    if (analytics?.ok && Date.parse(analytics.at) >= now - 86_400_000) recent++;
+    if (analyticsCheck(marks?.analytics, now) === "recent") recent++;
     if (marks && Object.values(marks).some((mark) => !mark.ok)) failed++;
   }
   return { recent, failed };
