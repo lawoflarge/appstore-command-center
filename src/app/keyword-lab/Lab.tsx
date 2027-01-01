@@ -17,7 +17,9 @@ type Tab = (typeof sections)[number];
 
 type LabProps = { apps: App[]; requested?: string; marketsView?: boolean; storefront?: string; period?: MarketPeriod };
 
-function entryKey(id?: string, markets?: boolean, country = "US", period?: MarketPeriod) {
+// A generic rankings link can compare storefronts. An explicit US link cannot
+// share its navigation key or its permission to discard a draft.
+function entryKey(id?: string, markets?: boolean, country = "", period?: MarketPeriod) {
   const context = markets && period ? `${period.through}/${period.metric}/` : "";
   return id ? `${id}/${country}/${context}${markets ? "markets" : "rankings"}` : "";
 }
@@ -32,7 +34,7 @@ export default function Lab({ apps, requested, marketsView, storefront, period }
   const preferred = linked ?? visible[0];
   const initialCountry = linked && storefront ? storefront : "US";
   const target = linked && marketsView ? period : undefined;
-  const entry = entryKey(linked?.id, marketsView, initialCountry, target);
+  const entry = entryKey(linked?.id, marketsView, storefront, target);
   const [opened, setOpened] = useState({ key: entry, target });
   const [selection, setSelection] = useState(choice(preferred));
   // Only an explicit public selection may open a workspace outside the portfolio.
@@ -351,6 +353,11 @@ type WorkProps = {
   confirmExit: () => boolean;
 };
 
+function defaultComparison(data: Workspace, country: string) {
+  return !data.samples.some((r) => r.country === country) &&
+    (data.history.length > 0 || data.samples.length > 0 || data.watches.length > 0 || data.seeds.length > 0);
+}
+
 function Workbench({
   initial,
   entry,
@@ -372,23 +379,21 @@ function Workbench({
   const [edits, setEdits] = useState<{ target: string; copy: Copy }>();
   const [lastEntry, setLastEntry] = useState(entry);
   const [tab, setTab] = useState<Tab>(entryTab);
+  const explicitCountry = entry === entryKey(initial.id, false, country);
+  const [compare, setCompare] = useState(() => !explicitCountry && defaultComparison(initial, country));
   // Keep the latest drafts, watches and samples when only the URL tab changes.
   if (entry !== lastEntry) {
     setLastEntry(entry);
     setEdits(undefined);
     setTab(entryTab);
+    if (explicitCountry) setCompare(false);
+    // Returning from Markets without a country preserves a manual comparison.
+    else if (entryTab === "Rankings" && lastEntry.endsWith("/rankings")) setCompare(defaultComparison(data, country));
   }
   const [traffic, setTraffic] = useState<TrafficRow[]>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [terms, setTerms] = useState("");
-  const [compare, setCompare] = useState(
-    !initial.samples.some((r) => r.country === country) &&
-      (initial.history.length > 0 ||
-        initial.samples.length > 0 ||
-        initial.watches.length > 0 ||
-        initial.seeds.length > 0),
-  );
   const [running, setRunning] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(false);
@@ -614,7 +619,7 @@ function Workbench({
             }
           />
           <Rankings
-            key={target}
+            key={`${target}:${entry}`}
             {...{ data, country, platform, listing, listings, busy, run, compare, setCompare, toggleWatch, selectApp }}
           />
         </>
