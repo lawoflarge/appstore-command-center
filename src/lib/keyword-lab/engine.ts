@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { berlinDay } from "@/lib/dates";
 import type { KeywordRank } from "@/lib/store/paths";
 import languages from "./languages.json";
 import markets from "./markets.json";
@@ -38,38 +40,70 @@ export function segments(text: string, locale: string) {
   return Array.from(seg.segment(fold(text)));
 }
 
+// Keep symbol suffixes and word boundaries within each written compound.
+// For example, 脈拍 計 測定 splits a word in the query 脈拍計 測定.
+export type Piece = { word: string; joined: boolean };
+
+export function pieces(value: string, locale: string) {
+  const words: Piece[] = [];
+  let attached = false;
+  for (const { segment, isWordLike } of segments(value, locale)) {
+    if (isWordLike) {
+      words.push({ word: segment, joined: attached });
+      attached = true;
+    } else if (attached && /^[+#%]+$/.test(segment)) {
+      words[words.length - 1].word += segment;
+    } else {
+      attached = false;
+    }
+  }
+  return words;
+}
+
 export function tokens(text: string, locale: string) {
-  return segments(text, locale)
-    .filter((s) => s.isWordLike)
-    .map((s) => s.segment);
+  return pieces(text, locale).map((p) => p.word);
+}
+
+function copyWords(copy: Copy, locale: string) {
+  // A comma between numeric keywords can otherwise be read as part of one number.
+  return new Set(tokens([copy.name, copy.subtitle, ...split(copy.keywords)].join(" "), locale));
+}
+
+export function wordRuns(words: Piece[]) {
+  const runs: Piece[][] = [];
+  for (const piece of words) {
+    if (!piece.joined) runs.push([]);
+    runs[runs.length - 1].push(piece);
+  }
+  return runs;
+}
+
+export function contains(parts: Piece[], query: Piece[]) {
+  return query.length > 0 && parts.some((_, i) => query.every(({ word, joined }, j) =>
+    parts[i + j]?.word === word && (!joined || parts[i + j].joined),
+  ));
 }
 
 // Keep field boundaries. A name ending in "cut" and a subtitle starting
 // with "list" do not display the phrase "cut list" in either field.
-export function containsPhrase(field: string, words: string[], locale: string, contiguous = false) {
-  if (!words.length) return false;
-  const parts = contiguous ? segments(field, locale).map((s) => s.segment) : tokens(field, locale);
-  return parts.some((_, i) => words.every((word, j) => parts[i + j] === word));
+export function containsPhrase(field: string, words: string[] | Piece[], locale: string, contiguous = false) {
+  const query = words.map((word, i) => typeof word === "string" ? { word, joined: contiguous && i > 0 } : word);
+  return contains(pieces(field, locale), query);
 }
 
 export function optimize(copy: Copy, locale: string, candidates: string[] = []) {
-  const occupied = new Set(tokens(copy.name + " " + copy.subtitle, locale));
+  const fields = [pieces(copy.name, locale), pieces(copy.subtitle, locale)];
   const kept: string[] = [],
     removed: string[] = [],
     added: string[] = [],
     overflow: string[] = [];
   const original = split(copy.keywords);
-  const seen = new Set<string>();
   for (const [i, term] of [...original, ...candidates].entries()) {
-    const words = tokens(term, locale);
+    const words = pieces(term, locale);
     const extra = i >= original.length;
-    // Segmenters can split a single written compound into several words.
-    // Preserve a distinct original such as 脈拍計 even if 脈拍 and 計 occur separately.
-    const compound = !extra && words.length > 1 && /^[\p{L}\p{M}\p{N}]+$/u.test(term);
-    const covered = compound
-      ? [copy.name, copy.subtitle, ...kept].some((field) => containsPhrase(field, words, locale, true))
-      : words.every((w) => occupied.has(w));
-    if (!words.length || seen.has(fold(term)) || covered) {
+    // Separate words can occur in different fields. Each joined spelling
+    // must survive intact in a single field, including within a longer query.
+    if (wordRuns(words).every((run) => fields.some((field) => contains(field, run)))) {
       if (!extra) removed.push(term);
       continue;
     }
@@ -77,9 +111,8 @@ export function optimize(copy: Copy, locale: string, candidates: string[] = []) 
       overflow.push(term);
       continue;
     }
-    seen.add(fold(term));
     kept.push(term);
-    for (const word of words) occupied.add(word);
+    fields.push(words);
     if (extra) added.push(term);
   }
   return { keywords: kept.join(","), removed, added, overflow };
@@ -110,7 +143,7 @@ const noise = new Set(
 // out of automatic proposals. Phrase occurrence is evidence of usage, not volume.
 export function ideas(listing: Listing, samples: Sample[], reviews: string[], locale: string) {
   const sources = new Map<string, Set<string>>();
-  const covered = new Set(tokens([listing.name, listing.subtitle, listing.keywords].join(" "), locale));
+  const covered = copyWords(listing, locale);
   const add = (phrase: string, from: string) => {
     const term = fold(phrase);
     if (noise.has(term) || !term || term.length > 80 || /^\d+$/.test(term)) return;
@@ -157,13 +190,13 @@ export function ideas(listing: Listing, samples: Sample[], reviews: string[], lo
 
 export function relevance(term: string, copy: Copy, locale: string) {
   const words = tokens(term, locale);
-  const own = new Set(tokens([copy.name, copy.subtitle, copy.keywords].join(" "), locale));
+  const own = copyWords(copy, locale);
   return words.length ? Math.round((100 * words.filter((w) => own.has(w)).length) / words.length) : 0;
 }
 
 export function score(sample: Sample, copy: Copy, locale: string, popularity?: number) {
   const match = relevance(sample.term, copy, locale);
-  const words = tokens(sample.term, locale);
+  const words = pieces(sample.term, locale);
   // Difficulty is market-wide. Keep the same top ten for every app.
   const rivals = sample.top;
   const exact = rivals.filter((r) => containsPhrase(r.name, words, locale)).length;
@@ -231,10 +264,33 @@ export function csv(rows: (string | number | null)[][]) {
     .join("\r\n");
 }
 
+const instant = z.iso.datetime({ offset: true });
+
+// An invalid time cannot displace a measured history point. For current
+// evidence it makes the entire day ambiguous, even if another check was timed.
+export function sampleOrder({ checkedAt, day }: KeywordRank, untimed: "first" | "last") {
+  const parsed = instant.safeParse(checkedAt);
+  const at = parsed.success ? Date.parse(parsed.data) : NaN;
+  if (Number.isFinite(at) && berlinDay(new Date(at)) === day) return at;
+  return untimed === "last" ? Infinity : -Infinity;
+}
+
 export function latest(samples: Sample[]): Sample[] {
-  const byKey = new Map<string, Sample>();
-  for (const s of samples) {
-    if ((byKey.get(key(s))?.checkedAt ?? "") < s.checkedAt) byKey.set(key(s), s);
+  const byKey = new Map<string, { sample: Sample; at: number; conflict: boolean }>();
+  for (const sample of samples) {
+    const id = key(sample), prev = byKey.get(id), at = sampleOrder(sample, "last");
+    if (!prev || sample.day > prev.sample.day || (sample.day === prev.sample.day && at > prev.at)) {
+      byKey.set(id, { sample, at, conflict: false });
+    } else if (sample.day === prev.sample.day && at === prev.at &&
+        (sample.rank !== prev.sample.rank || sample.returned !== prev.sample.returned)) {
+      prev.conflict = true;
+    }
   }
-  return [...byKey.values()];
+  // Validate only after selecting the newest check. An invalid observation
+  // must never promote an older rank. Empty and unranked results are valid.
+  return [...byKey.values()].filter(({ sample: { rank, returned }, at, conflict }) =>
+    !conflict && Number.isFinite(at) &&
+    Number.isInteger(returned) && returned >= 0 && returned <= 200 &&
+    (rank === null || (Number.isInteger(rank) && rank >= 1 && rank <= returned)),
+  ).map(({ sample }) => sample);
 }

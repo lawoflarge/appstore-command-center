@@ -1,45 +1,14 @@
 import type { Version, Workspace } from "./contract";
 import {
-  bytes, fold, issues, languages, latest, markets, optimize, relevance, score, segments, split,
-  type Copy, type Listing,
+  bytes, contains, fold, issues, languages, latest, markets, optimize, pieces, relevance, score, split, wordRuns,
+  type Copy, type Listing, type Piece,
 } from "./engine";
 
 type Proposal = Copy & { locale: string; term: string; alternatives?: string[] };
 
-// Keep symbol suffixes and word boundaries within each written compound.
-// For example, 脈拍 計 測定 splits a word in the query 脈拍計 測定.
-type Piece = { word: string; joined: boolean };
-
-function pieces(value: string, locale: string) {
-  const words: Piece[] = [];
-  let attached = false;
-  for (const { segment, isWordLike } of segments(value, locale)) {
-    if (isWordLike) {
-      words.push({ word: segment, joined: attached });
-      attached = true;
-    } else if (attached && /^[+#%]+$/.test(segment)) {
-      words[words.length - 1].word += segment;
-    } else {
-      attached = false;
-    }
-  }
-  return words;
-}
-
-function contains(parts: Piece[], query: Piece[]) {
-  return query.length > 0 && parts.some((_, i) => query.every(({ word, joined }, j) =>
-    parts[i + j]?.word === word && (!joined || parts[i + j].joined),
-  ));
-}
-
 export function searchWording(term: string, locale: string) {
   const words = pieces(term, locale);
-  const runs: Piece[][] = [];
-  for (const piece of words) {
-    if (!piece.joined) runs.push([]);
-    runs[runs.length - 1].push(piece);
-  }
-  const compounds = runs.filter((run) => run.length > 1);
+  const compounds = wordRuns(words).filter((run) => run.length > 1);
   const visible = (copy: Copy) => (["name", "subtitle"] as const)
     .find((field) => contains(pieces(copy[field], locale), words));
   const read = (copy: Copy) => {

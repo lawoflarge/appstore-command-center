@@ -51,7 +51,7 @@ test("only the latest ranked query in a mapped market counts, regardless of how 
     ...v, verifiedLocales: ["en-US", "ja"], listings: [...v.listings, { ...v.listings[0], locale: "ja" }],
   });
   const japan = { ...sample, country: "JP" };
-  const old = { ...japan, term: "ＴＩＭＢＥＲ   SHEET", rank: 1, checkedAt: "2026-11-28T22:00:00Z" };
+  const old = { ...japan, term: "ＴＩＭＢＥＲ   SHEET", rank: 1, day: "2026-11-28", checkedAt: "2026-11-28T22:00:00Z" };
   const report = review([bilingual(next), bilingual(live)], [
     old, japan, { ...sample, country: "DE" }, { ...sample, rank: 35 }, { ...sample, term: "shop", rank: null },
   ]);
