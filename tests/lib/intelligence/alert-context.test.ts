@@ -163,6 +163,64 @@ test("complete Search acquisition separates list, product page and daily firsts"
   expect(items[1].detail).not.toContain("28 → 14");
 });
 
+test("flat Search totals can conceal a move from the results list to a product page", async () => {
+  const rows: AnalyticsDay[] = traffic().map((row, i) => ({
+    ...row, downloadsProcessed: row.day, discoveryProcessed: row.day,
+    searchDownloadPages: i < 7 ? { list: 2, product: 0, other: 0 } : { list: 0, product: 2, other: 0 },
+    searchDiscoveryByCountry: {
+      DE: { impressions: 50, pageViews: 1, productViews: 1 },
+      US: { impressions: i < 7 ? 45 : 140, pageViews: 3, productViews: i < 7 ? 2 : 1 },
+    },
+  }));
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("Search first downloads · Results list 14 → 0 · Product page 0 → 14.");
+  expect(item.detail).toContain("Search product page views 21 → 14.");
+  expect(item.detail).not.toMatch(/conversion|caused|people/i);
+  expect(item.destination).toBe("referrals");
+  delete rows[0].downloadsProcessed;
+  const [legacy] = await snapshotFor(rows);
+  expect(legacy.detail).not.toContain("Results list");
+  expect(legacy.detail).toContain("Search product page views 21 → 14.");
+  rows[0].downloadsProcessed = rows[0].day;
+  delete rows[0].searchDownloadPages;
+  const [incomplete] = await snapshotFor(rows);
+  expect(incomplete.detail).not.toContain("Results list");
+  expect(incomplete.detail).toContain("Search product page views 21 → 14.");
+});
+
+test("show Search product views only for a complete reconciled delivery, independently of firsts by country", async () => {
+  const rows: AnalyticsDay[] = searchRows().map(r => ({
+    ...r, discoveryProcessed: r.day,
+    searchDiscoveryByCountry: { DE: { ...r.trafficBySource!["App Store search"], productViews: 2 } },
+  }));
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("Search product page views 14 → 14.");
+  expect(item.detail).toContain("Product page 7 → 7");
+  const withoutViews = async () => {
+    const [item] = await snapshotFor(rows);
+    expect(item.detail).not.toContain("Search product page views");
+    expect(item.detail).toContain("Results list 21 → 7");
+  };
+  delete rows[0].discoveryProcessed;
+  await withoutViews();
+  rows[0].discoveryProcessed = rows[0].day;
+  rows[0].searchDiscoveryByCountry!.DE.pageViews--;
+  await withoutViews();
+  delete rows[0].searchDiscoveryByCountry;
+  await withoutViews();
+});
+
+test("an unchanged partition needs no extra line, a shift to other pages does", async () => {
+  const rows: AnalyticsDay[] = traffic().map(row => ({
+    ...row, downloadsProcessed: row.day, searchDownloadPages: { list: 1, product: 1, other: 0 },
+  }));
+  expect((await snapshotFor(rows))[0].detail).not.toContain("Results list");
+  rows[13].searchDownloadPages = { list: 1, product: 0, other: 1 };
+  expect((await snapshotFor(rows))[0].detail).toContain("Results list 7 → 7 · Product page 7 → 6 · Other 0 → 1.");
+  rows[1].downloadsProcessed = addDays(snapshot, 1);
+  expect((await snapshotFor(rows))[0].detail).not.toContain("Results list");
+});
+
 test("does not break a tie in first downloads or views by the channel order", async () => {
   for (const [source, label] of [["Web referrer", "Web referrals"], ["App Store browse", "Browse"]]) {
     const rows = searchRows().map((row, i) => {
