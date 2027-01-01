@@ -51,6 +51,22 @@ test("Apple display fallbacks never qualify as verified live-to-next metadata", 
     else expect(await compare()).toBeNull();
     versions.pop();
   }
+  versions[1].attributes.appStoreState = "REJECTED";
+  const rejection = async () => releaseCheck({
+    versions: await metadata("42"), samples: [], external: false, metadataError: false,
+  }, "IOS", "rejected");
+  expect(await rejection()).toMatchObject({ compared: [], unavailable: ["en-AU", "en-GB", "en-US"] });
+  infos[1] = info("edit", "REJECTED");
+  expect(await rejection()).toMatchObject({ compared: ["en-US"], unavailable: ["en-AU", "en-GB"] });
+  for (const appStoreState of ["REJECTED", "METADATA_REJECTED", "IN_REVIEW"]) {
+    versions.push({ id: "another", attributes: {
+      ...versions[1].attributes, appStoreState, createdDate: "2026-01-03T00:00:00Z",
+    } });
+    expect(await rejection()).toBeNull();
+    versions.pop();
+  }
+  versions[1].attributes.appStoreState = "IN_REVIEW";
+  infos[1] = info("edit", "IN_REVIEW");
   infos.push(info("second", "IN_REVIEW"));
   expect((await metadata("42"))[0].verifiedLocales).toEqual([]);
 });

@@ -738,3 +738,21 @@ test.each([
   fireEvent.click(check);
   expect((await screen.findByRole("alert")).textContent).toContain("daily reports differ");
 });
+
+test("rejection comparisons identify blocked wording in the collapsed view and export", () => {
+  const output = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  onTestFinished(() => output.mockRestore());
+  const live = { ...w.versions[0], verifiedLocales: ["en-US"], createdDate: "2025-11-20T08:00:00Z" };
+  const rejected = {
+    ...live, id: "v2", version: "1.1", state: "REJECTED", createdDate: "2026-01-02T09:00:00Z",
+    listings: [{ ...listing, keywords: "steel,saw" }],
+  };
+  render(<ReleaseCheck data={{ ...w, versions: [live, rejected] }} platform="IOS" />);
+  fireEvent.click(screen.getByText(/Rejected 1.1/));
+  expect(screen.getByText(/cannot establish why Apple rejected/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export rejected wording" }));
+  const [filename, [labels, first]] = output.mock.calls[0];
+  expect(filename).toContain("rejected");
+  expect(labels[3]).toBe("Rejected version");
+  expect(first.slice(2, 5)).toEqual(["1.0", "1.1", "REJECTED"]);
+});

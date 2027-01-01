@@ -7,11 +7,25 @@ const nextStates = new Set([
   "PENDING_DEVELOPER_RELEASE", "PENDING_APPLE_RELEASE", "PROCESSING_FOR_APP_STORE",
 ]);
 
+const rejectedStates = new Set(["REJECTED", "METADATA_REJECTED"]);
+export const isRejectedVersion = (state: string | null) => !!state && rejectedStates.has(state);
+
+export function higherVersion(from: string, to: string) {
+  const version = /^\d{1,9}(\.\d{1,9}){0,2}$/;
+  if (!version.test(from) || !version.test(to)) return false;
+  const a = from.split(".").map(Number), b = to.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const difference = (b[i] ?? 0) - (a[i] ?? 0);
+    if (difference) return difference > 0;
+  }
+  return false;
+}
+
 // The Apple reader keeps only the newest version and one live version for the editor.
 // Check the full response before reducing it, and guard standalone snapshots too.
-export function ambiguousReleases(states: (string | null)[]) {
+export function ambiguousReleases(states: (string | null)[], comparison: "next" | "rejected" = "next") {
   return states.filter((s) => s === "READY_FOR_SALE").length > 1 ||
-    states.filter((s) => s && nextStates.has(s)).length > 1;
+    states.filter((s) => s && (nextStates.has(s) || (comparison === "rejected" && isRejectedVersion(s)))).length > 1;
 }
 
 function verified(version: Version, locale: string) {
@@ -24,15 +38,18 @@ function verified(version: Version, locale: string) {
 export function releaseCheck(
   data: Pick<Workspace, "versions" | "samples" | "external" | "metadataError">,
   platform: string,
+  comparison: "next" | "rejected" = "next",
 ) {
   if (data.external || data.metadataError) return null;
   const versions = data.versions.filter((v) => v.platform === platform);
-  if (versions.some((v) => v.releaseConflict) || ambiguousReleases(versions.map((v) => v.state))) return null;
+  if (versions.some((v) => v.releaseConflict) || ambiguousReleases(versions.map((v) => v.state), comparison)) return null;
   const live = versions.find((v) => v.state === "READY_FOR_SALE");
-  const staged = versions.find((v) => nextStates.has(v.state));
+  const states = comparison === "rejected" ? rejectedStates : nextStates;
+  const staged = versions.find((v) => states.has(v.state));
   if (!live || !staged || live.id === staged.id ||
       !(Date.parse(staged.createdDate ?? "") > Date.parse(live.createdDate ?? ""))) return null;
 
+  if (comparison === "rejected" && !higherVersion(live.version, staged.version)) return null;
   const before = new Set(live.listings.map((l) => l.locale));
   const added = staged.listings.filter((l) => !before.has(l.locale)).map((l) => l.locale);
   const pairs = new Map([...before].flatMap((locale) => {

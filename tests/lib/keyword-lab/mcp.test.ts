@@ -57,6 +57,9 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
       const bad = await client.callTool({ name: "release_positions", arguments: { ...positions, ...extra } });
       expect(bad.isError).toBe(true);
     }
+    expect(tools.find(t => t.name === "compare_release")?.inputSchema.properties).toHaveProperty("comparison");
+    const unrecognized = await client.callTool({ name: "compare_release", arguments: { appId: "42", comparison: "draft" } });
+    expect(unrecognized.isError).toBe(true);
     const noEdits = await client.callTool({ name: "compare_release", arguments: { appId: "42", draft: true } });
     expect(noEdits.isError).toBe(true);
     const invalidId = await client.callTool({ name: "traffic", arguments: { appId: "../other" } });

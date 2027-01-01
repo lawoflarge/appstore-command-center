@@ -4,7 +4,7 @@ import { ascKeyFromEnv } from "@/lib/asc/jwt";
 import { ascGetAllPages } from "@/lib/asc/client";
 import { catalog, result, summarize, type Catalog } from "./catalog";
 import { fold, type Listing, type Sample } from "./engine";
-import { ambiguousReleases } from "./release-check";
+import { ambiguousReleases, higherVersion, isRejectedVersion } from "./release-check";
 
 type Resource = { id: string; attributes: Record<string, string | null> };
 
@@ -15,14 +15,7 @@ const created = (row: Resource) => Date.parse(row.attributes.createdDate ?? "");
 function olderRelease(row: Resource, newest: Resource) {
   if (!(created(row) < created(newest))) return false;
   const from = row.attributes.versionString ?? "", to = newest.attributes.versionString ?? "";
-  const version = /^\d{1,9}(\.\d{1,9}){0,2}$/;
-  if (!version.test(from) || !version.test(to)) return false;
-  const a = from.split(".").map(Number), b = to.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    const difference = (b[i] ?? 0) - (a[i] ?? 0);
-    if (difference) return difference > 0;
-  }
-  return false;
+  return higherVersion(from, to);
 }
 
 export async function metadata(id: string) {
@@ -41,7 +34,10 @@ export async function metadata(id: string) {
     const candidates = rows.filter((v) =>
       v.attributes.appStoreState !== "READY_FOR_SALE" || !live || !olderRelease(v, live),
     );
-    const releaseConflict = ambiguousReleases(candidates.map((v) => v.attributes.appStoreState));
+    // Only the newest version and one public version survive below. Keep
+    // conflicting rejected or in-flight rows from disappearing in that reduction.
+    const rejected = isRejectedVersion(rows[0].attributes.appStoreState);
+    const releaseConflict = ambiguousReleases(candidates.map((v) => v.attributes.appStoreState), rejected ? "rejected" : "next");
     return [...new Set([rows[0], ...(live ? [live] : [])])].map((v) => ({ v, releaseConflict }));
   });
   const infoCache = new Map<string, Promise<Resource[]>>();

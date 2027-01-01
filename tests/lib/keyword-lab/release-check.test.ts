@@ -98,3 +98,26 @@ test("respects compound spellings, symbols and word boundaries across name, subt
   expect(compare("saw", "sawmill", "wood")).toEqual([]);
   expect(compare("板取り 計算", "板取り,計算", "板取り")?.[0].losses[0].missing).toEqual(["計算"]);
 });
+
+test("rejected wording requires its own mode and a unique newer numeric version", () => {
+  const rejected = { ...next, state: "REJECTED" };
+  const recover = (versions: Version[]) =>
+    releaseCheck({ versions, samples: [sample], external: false, metadataError: false }, "IOS", "rejected");
+  expect(review([live, rejected])).toBeNull();
+  expect(recover([live, next])).toBeNull();
+  expect(recover([live, rejected])).toMatchObject({
+    live: "1.0", staged: "1.1", state: "REJECTED", compared: ["en-US"],
+    changes: [{ term: "timber sheet", losses: [{ missing: ["timber"] }] }],
+  });
+  expect(recover([live, { ...rejected, state: "METADATA_REJECTED" }])?.state).toBe("METADATA_REJECTED");
+  for (const patch of [
+    { version: "1.0.0" }, { version: "0.9" }, { version: "beta" }, { state: "DEVELOPER_REJECTED" },
+    { createdDate: live.createdDate }, { releaseConflict: true }, { platform: "MAC_OS" },
+  ]) expect(recover([live, { ...rejected, ...patch }])).toBeNull();
+  expect(recover([rejected])).toBeNull();
+  expect(recover([live, rejected, { ...next, id: "extra" }])).toBeNull();
+  expect(recover([live, rejected, { ...rejected, id: "other" }])).toBeNull();
+  expect(recover([live, { ...rejected, verifiedLocales: [] }])).toMatchObject({
+    compared: [], ranked: 0, unavailable: ["en-US"], changes: [],
+  });
+});

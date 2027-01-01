@@ -210,19 +210,21 @@ server.registerTool(
   "compare_release",
   {
     description:
-      "Review ranked queries across an owned app’s live and next Apple listings. Covers names, subtitles and hidden keywords, grouped once per storefront and query. Uses saved catalog samples. No searches, draft edits or writes.",
-    inputSchema: actions.workspace.omit({ country: true }).strict(),
+      "Review ranked queries across an owned app’s live and next Apple listings. Set comparison to rejected to review blocked wording separately. It cannot explain a rejection. Covers names, subtitles and hidden keywords, grouped once per storefront and query. Uses saved catalog samples. No searches, draft edits or writes.",
+    inputSchema: actions.workspace.omit({ country: true }).extend({ comparison: z.enum(["next", "rejected"]).default("next") }).strict(),
     annotations,
   },
-  (input) =>
+  ({ comparison: mode, ...input }) =>
     reply(async () => {
       const w = await run("workspace", { ...input, country: "US", scope: input.scope ?? "portfolio" });
       if (w.external || w.metadataError) throw new MissingListing("Owned app metadata unavailable.");
-      const comparison = releaseCheck(w, input.platform);
-      if (!comparison) throw new MissingListing("No verified live and newer Apple versions to compare.");
+      const comparison = releaseCheck(w, input.platform, mode);
+      if (!comparison) throw new MissingListing(mode === "rejected" ?
+        "No verified live and rejected Apple versions to compare." : "No verified live and newer Apple versions to compare.");
       return {
-        appId: w.id, platform: input.platform, ...comparison,
-        note: "Literal wording only. A country rank cannot identify the language or predict the effect of an edit.",
+        appId: w.id, platform: input.platform, comparison: mode, ...comparison,
+        note: (mode === "rejected" ? "Blocked version. Read App Review for the reason. " : "") +
+          "Literal wording only. A country rank cannot identify the language or predict the effect of an edit.",
       };
     }),
 );
