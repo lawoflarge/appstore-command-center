@@ -372,7 +372,7 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
       const impressions = source?.impressions ?? null;
       const previousImpressions = completeWeeks?.previousImpressions ?? null;
       return {
-        id, name, tracked, search, previous, impressions, previousImpressions,
+        id, name, hidden: app.hidden, tracked, search, previous, impressions, previousImpressions,
         through: source?.through ?? "",
         loss: search !== null && previous !== null ? previous - search : null,
         impressionLoss: complete && impressions !== null && previousImpressions !== null
@@ -471,6 +471,12 @@ export function Portfolio({ apps, busy, selectApp }: { apps: App[]; busy: boolea
                     <button className={s.link} disabled={busy} onClick={() => selectApp(a.id)}>
                       {a.name}
                     </button>
+                    {!a.hidden && <div className={s.reportLinks}>
+                      <a href={"/keyword-lab?appId=" + a.id + "&view=outcomes"} target="_blank" rel="noopener noreferrer"
+                        aria-label={"Outcomes for " + a.name + " in a new tab"}>Outcomes</a>
+                      <a href={"/keyword-lab?appId=" + a.id + "&view=google"} target="_blank" rel="noopener noreferrer"
+                        aria-label={"Google & AI for " + a.name + " in a new tab"}>Google & AI</a>
+                    </div>}
                   </td>
                   <td>{a.through || "—"}</td>
                   <td>{num(a.impressions)}</td>

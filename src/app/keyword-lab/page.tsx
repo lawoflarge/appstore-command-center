@@ -26,7 +26,7 @@ export default async function KeywordLab({ searchParams }: Query) {
       <Nav asOf={berlinDay()} />
       <div className={s.lab}>
         {apps ? (
-          <Lab apps={apps} requested={requested} marketsView={query?.view === "markets"}
+          <Lab apps={apps} requested={requested} view={typeof query?.view === "string" ? query.view : undefined}
             storefront={storefront} ranking={ranking} period={marketPeriod(query?.through, query?.metric)} />
         ) : (
           <div className="glass p-5" role="alert">

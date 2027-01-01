@@ -400,3 +400,48 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.googleReport {
+  overflow-wrap: anywhere;
+}
+.googleQueries > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(292px, 1.4fr) 80px;
+  align-items: center;
+  padding: 12px 0;
+  gap: 12px;
+  border-top: 1px solid var(--faint);
+}
+.googleQueries dl {
+  display: grid;
+  grid-template-columns: 1.1fr 0.8fr 1.1fr;
+  gap: 6px;
+}
+.googleQueries dt {
+  font-size: 12px;
+}
+.googleQueries dd {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .googleQueries > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .googleQueries dl {
+    grid-column: 1/-1;
+  }
+  .googleQueries button.chip {
+    grid-area: 1/2;
+    min-height: 44px;
+  }
+}
+
+.reportLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12px;
+}
+.reportLinks a {
+  padding: 6px 0;
+}

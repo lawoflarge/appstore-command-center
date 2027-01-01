@@ -17,27 +17,28 @@ import s from "./lab.module.css";
 const sections = ["Rankings", "Ideas", "Competition", "Optimize", "Outcomes", "Google & AI", "Markets", "Portfolio"] as const;
 type Tab = (typeof sections)[number];
 
-type LabProps = { apps: App[]; requested?: string; marketsView?: boolean; storefront?: string; period?: MarketPeriod; ranking?: RankingContext };
+type LabProps = { apps: App[]; requested?: string; view?: string; storefront?: string; period?: MarketPeriod; ranking?: RankingContext };
 
 // A generic rankings link can compare storefronts. An explicit US link cannot
 // share its navigation key or its permission to discard a draft.
-function entryKey(id?: string, markets?: boolean, country = "", period?: MarketPeriod, ranking?: RankingPeriod) {
-  const context = markets && period ? `${period.through}/${period.metric}/`
-    : !markets && country && ranking ? `${ranking.through}/${ranking.metric}/${ranking.dates.join(",")}/` : "";
-  return id ? `${id}/${country}/${context}${markets ? "markets" : "rankings"}` : "";
+function entryKey(id?: string, view?: string, country = "", period?: MarketPeriod, ranking?: RankingPeriod) {
+  const tab = view === "markets" || view === "google" || view === "outcomes" ? view : "rankings";
+  const context = tab === "markets" && period ? `${period.through}/${period.metric}/`
+    : tab === "rankings" && country && ranking ? `${ranking.through}/${ranking.metric}/${ranking.dates.join(",")}/` : "";
+  return id ? `${id}/${country}/${context}${tab}` : "";
 }
 
 function choice(app?: App, publicId = "") {
   return { id: app?.id ?? publicId, scope: app ? (app.hidden ? "portfolio" : "visible") : undefined } as const;
 }
 
-export default function Lab({ apps, requested, marketsView, storefront, period, ranking }: LabProps) {
+export default function Lab({ apps, requested, view, storefront, period, ranking }: LabProps) {
   const visible = apps.filter((a) => !a.hidden).sort((a, b) => b.tracked - a.tracked || a.name.localeCompare(b.name));
   const linked = visible.find((a) => a.id === requested);
   const preferred = linked ?? visible[0];
   const initialCountry = linked && storefront ? storefront : "US";
-  const target = linked && marketsView ? period : undefined;
-  const entry = entryKey(linked?.id, marketsView, storefront, target, ranking?.period);
+  const target = linked && view === "markets" ? period : undefined;
+  const entry = entryKey(linked?.id, view, storefront, target, ranking?.period);
   const [opened, setOpened] = useState({ key: entry, target });
   const [selection, setSelection] = useState(choice(preferred));
   // Only an explicit public selection may open a workspace outside the portfolio.
@@ -133,7 +134,7 @@ export default function Lab({ apps, requested, marketsView, storefront, period, 
         const ranking = views.length === 1 && dates.length === 1 && metrics.length === 1 && days.length <= 1
           ? rankingPeriod(views[0], dates[0], metrics[0], days[0]) : undefined;
         setDiscard({
-          entry: entryKey(match ? ids[0] : undefined, views.length === 1 && views[0] === "markets", selected, period, ranking),
+          entry: entryKey(match ? ids[0] : undefined, views.length === 1 ? views[0] : undefined, selected, period, ranking),
           draft: unsaved,
         });
       }
@@ -384,11 +385,35 @@ function Workbench({
   const [data, setData] = useState(initial);
   const [versionId, setVersion] = useState("");
   const [selection, setSelection] = useState({ country: "", locale: "" });
-  const entryTab = !initial.external && entry.startsWith(`${initial.id}/`) && entry.endsWith("/markets") ? "Markets" : "Rankings";
+  const canViewGoogle = !data.external && apps.some(app => app.id === data.id && !app.hidden);
+  const canViewOutcomes = platform === "IOS" && !data.external && apps.some((app) => app.id === data.id);
+  const linked = !initial.external && entry.startsWith(`${initial.id}/`);
+  let entryTab: Tab = "Rankings";
+  if (linked && entry.endsWith("/markets")) entryTab = "Markets";
+  if (linked && entry.endsWith("/google") && canViewGoogle) entryTab = "Google & AI";
+  if (linked && entry.endsWith("/outcomes") && canViewOutcomes) entryTab = "Outcomes";
   const [edits, setEdits] = useState<{ target: string; copy: Copy }>();
   const [lastEntry, setLastEntry] = useState(entry);
   const [tab, setTab] = useState<Tab>(entryTab);
-  const explicitCountry = entry === entryKey(initial.id, false, country, undefined, ranking?.period);
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = tabs.current;
+    const active = nav?.querySelector("button[aria-current]");
+    if (!nav || !active) return;
+    // Scroll only the tab strip. A deep link should leave the page header in place.
+    const reveal = () => {
+      const strip = nav.getBoundingClientRect();
+      const button = active.getBoundingClientRect();
+      if (button.left < strip.left) nav.scrollLeft += button.left - strip.left;
+      else if (button.right > strip.right) nav.scrollLeft += button.right - strip.right;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [tab]);
+  const explicitCountry = linked && entry.startsWith(`${initial.id}/${country}/`) && entryTab !== "Markets";
   const [compare, setCompare] = useState(() => !explicitCountry && defaultComparison(initial, country));
   // Keep the latest drafts, watches and samples when only the URL tab changes.
   if (entry !== lastEntry) {
@@ -420,8 +445,6 @@ function Workbench({
     setStatus("");
   }, [country]);
   const store = market(country);
-  const canViewGoogle = !data.external && apps.some(app => app.id === data.id && !app.hidden);
-  const canViewOutcomes = platform === "IOS" && !data.external && apps.some((app) => app.id === data.id);
   const versions = data.versions.filter((v) => v.platform === platform);
   const version =
     versions.find((v) => v.id === versionId) ?? versions.find((v) => v.state === "READY_FOR_SALE") ?? versions[0];
@@ -581,7 +604,7 @@ function Workbench({
         </p>
       ) : null}
       <ReleaseCheck data={data} platform={platform} />
-      <nav className={s.tabs} aria-label="Keyword Lab sections">
+      <nav ref={tabs} className={s.tabs} aria-label="Keyword Lab sections">
         {sections
           .filter((t) => t !== "Outcomes" || canViewOutcomes)
           .filter((t) => t !== "Google & AI" || canViewGoogle)

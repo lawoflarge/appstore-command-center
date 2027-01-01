@@ -547,3 +547,13 @@ test("compare first downloads from lists and product pages by country, preservin
   expect(screen.getByText("Impression change")).toBeTruthy();
   expect(sort).toHaveValue("current");
 });
+
+test("portfolio report links target the visible app and leave the current draft open", () => {
+  render(<Portfolio apps={[app, { ...app, id: "77", name: "Private", hidden: true }]} busy={false} selectApp={() => {}} />);
+  const google = screen.getByRole("link", { name: "Google & AI for Workshop in a new tab" });
+  expect(google.getAttribute("href")).toBe("/keyword-lab?appId=42&view=google");
+  expect(google.getAttribute("target")).toBe("_blank");
+  const outcomes = screen.getByRole("link", { name: "Outcomes for Workshop in a new tab" });
+  expect(outcomes.getAttribute("href")).toBe("/keyword-lab?appId=42&view=outcomes");
+  expect(screen.queryByRole("link", { name: /Private/ })).toBeNull();
+});
