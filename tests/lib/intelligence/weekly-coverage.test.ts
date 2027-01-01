@@ -185,6 +185,35 @@ test("missing Search splits stay unknown, while all-page view counts survive", (
   expect(traffic?.views).toBe(35);
 });
 
+test("a January snapshot hides an older weekly comparison while retaining the daily alert", async () => {
+  const loss = (end: string) => diagnoseFunnel(
+    { impressions: 500, pageViews: 120, downloads: 15 },
+    { impressions: 500, pageViews: 90, downloads: 21 }, end,
+  );
+  const saved: Insights = { generatedAt: "2027-01-01", apps: {
+    "12": { ...example(loss("2026-12-27")), anomaly: {
+      appId: "12", day: "2026-12-30", value: 1, baseline: 5, metric: "downloads",
+      direction: "drop", z: -4, nearRelease: false, cause: "Release timing is unverified",
+    } },
+    "13": example(loss("2026-12-29")),
+  } };
+  const result = await readInsights({
+    readJson: async <T>(key: string, fallback: T) => key === "data/insights.json" ? saved as T : fallback,
+  }, { apps: {} });
+  expect(buildActionItems(result).map(a => [a.appId, a.kind])).toEqual([
+    ["12", "anomaly_drop"], ["13", "funnel_pvd"],
+  ]);
+  expect(weeklyCoverage(result.apps["12"].funnel)).toBe("waiting");
+  expect(saved.apps["12"].funnel.comparison?.through).toBe("2026-12-27");
+});
+
+test("a missing snapshot date cannot certify a cached weekly comparison", async () => {
+  const saved = { generatedAt: "", apps: { "12": example(inspect(full())) } };
+  const result = await readInsights({ readJson: async <T>() => saved as T }, { apps: {} });
+  expect(weeklyCoverage(result.apps["12"].funnel)).toBe("waiting");
+  expect(result.apps["12"].forecast).toEqual(saved.apps["12"].forecast);
+});
+
 test("an older loss needs evidence, and archived or hidden apps cause no reads", async () => {
   const old = inspect(full());
   delete old.comparison!.coverage;

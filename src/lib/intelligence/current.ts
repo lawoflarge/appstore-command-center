@@ -1,16 +1,17 @@
 import { addAlertContext } from "./alert-context";
 import { releaseContext } from "./anomaly";
-import { countFromMap } from "@/lib/countFrom";
+import { countFromMap, isCalendarDay } from "@/lib/countFrom";
 import { configPath, insightsPath, type Config } from "@/lib/store/paths";
 import type { Store } from "@/lib/store/store";
 import type { Insights } from "./engine";
-import { pendingFunnel } from "./funnel";
+import { funnelThrough, pendingFunnel } from "./funnel";
 import { keywordWatches } from "@/lib/intelligence/keywords";
 
 // Watch lists and ownership can change between collection runs. A cached forecast,
 // anomaly or funnel cannot be re-sliced here once the underlying days are gone.
 export function currentInsights(saved: Insights, config: Config): Insights {
   const starts = countFromMap(config, "countNothing");
+  const through = isCalendarDay(saved.generatedAt) ? funnelThrough(saved.generatedAt) : null;
   const apps: Insights["apps"] = {};
   for (const [id, insight] of Object.entries(saved.apps)) {
     const settings = config.apps[id];
@@ -19,7 +20,7 @@ export function currentInsights(saved: Insights, config: Config): Insights {
     const opportunities = (insight.opportunities ?? []).filter((row) =>
       watches.some((w) => w.term === row.term && w.country === row.country));
     // Older snapshots mixed different calendar windows. Keep their other metrics.
-    const funnel = insight.funnel?.comparison ? insight.funnel : pendingFunnel();
+    const funnel = through && insight.funnel?.comparison?.through === through ? insight.funnel : pendingFunnel();
     const anomaly = insight.anomaly;
     apps[id] = {
       ...insight, funnel, opportunities,
