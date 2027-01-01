@@ -572,7 +572,7 @@ test("an Outcomes link opens iOS release evidence and never opens a blank sectio
   render(<Lab apps={[app]} requested={app.id} view="outcomes" />);
   const button = await screen.findByRole("button", { name: "Outcomes" });
   expect(button.getAttribute("aria-current")).toBe("page");
-  expect(calls).toContain("outcomes");
+  await waitFor(() => expect(calls).toContain("outcomes"));
   fireEvent.change(screen.getByLabelText("Platform"), { target: { value: "MAC_OS" } });
   expect(await screen.findByLabelText("Keywords to check")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Outcomes" })).toBeNull();
