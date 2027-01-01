@@ -66,3 +66,81 @@ test("a missing or pending day cannot pull an older weekday into either week", (
   });
   expect(diagnoseFunnel(null, null, through).message).toContain("Waiting");
 });
+
+type Rows = Parameters<typeof funnelWeeks>[0];
+function searchRows(prior = [5, 7, 4, 5, 8, 10, 11], current = [3, 3, 9, 6, 6, 5, 3]): Rows {
+  return [...prior, ...current].map((search, i) => {
+    const day = addDays(through, i - 13);
+    const impressions = i < 7 ? 100 : 81;
+    return {
+      day, downloadsProcessed: day, discoveryProcessed: day, downloads: 12, impressions, pageViews: 20,
+      bySource: { "App Store search": search, "App referrer": 12 - search },
+      trafficBySource: { "App Store search": { impressions, pageViews: 20 } },
+    };
+  });
+}
+
+function inspectSearch(rows: Rows) {
+  const { funnelToday, funnelBaseline } = funnelWeeks(rows, addDays(through, 3));
+  return diagnoseFunnel(funnelToday, funnelBaseline, through);
+}
+
+test("a sustained decline in Search first downloads survives offsetting referrals", () => {
+  const result = inspectSearch(searchRows().reverse());
+  expect(result.leak).toBe("search_downloads");
+  expect(result.comparison).toMatchObject({
+    downloads: 84, baselineDownloads: 84, coverage: { prior: 7, current: 7 },
+    search: { prior: { impressions: 700, downloads: 50 }, current: { impressions: 567, downloads: 35 } },
+  });
+  expect(result.message).toContain("Search first downloads 50 → 35");
+  expect(result.message).toContain("5 of 7 weekdays");
+  expect(result.message).toContain("at least 7 fewer");
+  expect(result.message).not.toMatch(/conversion|likely|screenshots/i);
+});
+
+test("Search first downloads must fall 25% even after adding one to the latest week", () => {
+  const prior = [2, 1, 1, 1, 1, 1, 1];
+  expect(inspectSearch(searchRows(prior, [1, 0, 0, 1, 1, 1, 1])).leak).toBe("search_downloads");
+  expect(inspectSearch(searchRows(prior, [1, 0, 1, 1, 1, 1, 1])).leak).toBe("none");
+});
+
+test("omitting any one Search pair must leave a strict loss", () => {
+  const prior = [1, 1, 1, 6, 1, 1, 1];
+  for (const other of [1, 2]) {
+    expect(inspectSearch(searchRows(prior, [1, 1, 1, 0, 1, other, 1])).leak).toBe("none");
+  }
+  expect(inspectSearch(searchRows(prior, [1, 1, 1, 0, 1, 0, 1])).leak).toBe("search_downloads");
+});
+
+test("a Search watch requires two complete weeks of reconciled daily evidence", () => {
+  for (const i of [0, 13]) {
+    for (const invalid of [
+      { downloadsProcessed: undefined }, { downloadsProcessed: addDays(through, 4) },
+      { bySource: {} }, { trafficBySource: undefined }, { discoveryProcessed: addDays(through, 4) },
+      { downloads: 0, downloadsProcessed: undefined, downloadsPending: true, bySource: {} },
+    ]) {
+      const rows = searchRows();
+      rows[i] = { ...rows[i], ...invalid };
+      expect(inspectSearch(rows).leak).toBe("none");
+    }
+  }
+  const stage = { impressions: 700, pageViews: 140, downloads: 84, downloadDays: 7 };
+  const week = (downloads: number) => ({ ...stage, search: { impressions: 700, downloads } });
+  expect(diagnoseFunnel(week(35), week(50), through).leak).toBe("none");
+});
+
+test("the existing funnel and Search visibility alerts take priority", () => {
+  for (const [expected, impressions, pageViews, downloads] of [
+    ["pageView_to_install", 100, 20, 8], ["impression_to_pageView", 100, 10, 8],
+    ["search_visibility", 60, 12, 8],
+  ] as const) {
+    const rows = searchRows(Array(7).fill(8), Array(7).fill(4));
+    for (const row of rows.slice(7)) {
+      Object.assign(row, { impressions, pageViews, downloads,
+        bySource: { "App Store search": 4, "App referrer": downloads - 4 },
+        trafficBySource: { "App Store search": { impressions, pageViews } },
+      });
+    }
+    expect(inspectSearch(rows).leak).toBe(expected);
+  }
+});

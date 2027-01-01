@@ -46,7 +46,7 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     return { diagnosis: check, weekdayPairs, searchMarkets, text: "", nextCheck: undefined };
   }
   if (check.leak !== saved.leak || (Object.keys(check.rates) as (keyof typeof check.rates)[]).some(k => check.rates[k] !== saved.rates[k])) return;
-  if (saved.leak === "search_visibility") {
+  if (saved.leak === "search_visibility" || saved.leak === "search_downloads") {
     const expected = saved.comparison.search;
     if (!expected || now.search?.impressions !== expected.current.impressions ||
         now.search?.downloads !== expected.current.downloads || prior.search?.impressions !== expected.prior.impressions ||
@@ -121,7 +121,10 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
   }
 
   let nextCheck: NextCheck | undefined;
-  if (leaders.length > 1) {
+  if (saved.leak === "search_downloads") {
+    nextCheck = { destination: "markets", metric: "downloads",
+      recommendation: "Compare Search first downloads by storefront. Check results list and product page counts separately." };
+  } else if (leaders.length > 1) {
     const sources = new Intl.ListFormat("en-US").format(leaders.map(s => s.label));
     const loss = leaders[0].loss;
     nextCheck = { destination: "app",
@@ -136,6 +139,18 @@ function sourceEvidence(rows: AnalyticsDay[], snapshotDay: string, saved: AppIns
     nextCheck = { destination: "referrals", recommendation: "Check the last available referral week and look for changes in the referring apps or sites." };
   else if (lead === "Browse")
     nextCheck = { destination: "app", recommendation: "Review Browse traffic and featured placements before changing keywords." };
+  // Keep the full week and its source splits visible. If one date pair alone
+  // clears the two-download floor, investigate those dates before a creative test.
+  if (saved.leak !== "search_downloads" && weekdayPairs?.length === 7 &&
+      prior.downloads > now.downloads + 1 && days.every(r => r.downloadsProcessed)) {
+    const largest = weekdayPairs.reduce((a, b) => a.prior - a.current >= b.prior - b.current ? a : b);
+    const before = prior.downloads - largest.prior, after = now.downloads - largest.current;
+    if (before <= after + 1) {
+      text.push(`First downloads on ${addDays(largest.day, -7)} and ${largest.day} · ${format(largest.prior)} → ${format(largest.current)} · other six weekdays ${format(before)} → ${format(after)}.`);
+      nextCheck = { destination: nextCheck?.destination ?? "app", metric: nextCheck?.metric,
+        recommendation: "Check those two dates before changing the listing. The other six weekdays alone would not trigger this alert." };
+    }
+  }
   return { diagnosis: check, weekdayPairs, searchMarkets, text: text.join(" "), nextCheck };
 }
 
@@ -265,7 +280,7 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
         message: [note.diagnosis.message, note.text].filter(Boolean).join(" "),
         nextCheck: note.nextCheck,
       };
-    } else if (insight.funnel.leak === "search_visibility" && analytics.length) {
+    } else if ((insight.funnel.leak === "search_visibility" || insight.funnel.leak === "search_downloads") && analytics.length) {
       // A stale Search signal does not invalidate the snapshot's first downloads.
       // Accept revised sources only if all seven dated counts still agree.
       const saved = insight.funnel.comparison;

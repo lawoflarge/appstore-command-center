@@ -10,6 +10,7 @@ export type ActionKind =
   | "funnel_pvd"
   | "funnel_ipv"
   | "search_visibility"
+  | "search_downloads"
   | "keyword_declining"
   | "keyword_opportunity";
 
@@ -62,21 +63,26 @@ function appItems(appId: string, a: AppInsight): ActionItem[] {
   if (comparison && weeklyCoverage(a.funnel) === "complete" && leak !== "none") {
     const byView = leak === "pageView_to_install";
     const visibility = leak === "search_visibility";
-    const destination = a.funnel.nextCheck?.destination ?? (visibility ? "markets" : undefined);
+    const searchLoss = leak === "search_downloads";
+    const destination = a.funnel.nextCheck?.destination ?? (visibility || searchLoss ? "markets" : undefined);
+    const loss = searchLoss && comparison.search
+      ? comparison.search.prior.downloads - comparison.search.current.downloads
+      : comparison.baselineDownloads - comparison.downloads;
     items.push({
-      appId, appName: a.name, kind: visibility ? "search_visibility" : byView ? "funnel_pvd" : "funnel_ipv", severity: "opportunity",
-      title: visibility ? "Fewer Search impressions and first downloads" :
+      appId, appName: a.name, kind: visibility || searchLoss ? leak : byView ? "funnel_pvd" : "funnel_ipv", severity: "opportunity",
+      title: searchLoss ? "Fewer first downloads from Search" : visibility ? "Fewer Search impressions and first downloads" :
         byView ? "Fewer downloads per 100 page views" : "Fewer page views per 100 impressions",
       detail: a.funnel.message,
       destination,
       period: destination === "markets"
         ? { through: comparison.through, metric: a.funnel.nextCheck?.metric ?? (visibility ? "impressions" : "downloads") }
         : undefined,
-      recommendation: a.funnel.nextCheck?.recommendation ?? (visibility
+      recommendation: a.funnel.nextCheck?.recommendation ?? (searchLoss
+        ? "Compare Search first downloads by storefront." : visibility
         ? "Check Search impressions by storefront in Keyword Lab." : byView
         ? "Check downloads by source. Direct installs can bypass the product page."
         : "Referral views can arrive without a store impression. Compare search and browse separately before changing the listing."),
-      score: 550 + Math.min(400, comparison.baselineDownloads - comparison.downloads),
+      score: 550 + Math.min(400, loss),
     });
   }
 

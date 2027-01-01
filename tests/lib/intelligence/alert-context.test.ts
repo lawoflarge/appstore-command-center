@@ -432,3 +432,87 @@ test("suppressing an alert for missing Discovery preserves verified first downlo
   expect(weekdayImpact(latest)).toEqual(weekdayImpact(original));
   expect(weekdayImpact(latest)).toMatchObject({ pairs: 7, prior: 28, current: 14 });
 });
+
+function concentratedWeek() {
+  const count = [9, 4, 4, 4, 4, 4, 3, 1, 4, 4, 4, 4, 3, 3];
+  return traffic().map((row, i) => {
+    const downloads = count[i];
+    const product = [4, 2, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0][i];
+    const referrals = [0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0][i];
+    const search = downloads - referrals;
+    return {
+      ...row, downloadsProcessed: row.day, downloads,
+      bySource: { "App Store search": search, "App referrer": referrals },
+      searchDownloadPages: { list: search - product, product, other: 0 },
+    };
+  });
+}
+
+test("isolates a single influential pair before recommending a listing change", async () => {
+  const rows = concentratedWeek();
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).toContain("First downloads went from 32 to 23");
+  expect(item.detail).toContain("Results list 24 → 15");
+  expect(item.detail).toContain("Product page 6 → 5");
+  expect(item.detail).toContain("2026-06-21 and 2026-06-28");
+  expect(item.detail).toContain("9 → 1");
+  expect(item.detail).toContain("other six weekdays 23 → 22");
+  expect(item.recommendation).toMatch(/dates/);
+  expect(item.recommendation).not.toMatch(/screenshot|creative/i);
+  expect(item.period).toEqual({ through: "2026-07-04", metric: "downloads" });
+});
+
+test("keeps an actionable list change when six other weekdays still lost two first downloads", async () => {
+  const rows = concentratedWeek();
+  rows[6].downloads += 1;
+  rows[6].bySource["App Store search"] += 1;
+  rows[6].searchDownloadPages.list += 1;
+  const [item] = await snapshotFor(rows);
+  expect(item.detail).not.toContain("other six weekdays");
+  expect(item.recommendation).toMatch(/results list/i);
+});
+
+test("does not describe timing from a partial delivery or a refreshed total", async () => {
+  const saved = concentratedWeek();
+  const rows: AnalyticsDay[] = concentratedWeek();
+  delete rows[0].downloadsProcessed;
+  expect((await snapshotFor(rows, saved))[0].detail).not.toContain("other six weekdays");
+  rows[0] = { ...saved[0], downloads: 10 };
+  expect((await snapshotFor(rows, saved))[0].detail).not.toContain("other six weekdays");
+});
+
+function decliningSearch() {
+  // App referrals rise while Search falls. The totals and traffic stay flat.
+  return traffic().map((row, i) => {
+    const search = i < 7 ? 8 : 5;
+    return {
+      ...row, downloadsProcessed: row.day, downloads: 10, impressions: 100,
+      bySource: { "App Store search": search, "App referrer": 10 - search },
+      trafficBySource: { "App Store search": { impressions: 100, pageViews: row.pageViews } },
+      searchDownloadPages: { list: search - 2, product: 2, other: 0 },
+    };
+  });
+}
+
+test("sends a sustained Search loss to first downloads even when referrals offset it", async () => {
+  const [item, spike] = await snapshotFor(decliningSearch());
+  expect(item.kind).toBe("search_downloads");
+  expect(item.title).toBe("Fewer first downloads from Search");
+  expect(item.period).toEqual({ through: "2026-07-04", metric: "downloads" });
+  expect(item.detail).toContain("56 → 35");
+  expect(item.detail).toContain("App referrals 14 → 35");
+  expect(item.recommendation).toContain("storefront");
+  expect(item.recommendation).not.toMatch(/screenshot|creative|caus/i);
+  expect(item.score).toBe(571);
+  expect(spike.kind).toBe("anomaly_spike");
+});
+
+test("a revised Search split with unchanged app totals invalidates the saved watch", async () => {
+  const saved = decliningSearch();
+  const rows = decliningSearch();
+  rows[8].bySource = { "App Store search": 4, "App referrer": 6 };
+  rows[8].searchDownloadPages.list--;
+  const latest = await readSnapshot(rows, saved);
+  expect(buildActionItems(latest).map(item => item.kind)).toEqual(["anomaly_spike"]);
+  expect(weekdayImpact(latest)).toMatchObject({ pairs: 7, prior: 70, current: 70 });
+});

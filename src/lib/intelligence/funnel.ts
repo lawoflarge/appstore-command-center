@@ -39,6 +39,7 @@ export type FunnelStage = {
   matched?: MatchedDownloads;
   searchImpressions?: number;
   search?: SearchWeek;
+  searchWeekdays?: { through: string; lower: number; largestLoss: number };
 }
 
 export interface NextCheck {
@@ -47,7 +48,7 @@ export interface NextCheck {
   recommendation: string;
 }
 export interface FunnelDiagnosis {
-  leak: "impression_to_pageView" | "pageView_to_install" | "search_visibility" | "none";
+  leak: "impression_to_pageView" | "pageView_to_install" | "search_visibility" | "search_downloads" | "none";
   nextCheck?: NextCheck;
   message: string;
   rates: { ipv: number | null; pvd: number | null; baselineIpv: number | null; baselinePvd: number | null };
@@ -206,6 +207,11 @@ export function funnelWeeks(rows: FunnelDay[], day: string): {
   const funnelToday = sum(current), funnelBaseline = sum(prior);
   if (funnelToday.downloadDays !== 7 || funnelBaseline.downloadDays !== 7) {
     funnelToday.matched = matchedDownloads(earlier, later);
+  } else if (funnelToday.search && funnelBaseline.search) {
+    const losses = weekdayPairs.flatMap(p => p.search ? [p.search.prior - p.search.current] : []);
+    if (losses.length === 7) funnelToday.searchWeekdays = {
+      through: end, lower: losses.filter(loss => loss > 0).length, largestLoss: Math.max(...losses),
+    };
   }
   return { funnelToday, funnelBaseline, weekdayPairs };
 }
@@ -252,6 +258,7 @@ export function diagnoseFunnel(
     };
   }
   const summary = `Week through ${through}. First downloads went from ${baseline.downloads} to ${today.downloads}.`;
+  const current = today.search, prior = baseline.search;
   if (today.downloads + 1 < baseline.downloads) {
     const viewsDrop = drop(today.pageViews, today.impressions, baseline.pageViews, baseline.impressions);
     const downloadDrop = drop(today.downloads, today.pageViews, baseline.downloads, baseline.pageViews);
@@ -265,11 +272,22 @@ export function diagnoseFunnel(
     }
     // A large loss of visibility can leave both ratios unchanged. Use the same
     // 25% threshold and one-event margin, with fewer first downloads from Search.
-    const current = today.search, prior = baseline.search;
     if (current && prior && current.downloads + 1 < prior.downloads &&
         4 * (current.impressions + 1) <= 3 * prior.impressions) {
       return { leak: "search_visibility", rates, comparison: { ...comparison, search: { prior, current } },
         message: summary + " Search impressions " + prior.impressions + " → " + current.impressions + "." };
+    }
+  }
+  // Other sources can offset a Search decline. Removing its largest daily
+  // loss leaves the smallest decline among all seven six-day comparisons.
+  const weekdays = today.searchWeekdays;
+  if (current && prior && weekdays?.through === through &&
+      [prior.downloads, current.downloads, baseline.downloads, today.downloads].every(Number.isSafeInteger)) {
+    const loss = prior.downloads - current.downloads;
+    const remaining = loss - weekdays.largestLoss;
+    if (loss - 1 >= Math.ceil(prior.downloads / 4) && remaining > 0) {
+      return { leak: "search_downloads", rates, comparison: { ...comparison, search: { prior, current } },
+        message: `${summary} Search first downloads ${prior.downloads} → ${current.downloads}. They fell on ${weekdays.lower} of 7 weekdays. Excluding any one weekday leaves at least ${remaining} fewer.` };
     }
   }
   return { leak: "none", rates, comparison, message: summary };
