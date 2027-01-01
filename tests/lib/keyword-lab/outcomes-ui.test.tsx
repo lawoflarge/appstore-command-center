@@ -500,3 +500,29 @@ test("a changed release invalidates the first report before a delayed retry can 
   expect(screen.queryByLabelText("Filter queries")).toBeNull();
   expect(screen.getByText("Loading saved searches…")).toBeTruthy();
 });
+
+test("shows the top ten context after filtering, with country-specific links and an auditable export", async () => {
+  const csv = vi.spyOn(common, "exportCSV").mockImplementation(() => {});
+  const rows = ["GB", "US"].map(country => ({
+    ...positions[3], country, previousAfter: { ...later, rank: 11 }, recheck: "stayedOut",
+    competition: { original: 9, retained: 9, rechecked: true,
+      entrants: [{ id: "999", name: "Other app", rank: 6, priorRank: 9 }] },
+  }));
+  published(async () => Response.json({ data: { ...compared, rows } }));
+  fireEvent.click(await screen.findByRole("button", { name: "Outcomes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compare keyword positions" }));
+  expect(await screen.findByText("Who else moved in the top ten?")).toBeTruthy();
+  expect(screen.getByText(/Only our app left in 2 of 2/)).toBeTruthy();
+  expect(screen.getByText(/entered and stayed in 2 of 2 storefronts/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Storefront for positions"), { target: { value: "GB" } });
+  expect(screen.queryByText(/entered and stayed/)).toBeNull();
+  expect(screen.getByText(/Only our app left in 1 of 1/)).toBeTruthy();
+  fireEvent.click(screen.getByText(/9 of 9 other apps/));
+  expect(screen.getByRole("link", { name: "Other app" }).getAttribute("href")).toBe("https://apps.apple.com/gb/app/id999");
+  expect(screen.getByText(/#9 → #6/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export 1 search" }));
+  const [, [header, record]] = csv.mock.calls[0];
+  expect(record[header.indexOf("Other apps still in top ten")]).toBe(9);
+  expect(record[header.indexOf("New top ten IDs")]).toBe("999");
+  expect(record[header.indexOf("New IDs on both later checks")]).toBe("999");
+});

@@ -218,3 +218,105 @@ test("launch dates, same-day repeats, conflicts and shallow checks cannot confir
   expect(positionPage(report, undefined, 0, 10).rechecks).toMatchObject({ compared: 0, unconfirmed: 5 });
   expect(report.rows.find((row) => row.term === "shallow")?.previousAfter?.returned).toBe(9);
 });
+
+function lineup(day: number, ids: number[], country = "GB", query = "pulse check") {
+  const rank = ids.indexOf(42) + 1 || 15;
+  return { ...point(query, "2026-12-" + day + "T18:00Z", rank, 20, country),
+    top: ids.map(id => ({ id: String(id), name: "App " + id, extra: "omit" })) };
+}
+const original = [1, 2, 3, 4, 5, 6, 7, 42, 8, 9];
+const nextTen = [1, 2, 3, 4, 5, 6, 7, 12, 8, 10];
+function movement(country = "GB", query = "pulse check") {
+  return [
+    lineup(26, original, country, query),
+    lineup(28, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], country, query),
+    lineup(30, nextTen, country, query),
+  ];
+}
+const peers = (history: Points) => comparePositions(history, period, clock, "42");
+
+test("compares the other nine by ID and separates repeat entrants from latest-only results", () => {
+  const report = peers(movement());
+  expect(report.rows[0]).toMatchObject({ recheck: "stayedOut", competition: {
+    original: 9, retained: 8, rechecked: true, entrants: [
+      { id: "12", name: "App 12", rank: 8, priorRank: null },
+      { id: "10", name: "App 10", rank: 10, priorRank: 10 },
+    ],
+  } });
+  expect(JSON.stringify(report)).not.toMatch(/omit|App 9"|App 42"/);
+  expect(positionPage(report, undefined, 0, 1).competition).toMatchObject({
+    compared: 1, rechecked: 1, sustainedExits: 1, soleExit: 0, oneOtherExit: 1, repeatedEntrant: null,
+  });
+});
+
+test("reordering, renamed apps and the owner reentering cannot create new competitors", () => {
+  const [before] = movement();
+  const after = lineup(30, [...original].reverse());
+  after.top[0].name = "Different title";
+  expect(peers([before, after]).rows[0].competition).toEqual({ original: 9, retained: 9, rechecked: false, entrants: [] });
+  expect(peers([lineup(26, nextTen), after]).rows[0].competition).toMatchObject({
+    original: 10, retained: 8, entrants: [{ id: "9", name: "Different title", rank: 1, priorRank: null }],
+  });
+});
+
+test("uses the winning UTC check only and withholds conflicted identities without suppressing valid ranks", () => {
+  const [b, p, a] = movement();
+  const different = lineup(30, [...nextTen].reverse());
+  for (const row of [[a, different], [different, a], [different, a, different]]) {
+    const report = peers([b, p, ...row]);
+    expect(report.conflicts).toBe(0);
+    expect(report.rows[0]).toMatchObject({ recheck: "stayedOut", competition: null });
+  }
+  const newer = { ...a, checkedAt: "2026-12-30T19:00:00.000Z" };
+  expect(peers([b, p, a, different, newer]).rows[0].competition?.retained).toBe(8);
+  const recent = point(a.term, "2026-12-30T19:00Z", 15, 20);
+  expect(peers([b, p, a, recent]).rows[0].competition).toBeNull();
+  const result = peers([b, { ...p, top: [] }, a]).rows[0];
+  expect(result.competition).toMatchObject({ retained: 8, rechecked: false });
+  expect(result.competition?.entrants.every(e => e.priorRank === null)).toBe(true);
+});
+
+test("requires ten unique validated IDs consistent with the owner and rank observation", () => {
+  const [b, p, a] = movement();
+  const bad = [
+    { ...a, top: a.top.slice(1) }, { ...a, top: [...a.top, a.top[0]] },
+    { ...a, top: [a.top[1], ...a.top.slice(1)] }, { ...a, returned: 9, rank: null },
+    { ...a, rank: 1 }, { ...a, top: b.top }, { ...a, source: "catalog-position" as const },
+    { ...a, top: [{ ...a.top[0], id: "1?x=y" }, ...a.top.slice(1)] },
+    { ...a, top: [{ ...a.top[0], name: "test\u202Etitle" }, ...a.top.slice(1)] },
+    { ...a, top: [{ ...a.top[0], name: "title\ninvalid" }, ...a.top.slice(1)] },
+  ];
+  for (const later of bad) expect(peers([b, p, later]).rows[0].competition).toBeNull();
+  expect(peers([{ ...b, rank: 7 }, p, a]).rows[0].competition).toBeNull();
+  expect(pairs(movement()).rows[0].competition).toBeNull();
+});
+
+test("counts the same entrant on the same phrase across distinct stores before pagination", () => {
+  const same = movement("DE", "Pulse    Check");
+  same[2].top[9].name = "Localized name";
+  const unchanged = [lineup(26, original, "FR"), lineup(28, original, "FR"), lineup(30, original, "FR")];
+  const other = movement("GB", "unrelated");
+  const withoutPrior = movement("IT").filter((_, i) => i !== 1);
+  const report = peers([...movement(), ...same, ...unchanged, ...withoutPrior, ...other]);
+  const all = positionPage(report, undefined, 3, 1);
+  expect(all.rows).toHaveLength(1);
+  expect(all.competition).toMatchObject({ compared: 5, rechecked: 4, sustainedExits: 3, repeatedEntrant: {
+    id: "10", markets: 2, eligible: 3, exits: 2, eligibleExits: 2, held: 0, eligibleHeld: 1,
+  } });
+  expect(positionPage(report, "GB", 0, 1).competition.repeatedEntrant).toBeNull();
+  expect(positionPage(report, undefined, 0, 1, { term: "unrelated", exact: true }).competition.compared).toEqual(1);
+});
+
+test("counts a sole exit and excludes the owner from every competitor list", () => {
+  const report = peers([lineup(26, original), lineup(28, nextTen), lineup(30, [1, 2, 3, 4, 5, 6, 7, 8, 9, 12])]);
+  expect(positionPage(report, undefined, 0, 1).competition).toMatchObject({ soleExit: 1, oneOtherExit: 0 });
+  expect(report.rows[0].competition?.entrants).toEqual([{ id: "12", name: "App 12", rank: 10, priorRank: 8 }]);
+});
+
+test("preserves ID matches for localized titles with direction marks and omits the marks in output", () => {
+  const rows = movement();
+  rows[2].top[9].name = "\u200e\u200fمؤقت\u061c";
+  expect(peers(rows).rows[0].competition?.entrants.at(-1)).toMatchObject({ name: "مؤقت", id: "10" });
+  rows[2].top[9].name = "\u200e\u200f";
+  expect(peers(rows).rows[0].competition).toBeNull();
+});
