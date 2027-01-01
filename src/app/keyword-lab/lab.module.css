@@ -286,6 +286,24 @@
   color: var(--brand);
   border-radius: 12px;
 }
+.wordCoverage {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wordCoverage ul {
+  padding: 0;
+  list-style: none;
+}
+.wordCoverage li {
+  max-width: 100%;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 13px;
+  background: white;
+  border: 1px solid var(--faint);
+}
 .lab .dialog {
   margin: auto;
   color: var(--ink);

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { Workspace } from "@/lib/keyword-lab/contract";
 import type { KeywordRank } from "@/lib/store/paths";
-import { key, fold, latest, score, type Listing } from "@/lib/keyword-lab/engine";
+import { key, fold, latest, score, wordOrigins, type Listing } from "@/lib/keyword-lab/engine";
 import { berlinTime, addDays, dayRange } from "@/lib/dates";
 import { Gauge, Modal, Limit, exportCSV, language, market, num, type Platform } from "./common";
 import s from "./lab.module.css";
@@ -23,6 +23,11 @@ type Props = Scope & {
   run: (items: Query[]) => void;
   toggleWatch: (q: Query) => void;
 };
+
+function localCopy(code: string, { country, data, listing, listings }: Omit<Scope, "compare">) {
+  if (code === country || data.external) return listing;
+  return market(code).locales.map((l) => listings.find((x) => x.locale === l)).find(Boolean);
+}
 
 function summarize({ data, country, listing, listings, compare }: Scope) {
   const group = new Map<string, Query>();
@@ -55,10 +60,7 @@ function summarize({ data, country, listing, listings, compare }: Scope) {
         ? prior.rank
         : null;
     const store = market(q.country);
-    const local =
-      country === q.country || data.external
-        ? listing
-        : store.locales.map((l) => listings.find((x) => x.locale === l)).find(Boolean);
+    const local = localCopy(q.country, { data, country, listing, listings });
     const popularity = seeds.get(id)?.popularity;
     const metrics = sample
       ? score(sample, local ?? { name: "", subtitle: "", keywords: "" }, local?.locale ?? store.locales[0], popularity)
@@ -110,6 +112,36 @@ function position(rank: number | null | undefined, empty = false) {
   return "#" + rank;
 }
 
+const labels = { name: "Title", subtitle: "Subtitle", keywords: "Keywords" };
+const fieldNames = (keys: (keyof typeof labels)[]) => keys.map((field) => labels[field]).join(", ");
+
+function WordCoverage({ term, listing, titleOnly }: { term: string; listing: Listing; titleOnly: boolean }) {
+  const { matched, total, sequence, words } = wordOrigins(term, listing, listing.locale, titleOnly);
+  if (!total) return <p className={s.muted}>No searchable words to compare.</p>;
+  return (
+    <section aria-label="Word coverage" className={s.wordCoverage}>
+      <h3>Word coverage · {matched} of {total} {total === 1 ? "word" : "words"}</h3>
+      <ul className={s.list}>
+        {words.map(({ word, fields, variants }, i) => (
+          <li key={i}>
+            <strong><bdi>{word}</bdi></strong> · {fieldNames(fields) || "No match"}
+            {variants.map(({ field, text }, j) => (
+              <span key={j}> · {labels[field]} uses <bdi>{text}</bdi> (scored separately)</span>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <p className={s.muted}>
+        {titleOnly && "Only the public title is available. "}
+        {total > 1 && (sequence.length
+          ? "Word sequence found in " + fieldNames(sequence) + ". "
+          : "No single checked field or keyword contains this sequence. ")}
+        This compares spelling. Apple’s search matching may differ.
+      </p>
+    </section>
+  );
+}
+
 export default function Rankings({
   data,
   country,
@@ -134,6 +166,7 @@ export default function Rankings({
     [data, country, listing, listings, compare],
   );
   const focus = rows.find((row) => row.id === selected);
+  const selectedCopy = focus && localCopy(focus.country, { data, country, listing, listings });
   const visible = rows
     .filter(
       (r) =>
@@ -355,7 +388,7 @@ export default function Rankings({
           </li>
           <li>
             <b>Relevance</b> measures word overlap with your selected title, subtitle and keywords. Other storefronts
-            use their first available local listing. Public comparisons use the selected public copy.
+            use their first available local listing. Public comparisons use the title only. Select a search to see each word’s source.
           </li>
           <li>
             <b>Chance</b> combines ease, position and relevance. <b>Effectiveness</b> adjusts that index for fit and
@@ -400,6 +433,7 @@ export default function Rankings({
               )}
             </div>
           </div>
+          {selectedCopy && <WordCoverage term={focus.sample?.term ?? focus.term} listing={selectedCopy} titleOnly={data.external} />}
           {focus.history.length > 0 && <History row={focus} data={data} platform={platform} />}
           {focus.sample && (
             <>

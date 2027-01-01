@@ -33,11 +33,14 @@ export const split = (s: string) =>
     .filter(Boolean);
 export const key = (s: Pick<KeywordRank, "country" | "term">) => s.country.toUpperCase() + "|" + fold(s.term);
 
+// Ignore direction marks for comparison only. Keep the original query keys
+// and use the exact submitted text when counting the keyword byte budget.
+const wordText = (text: string) => fold(text.replace(/[\u061c\u200e\u200f]/g, ""));
 const segmenters = new Map<string, Intl.Segmenter>();
 export function segments(text: string, locale: string) {
   const seg = segmenters.get(locale) ?? new Intl.Segmenter(locale, { granularity: "word" });
   segmenters.set(locale, seg);
-  return Array.from(seg.segment(fold(text)));
+  return Array.from(seg.segment(wordText(text)));
 }
 
 // Keep symbol suffixes and word boundaries within each written compound.
@@ -186,6 +189,29 @@ export function ideas(listing: Listing, samples: Sample[], reviews: string[], lo
     })
     .filter((r) => r.own.length || r.rivals >= 2 || r.reviewCount >= 2)
     .sort((a, b) => b.weight - a.weight || a.term.localeCompare(b.term, locale));
+}
+
+// Explain the selected search only. Keep the hidden keyword entries separate
+// when checking sequences and never infer fields a public comparison lacks.
+export function wordOrigins(term: string, copy: Copy, locale: string, titleOnly = false) {
+  const checked: (keyof Copy)[] = titleOnly ? ["name"] : ["name", "subtitle", "keywords"];
+  const fields = checked.flatMap((field) => {
+    const values = field === "keywords" ? split(copy[field]) : [copy[field]];
+    return values.map((value) => ({ field, parts: pieces(value, locale), value }));
+  });
+  const query = pieces(term, locale);
+  const sequence = checked.filter((key) => fields.some(({ field, parts }) => field === key && contains(parts, query)));
+  const variants = fields.flatMap(({ field, value }) =>
+    [...new Set(wordText(value).split(/[^\p{L}\p{M}\p{N}+#%_\u2010-]+/u))]
+      .filter((text) => /^[a-z0-9]+(?:[-\u2010][a-z0-9]+)+$/.test(text))
+      .map((text) => ({ field, text })),
+  );
+  const words = query.map(({ word }) => ({
+    word,
+    fields: checked.filter((key) => fields.some(({ field, parts }) => field === key && parts.some((p) => p.word === word))),
+    variants: variants.filter(({ text }) => text.replace(/[-\u2010]/g, "") === word),
+  }));
+  return { checked, sequence, words, matched: words.filter((w) => w.fields.length).length, total: words.length };
 }
 
 export function relevance(term: string, copy: Copy, locale: string) {

@@ -756,3 +756,17 @@ test("rejection comparisons identify blocked wording in the collapsed view and e
   expect(labels[3]).toBe("Rejected version");
   expect(first.slice(2, 5)).toEqual(["1.0", "1.1", "REJECTED"]);
 });
+
+test("the selected search shows word sources and a hyphenated spelling separately", async () => {
+  mockDialog();
+  const versions = [{ ...w.versions[0], listings: [{ ...listing, name: "Workshop Wi-Fi" }] }];
+  const samples = [{ ...sample, term: "wood wifi" }];
+  vi.stubGlobal("fetch", async () => Response.json({ data: { ...w, samples, versions } }));
+  render(<Lab apps={[app]} />);
+  fireEvent.click(await screen.findByText("wood wifi"));
+  const info = within(await screen.findByLabelText("Word coverage"));
+  expect(info.getByText(/1 of 2 words/)).toBeTruthy();
+  expect(info.getByText("wood").closest("li")?.textContent).toContain("Keywords");
+  expect(info.getByText("wifi").closest("li")?.textContent).toContain("No match");
+  expect(info.getByText("wi-fi").closest("li")?.textContent).toContain("Title");
+});
