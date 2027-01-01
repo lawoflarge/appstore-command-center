@@ -27,6 +27,7 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
       "proposals",
       "release_positions",
       "search",
+      "source_coverage",
       "traffic",
       "workspace",
     ]);
@@ -58,6 +59,8 @@ test("the local MCP server lists read-only tools, resolves markets and rejects u
     expect(noEdits.isError).toBe(true);
     const invalidId = await client.callTool({ name: "traffic", arguments: { appId: "../other" } });
     expect(invalidId.isError).toBe(true);
+    const privateFilter = await client.callTool({ name: "source_coverage", arguments: { showHidden: true } });
+    expect(privateFilter.isError).toBe(true);
     const excess = await client.callTool({ name: "portfolio", arguments: { write: true } });
     expect(excess.isError).toBe(true);
     for (const args of [{ appId: "42", revision: "../draft" }, { appId: "42", write: true }, { appId: "42", locale: "zz" }]) {

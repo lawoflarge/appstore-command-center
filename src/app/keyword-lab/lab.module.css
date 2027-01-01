@@ -445,3 +445,35 @@
 .reportLinks a {
   padding: 6px 0;
 }
+
+.sourceRows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 1.3fr);
+  align-items: center;
+  overflow-wrap: anywhere;
+  gap: 8px;
+  padding: 14px 0;
+  border-top: 1px solid var(--faint);
+}
+.sourceRows details {
+  grid-column: 1/-1;
+  font-size: 13px;
+}
+.sourceRows dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.sourceRows dt {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.sourceRows dd {
+  font-size: 16px;
+  font-weight: 580;
+}
+@media (max-width: 760px) {
+  .sourceRows > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

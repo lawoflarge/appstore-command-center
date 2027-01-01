@@ -21,7 +21,7 @@ import {
 } from "@/lib/keyword-lab/contract";
 import { bytes, fold, issues, languages, latest, markets, plan, score, type Listing } from "@/lib/keyword-lab/engine";
 
-type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "googleSearch";
+type ReadAction = "portfolio" | "discover" | "workspace" | "search" | "traffic" | "outcomes" | "proposals" | "releasePositions" | "googleSearch" | "sourceCoverage";
 
 async function run<K extends ReadAction>(action: K, input: Input<K>): Promise<Results[K]> {
   const service = await import("@/lib/keyword-lab/service");
@@ -306,6 +306,16 @@ server.registerTool(
         popularity ?? w.seeds.find((r) => r.country === app.country && fold(r.term) === fold(term))?.popularity;
       return { source, sample, popularity: observed ?? null, estimates: score(sample, listing, locale, observed) };
     }),
+);
+
+server.registerTool(
+  "source_coverage",
+  {
+    description: "Compare visible apps using saved Apple weekly named referrals and Google Search Console directory pages. Apple counts include disclosed values only. Unnamed sources, conflicting weeks and missing reports are unknown. Campaigns may overlap. Google AI is a subset of Web. The report dates differ. Never sum channels, pages or sources or infer installs from clicks.",
+    inputSchema: actions.sourceCoverage,
+    annotations,
+  },
+  () => reply(() => run("sourceCoverage", {})),
 );
 
 server.registerTool(

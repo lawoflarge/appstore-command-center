@@ -93,14 +93,20 @@ function busiestPair(before: Dates, after: Dates) {
   };
 }
 
-export async function googleSearch(db: Store, id: string, cutoff = "") {
+export async function readGoogleSnapshot(db: Store) {
   const value = await db.readJson<unknown>("data/keyword-lab/google-search.json", null);
   if (value === null) return null;
   const snapshot = googleSnapshot.safeParse(value);
   if (!snapshot.success || Date.parse(snapshot.data.exportedAt) > Date.now()) throw Error("Invalid search evidence");
-  const { property, exportedAt, current } = snapshot.data;
+  return snapshot.data;
+}
+
+export async function googleSearch(db: Store, id: string, cutoff = "") {
+  const snapshot = await readGoogleSnapshot(db);
+  if (!snapshot) return null;
+  const { property, exportedAt, current } = snapshot;
   if (current.web[0].day < cutoff) return null;
-  const prior = snapshot.data.previous;
+  const prior = snapshot.previous;
   const previous = prior && prior.web[0].day >= cutoff ? prior : null;
   const latest = summarize(current, id);
   const candidate = latest.pages.flatMap(p => (p.queries ?? []).map(q => ({ ...q, path: p.path })))

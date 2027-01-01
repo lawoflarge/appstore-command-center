@@ -125,3 +125,11 @@ The comparison counts prior peers still present on the latest date. A repeat ent
 ### Open a saved report
 
 In Portfolio, each visible app has separate Outcomes and Google & AI links. They open in a new tab so an existing draft stays open. Use `/keyword-lab?appId=42&view=google` or `/keyword-lab?appId=42&view=outcomes`, replacing 42 with an active app ID. An optional `country` selects the Apple storefront for follow-up research. Google figures remain worldwide. The Google report reads the saved export and never runs a live keyword check when opened.
+
+### Compare referral sources
+
+Use Portfolio → Compare referral sources or call `source_coverage` with an empty object. This opt-in view reads the latest saved exports for the visible portfolio. The app search box below it filters the separate App Store Search table. Opening this comparison does not call Apple or Google. Use the individual referral link to check Apple's current detailed reports.
+
+- Apple uses four consecutive completed Monday weeks of Detailed reports. A first download requires a first-time download row with an explicitly matched referrer or campaign. Page views include all page types. Totals include disclosed weeks only. Expand Weekly counts for dates. A missing file, an unresolved replacement or an undisclosed source leaves a dash. Never add campaigns and referrers together.
+- Google uses Pacific dates for the directory only. AI results are part of Web. Open an exact URL row for the separate page report. Several URLs can appear together and cannot be summed into a property total. Never attribute a download to a Google click or divide Apple's named downloads by Google clicks.
+- The private snapshot at `data/keyword-lab/apple-referrals.json` contains only the four ordered Monday labels in `starts` and an `apps` array. Each entry has the numeric Apple ID string in `id`, a UTC check timestamp in `at` and the existing WeeklyReferralsResult in `data`. Store the latest complete read as one snapshot. Do not append overlapping weeks. Omit pre-transfer weeks, preserve null ties and never include signed segment addresses or raw reports.
