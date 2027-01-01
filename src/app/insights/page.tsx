@@ -4,6 +4,7 @@ import { Nav } from "@/components/glass/Nav";
 import { isCalendarDay } from "@/lib/countFrom";
 import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
 import { Card } from "@/components/glass/Card";
+import { DownloadSources } from "@/components/insights/DownloadSources";
 import { DiscoverySources } from "@/components/insights/DiscoverySources";
 import { SearchMarkets } from "@/components/insights/SearchMarkets";
 import { PreviousMonth } from "@/components/insights/PreviousMonth";
@@ -150,6 +151,7 @@ export default async function InsightsPage({ searchParams }: {
 
       <WeekdayImpact insights={insights} />
       <SearchMarkets insights={insights} query={await searchParams} />
+      <DownloadSources insights={insights} />
       <DiscoverySources insights={insights} />
       {incomplete.length > 0 && <WeeklyCoverage entries={incomplete} />}
 

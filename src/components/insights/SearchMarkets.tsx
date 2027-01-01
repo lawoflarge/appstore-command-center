@@ -25,7 +25,7 @@ const breakdown = z.object({
 
 const pairedDates = z.array(z.string().refine(isCalendarDay)).min(1).max(6);
 
-function checkedRows(value: unknown) {
+export function checkedRows(value: unknown) {
   const result = breakdown.safeParse(value);
   if (!result.success) return;
   const group = result.data;

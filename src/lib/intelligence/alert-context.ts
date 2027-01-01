@@ -345,8 +345,9 @@ export async function addAlertContext(store: Reader, id: string, day: string, in
       // Accept revised sources only if all seven dated counts still agree.
       const saved = insight.funnel.comparison;
       if (saved?.coverage) {
-        const { through, coverage, downloads, baselineDownloads, matched } = saved;
-        insight.downloadWindow = { through, coverage, downloads, baselineDownloads, matched };
+        // A revised source split can invalidate this alert even when the totals agree.
+        const { through, coverage, downloads, baselineDownloads } = saved;
+        insight.downloadWindow = { through, coverage, downloads, baselineDownloads };
         const { weekdayPairs } = funnelWeeks(analytics, day);
         const previous = insight.weekdayPairs;
         if (weekdayPairs?.length === 7 && previous?.length === 7 &&

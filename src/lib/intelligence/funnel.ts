@@ -183,16 +183,20 @@ export function funnelWeeks(rows: FunnelDay[], day: string): {
     }
   }
   const weekdayPairs = later.map((row, i) => weekdayPair(earlier[i], row));
+  const matched = matchedDownloads(earlier, later);
   if (window.length !== days.length || window.some(row => !reportedDiscovery(row, day))) {
     if (!weekdayPairs.length) return pending;
     const reported = window.filter(r => reportedDownloads(r, day));
     const prior = reported.filter(r => r.day < days[7]);
     const current = reported.filter(r => r.day >= days[7]);
     const total = (rows: FunnelDay[]) => rows.reduce((n, r) => n + r.downloads, 0);
+    // This fallback can include rows whose Discovery delivery is still pending.
+    if (matched?.search) delete matched.search.impressions;
     const downloadWindow: DownloadWindow = {
       through: end, baselineDownloads: total(prior), downloads: total(current),
       coverage: { prior: prior.length, current: current.length },
-      matched: { days: later.length, prior: total(earlier), current: total(later) },
+      matched: matched?.days === 7 && matched.otherSources
+        ? matched : { days: later.length, prior: total(earlier), current: total(later) },
     };
     return { ...pending, weekdayPairs, downloadWindow };
   }
@@ -229,9 +233,10 @@ export function funnelWeeks(rows: FunnelDay[], day: string): {
   }
   const prior = window.slice(0, 7), current = window.slice(7);
   const funnelToday = sum(current), funnelBaseline = sum(prior);
-  if (funnelToday.downloadDays !== 7 || funnelBaseline.downloadDays !== 7) {
-    funnelToday.matched = matchedDownloads(earlier, later);
-  } else if (funnelToday.search && funnelBaseline.search) {
+  // Keep the source breakdown when the last missing day arrives.
+  if (later.length < 7 || matched?.otherSources) funnelToday.matched = matched;
+  if (funnelToday.downloadDays === 7 && funnelBaseline.downloadDays === 7 &&
+      funnelToday.search && funnelBaseline.search) {
     const losses = weekdayPairs.flatMap(p => p.search ? [p.search.prior - p.search.current] : []);
     if (losses.length === 7) funnelToday.searchWeekdays = {
       through: end, lower: losses.filter(loss => loss > 0).length, largestLoss: Math.max(...losses),
@@ -268,7 +273,7 @@ export function diagnoseFunnel(
   const rates = { ipv, pvd, baselineIpv, baselinePvd };
   const coverage = { prior: baseline.downloadDays ?? 7, current: today.downloadDays ?? 7 };
   const comparison = {
-    coverage, through, downloads: today.downloads, baselineDownloads: baseline.downloads,
+    coverage, through, downloads: today.downloads, baselineDownloads: baseline.downloads, matched: today.matched,
     traffic: { views: today.pageViews, impressions: today.impressions,
       priorViews: baseline.pageViews, priorImpressions: baseline.impressions,
       sources: baseline.trafficSources && today.trafficSources
@@ -278,7 +283,7 @@ export function diagnoseFunnel(
   };
   if (coverage.prior < 7 || coverage.current < 7) {
     return {
-      comparison: { ...comparison, matched: today.matched }, leak: "none",
+      comparison, leak: "none",
       rates: { ...rates, pvd: null, baselinePvd: null },
       message: `Week through ${through}. Apple reported downloads on ${coverage.prior} of 7 days in the prior week and ${coverage.current} of 7 days in the latest week. Compare traffic while downloads are incomplete.`,
     };
