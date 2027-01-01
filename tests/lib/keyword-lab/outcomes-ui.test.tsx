@@ -526,3 +526,67 @@ test("shows the top ten context after filtering, with country-specific links and
   expect(record[header.indexOf("New top ten IDs")]).toBe("999");
   expect(record[header.indexOf("New IDs on both later checks")]).toBe("999");
 });
+
+test("a direct Google link follows the active app and keeps the selected App Store market", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (_input: string, init: RequestInit) => {
+    const { action, input } = JSON.parse(String(init.body));
+    calls.push(action + " " + input.appId);
+    return Response.json({ data: action === "workspace" ? workspace : null });
+  });
+  const props = { apps: [app], requested: app.id, storefront: "FR" };
+  const page = render(<Lab {...props} view="google" />);
+  expect(await screen.findByText(/No eligible Google Search Console snapshot/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Google & AI" }).getAttribute("aria-current")).toBe("page");
+  expect((screen.getByLabelText("Storefront") as HTMLSelectElement).value).toBe("FR");
+  expect(calls).toEqual(["workspace 42", "googleSearch 42"]);
+  page.rerender(<Lab {...props} />);
+  expect(await screen.findByLabelText("Keywords to check")).toBeTruthy();
+  page.rerender(<Lab {...props} view="google" />);
+  expect(await screen.findByText(/No eligible Google Search Console snapshot/)).toBeTruthy();
+  expect(calls).toEqual(["workspace 42", "googleSearch 42", "googleSearch 42"]);
+});
+
+test("unknown and hidden Google link targets never open a different app’s report", async () => {
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (_input: string, init: RequestInit) => {
+    const { action, input } = JSON.parse(String(init.body));
+    requests.push(action + " " + input.appId);
+    return Response.json({ data: action === "workspace" ? workspace : null });
+  });
+  const apps = [app, { ...app, id: "77", hidden: true }];
+  const page = render(<Lab apps={apps} requested="77" view="google" />);
+  expect(await screen.findByLabelText("Keywords to check")).toBeTruthy();
+  page.rerender(<Lab apps={apps} requested="567" view="google" />);
+  expect(screen.getByLabelText("Keywords to check")).toBeTruthy();
+  expect(requests).toEqual(["workspace 42"]);
+});
+
+test("an Outcomes link opens iOS release evidence and never opens a blank section on Mac", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (_input: string, init: RequestInit) => {
+    const { action } = JSON.parse(String(init.body));
+    calls.push(action);
+    return Response.json({ data: action === "workspace" ? workspace : [] });
+  });
+  render(<Lab apps={[app]} requested={app.id} view="outcomes" />);
+  const button = await screen.findByRole("button", { name: "Outcomes" });
+  expect(button.getAttribute("aria-current")).toBe("page");
+  expect(calls).toContain("outcomes");
+  fireEvent.change(screen.getByLabelText("Platform"), { target: { value: "MAC_OS" } });
+  expect(await screen.findByLabelText("Keywords to check")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Outcomes" })).toBeNull();
+});
+
+test("opening Google on a phone reveals the selected tab without scrolling the page", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
+    const x = this.tagName === "BUTTON" && this.textContent === "Google & AI" ? 420 : 0;
+    return new DOMRect(x, 500, this.tagName === "NAV" ? 300 : 80, 40);
+  });
+  vi.stubGlobal("fetch", async (_input: string, init: RequestInit) =>
+    Response.json({ data: JSON.parse(String(init.body)).action === "workspace" ? workspace : null }));
+  render(<Lab apps={[app]} requested={app.id} view="google" />);
+  const tabs = await screen.findByRole("navigation", { name: "Keyword Lab sections" });
+  expect(tabs.scrollLeft).toBeGreaterThanOrEqual(200);
+  expect(window.scrollY).toBe(0);
+});

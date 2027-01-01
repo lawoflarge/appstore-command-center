@@ -121,3 +121,7 @@ In Outcomes, open Compare keyword positions and expand Who else moved in the top
 Each comparable search requires ten distinct product IDs at the winning check before release and again at the latest later check. The selected ID must agree with the reported rank. An incomplete list, a disputed order at the same timestamp or a position without identities leaves that evidence unavailable. These checks do not discard an otherwise valid rank.
 
 The comparison counts prior peers still present on the latest date. A repeat entrant was absent on the baseline date and present at both later checks. If an app qualifies in multiple storefronts for one normalized phrase, the summary shows the widest such occurrence and its denominators. A localized title may differ across countries. Compare the stores where our own app stayed visible with those where it left. The result describes co-occurrence and does not establish a causal link to a release, a competitor or first downloads.
+
+### Open a saved report
+
+In Portfolio, each visible app has separate Outcomes and Google & AI links. They open in a new tab so an existing draft stays open. Use `/keyword-lab?appId=42&view=google` or `/keyword-lab?appId=42&view=outcomes`, replacing 42 with an active app ID. An optional `country` selects the Apple storefront for follow-up research. Google figures remain worldwide. The Google report reads the saved export and never runs a live keyword check when opened.

@@ -57,36 +57,35 @@ function Queries({ current, previous, busy, prepare }: {
     <h3>Searches that showed this page</h3>
     <p className={s.muted}>Only disclosed Web queries for this URL. Google does not identify AI prompts here.
       Prepare a phrase in Rankings to review it before any App Store search.</p>
-    <div className={s.wrap}>
-      <table>
-        <thead><tr>
-          <th>Web query</th><th>Impressions</th><th>Clicks</th><th>Avg. position</th><th>Check wording</th>
-        </tr></thead>
-        <tbody>
-          {[...terms].map(term => {
-            const now = current?.queries?.find(q => q.term === term);
-            const before = previous?.queries?.find(q => q.term === term);
-            return <tr key={term}>
-              <th scope="row" className={s.term}><bdi>{term}</bdi></th>
-              {(["impressions", "clicks", "position"] as const).map(field => (
-                <td key={field}>{num(now?.[field])}{previous?.queries && <><br /><small>Previous {num(before?.[field])}</small></>}</td>
-              ))}
-              <td>{term.length <= 80 && !/[,，]/u.test(term) && /[\p{L}\p{N}]/u.test(term) && (
-                <button className={s.chip} disabled={busy} onClick={() => prepare(term)}
-                  aria-label={`Prepare ${term} in Rankings`}>Prepare</button>
-              )}</td>
-            </tr>;
-          })}
-        </tbody>
-      </table>
-    </div>
+    <ul className={s.googleQueries}>
+      {[...terms].map(term => {
+        const now = current?.queries?.find(q => q.term === term);
+        const before = previous?.queries?.find(q => q.term === term);
+        return <li key={term}>
+          <strong><bdi>{term}</bdi></strong>
+          <dl>
+            {(["impressions", "clicks", "position"] as const).map(field => (
+              <div key={field}>
+                <dt className={s.muted}>{field === "impressions" ? "Impressions" : field === "position" ? "Avg. position" : "Clicks"}</dt>
+                <dd>{num(now?.[field])}</dd>
+                {previous?.queries && <dd><small>Previous {num(before?.[field])}</small></dd>}
+              </div>
+            ))}
+          </dl>
+          {term.length <= 80 && !/[,，]/u.test(term) && /[\p{L}\p{N}]/u.test(term) && (
+            <button className={s.chip} disabled={busy} onClick={() => prepare(term)}
+              aria-label={`Prepare ${term} in Rankings`}>Prepare</button>
+          )}
+        </li>;
+      })}
+    </ul>
   </div>;
 }
 
 function Evidence({ report, name, prepare, busy }: Omit<Props, "appId"> & { report: Report }) {
   const { current, previous, sensitivity } = report;
   const paths = new Set([...current.pages, ...(previous?.pages ?? [])].map(p => p.path));
-  return <section className={s.stack}>
+  return <section className={s.stack + " " + s.googleReport}>
     <div className={s.spread}>
       <h2>Google Search for {name}</h2>
       <button className={s.btn} onClick={() => download(report)}>Export Google CSV</button>
