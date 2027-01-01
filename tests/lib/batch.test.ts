@@ -90,3 +90,13 @@ test("selectRoundRobinBatch is empty for empty input or zero batch", () => {
   expect(selectRoundRobinBatch([], 5, 0)).toEqual([]);
   expect(selectRoundRobinBatch(["a"], 0, 0)).toEqual([]);
 });
+
+test("uses a successful check time, never a day label, invalid date or future timestamp", () => {
+  const values = [
+    "2027-02-28T12:00:00.000Z", "2027-03-01T13:00:00+01:00",
+    "2027-03-01T12:00:00.001Z", "2027-03-01", "2027-03-01T11:00:00",
+    "2027-02-29T11:00:00Z", "2027-02-28T11:59:59.999Z", "bad",
+  ];
+  const marks = Object.fromEntries(values.map(at => [at, { analytics: { at, ok: true } }]));
+  expect(syncCoverage(values, marks, Date.parse("2027-03-01T12:00:00Z"))).toEqual({ recent: 2, failed: 0 });
+});

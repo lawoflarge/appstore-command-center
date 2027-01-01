@@ -1,3 +1,5 @@
+import { AnalyticsChecks } from "@/components/insights/AnalyticsChecks";
+import { runStatusPath, type RunStatus } from "@/lib/store/paths";
 import { Nav } from "@/components/glass/Nav";
 import { isCalendarDay } from "@/lib/countFrom";
 import { BERLIN_TIME_ZONE, berlinDay } from "@/lib/dates";
@@ -69,6 +71,7 @@ const SECTIONS: { tier: Severity; heading: string }[] = [
 export default async function InsightsPage() {
   const store = makeStore(ghBackendFromEnv(), { cacheReads: true });
   const insights = await readInsights(store);
+  const status = await store.readJson<RunStatus | null>(runStatusPath(), null).catch(() => null);
   const items = buildActionItems(insights);
   const entries = Object.entries(insights.apps) as [string, AppInsight][];
 
@@ -94,10 +97,10 @@ export default async function InsightsPage() {
     <main>
       <Nav />
       <h1 className="mb-1 text-2xl font-bold tracking-tight">Insights</h1>
-      <p className="mb-5 text-sm text-[var(--ink-2)]">
-        {month && <>Berlin snapshot · {day}. </>}
-        We check for new data about every four hours.
-      </p>
+      <div className="mb-5 text-sm text-[var(--ink-2)]">
+        {month && <p>Berlin snapshot · {day}</p>}
+        <AnalyticsChecks entries={entries} status={status} now={Date.now()} />
+      </div>
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         <Card className="flex flex-col justify-center max-sm:px-3"><div className="text-[11px] uppercase tracking-wide text-[var(--ink-2)]">Needs attention</div><div className="num mt-1 text-2xl font-bold">{critical}</div></Card>
