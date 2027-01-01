@@ -17,11 +17,12 @@ import { addDays, berlinDay, dayRange, monthsBetween, rowsInMonth, ymd } from "@
 import { countFromMap, onOrAfter, reviewsOnOrAfter } from "@/lib/countFrom";
 import { keywordWatches, latestRank } from "@/lib/intelligence/keywords";
 import { fold, key, latest, markets, type Sample } from "./engine";
-import { actions, type Action, type App, type Input, type Results, type Workspace } from "./contract";
+import { actions, appId, country, type Action, type App, type Input, type Results, type Workspace } from "./contract";
 import { metadata, lookup, search } from "./apple";
 import { reportedDownloads } from "@/lib/intelligence/funnel";
 import { outcomes, positionWindow, searchTotals, uniqueDays } from "./outcomes";
 import { comparePositions } from "./release-positions";
+import { compareWeekdays, weekdayWindow } from "./weekday-positions";
 import { appendProposal, proposals } from "./proposals";
 import { traffic } from "./traffic";
 import { importedPositions, priorPositions } from "./prior-positions";
@@ -126,6 +127,29 @@ async function readRanks(db: Store, id: string, platform: string, from: string, 
   const records = onOrAfter(history.flat(), from).filter((r) => r.day <= today);
   const checked = onOrAfter(samples.flat(), from).filter((s) => s.day <= today);
   return { records, checked, earlier };
+}
+
+// A UTC evening can belong to the following Berlin month. Preserve separate
+// checks on the same Berlin day until their Apple dates are known.
+async function positionHistory(db: Store, id: string, window: { from: string; through: string }, now: Date) {
+  const end = new Date(window.through + "T23:59:59.999Z");
+  const { records, checked, earlier } = await readRanks(db, id, "IOS", window.from, berlinDay(end < now ? end : now));
+  const prior = importedPositions(earlier, id).map((p) => ({
+    ...p, day: berlinDay(new Date(p.checkedAt)), source: "catalog-position" as const,
+  }));
+  return [...records, ...checked, ...prior];
+}
+
+export async function weekdayPositions(id: string, storefront: string, dates: string[]) {
+  appId.parse(id);
+  const market = country.parse(storefront);
+  const now = new Date();
+  const window = weekdayWindow(dates, now);
+  const db = snapshot();
+  const { config, ids, cutoffs } = await catalog(db);
+  if (!ids.includes(id) || config.apps[id]?.hidden || window.from < (cutoffs[id] ?? ""))
+    throw Error("Comparison unavailable");
+  return compareWeekdays(await positionHistory(db, id, window, now), market, window, now);
 }
 
 async function storedRanks(db: Store, id: string, platform: string, from: string, today: string) {
@@ -277,15 +301,7 @@ async function dispatch(action: Action, input: unknown, write: boolean) {
     const { version, days } = actions.releasePositions.parse(input);
     const now = new Date();
     const window = await positionWindow(db, id, version, days, cutoffs[id] ?? "", ymd(now));
-    // The final UTC evening can fall in the next Berlin month.
-    const end = new Date(window.through + "T23:59:59.999Z");
-    // Never collapse Berlin days here. A full sample on launch day can share
-    // a local date with a valid observation from the previous UTC evening.
-    const { records, checked, earlier } = await readRanks(db, id, "IOS", window.from, berlinDay(end < now ? end : now));
-    const prior = importedPositions(earlier, id).map((p) => ({
-      ...p, day: berlinDay(new Date(p.checkedAt)), source: "catalog-position" as const,
-    }));
-    return comparePositions([...records, ...checked, ...prior], window, now);
+    return comparePositions(await positionHistory(db, id, window, now), window, now);
   }
   if (action === "outcomes") return outcomes(db, id, cutoffs[id]);
   if (action === "traffic") return traffic(id, cutoffs[id]);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { marketsHref, rollingMarketsHref, type MarketPeriod } from "@/lib/keyword-lab/market-period";
+import { marketsHref, rankingsHref, rollingMarketsHref, type MarketPeriod } from "@/lib/keyword-lab/market-period";
 import { addDays } from "@/lib/dates";
 import type { SearchMarkets } from "@/lib/intelligence/search-markets";
 import markets from "@/lib/keyword-lab/markets.json";
@@ -75,7 +75,7 @@ export function MarketRows({ apps, focus }: {
     if ((selected && a.id !== selected) || (needDownloads && !a.downloadsComplete)) return [];
     return a.rows.filter(row => (!market || market === row.country) && (!needDownloads || row.downloads) &&
       (!needPages || row.pages) && matches(row, pattern))
-      .map(row => ({ ...row, name: a.name, id: a.id, downloads: a.downloadsComplete ? row.downloads : undefined }));
+      .map(row => ({ ...row, name: a.name, id: a.id, through: a.through, downloads: a.downloadsComplete ? row.downloads : undefined }));
   });
   const matchingApps = new Set(rows.map(row => row.id)).size;
   rows.sort((a, b) => change(a, sort) - change(b, sort) || a.name.localeCompare(b.name, "en") ||
@@ -175,7 +175,9 @@ export function MarketRows({ apps, focus }: {
               <strong className="font-semibold">{row.name}</strong>
               <div>{region(row.country)}
                 {names.has(row.country) && /^[1-9]\d{0,11}$/.test(row.id) &&
-                  <a className="ml-3 font-medium underline" href={`/keyword-lab?appId=${row.id}&country=${row.country}`}
+                  <a className="ml-3 font-medium underline" href={rankingsHref(row.id, row.country, {
+                    through: row.through, metric: needDownloads ? "downloads" : "impressions",
+                  }, paired?.dates)}
                     aria-label={`Rankings for ${row.name} in ${region(row.country)}`}>Rankings →</a>}
               </div>
             </div>

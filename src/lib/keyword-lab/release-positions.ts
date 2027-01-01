@@ -47,15 +47,20 @@ function status(before: Side | null, after: Side | null): (typeof order)[number]
   return after.rank < before.rank ? "up" : after.rank > before.rank ? "down" : "same";
 }
 
-// The stored day is Berlin time. Split by the actual UTC instant to match
-// Apple's release window, including just before midnight at month boundaries.
-export function comparePositions(history: Workspace["history"], window: ReleaseWindow, now: Date) {
+// The stored day is Berlin time. Select observations by their UTC instant
+// for both release windows and individual Apple reporting dates.
+export function dailyPositions(
+  history: Workspace["history"],
+  window: { from: string; through: string; release?: string; country?: string },
+  now: Date,
+) {
   const series = new Map<string, Map<string, Point>>();
   const conflicts = new Set<Point>();
   for (const raw of history) {
     const parsed = point.safeParse(raw);
     if (!parsed.success) continue;
     const p = parsed.data;
+    if (window.country && window.country !== p.country) continue;
     const at = new Date(p.checkedAt);
     const date = p.checkedAt.slice(0, 10);
     if (date === window.release || date < window.from || date > window.through ||
@@ -73,9 +78,14 @@ export function comparePositions(history: Workspace["history"], window: ReleaseW
     }
     series.set(id, dates);
   }
+  for (const p of conflicts) series.get(key(p))?.delete(p.checkedAt.slice(0, 10));
+  return { series, conflicts: conflicts.size };
+}
 
+export function comparePositions(history: Workspace["history"], window: ReleaseWindow, now: Date) {
+  const { series, conflicts } = dailyPositions(history, window, now);
   const rows = [...series.values()].flatMap((dates) => {
-    const points = [...dates.values()].filter((p) => !conflicts.has(p)).sort((a, b) => a.checkedAt.localeCompare(b.checkedAt));
+    const points = [...dates.values()].sort((a, b) => a.checkedAt.localeCompare(b.checkedAt));
     const last = points.at(-1);
     if (!last) return [];
     const before = latestSide(points.filter((s) => s.checkedAt.slice(0, 10) < window.release));
@@ -88,7 +98,7 @@ export function comparePositions(history: Workspace["history"], window: ReleaseW
     (a.before?.rank ?? a.after?.rank ?? 201) - (b.before?.rank ?? b.after?.rank ?? 201) ||
     key(a).localeCompare(key(b)),
   );
-  return { ...window, open: ymd(now) <= window.through, asOf: now.toISOString(), conflicts: conflicts.size, rows };
+  return { ...window, open: ymd(now) <= window.through, asOf: now.toISOString(), conflicts, rows };
 }
 
 export type PositionReport = ReturnType<typeof comparePositions>;
