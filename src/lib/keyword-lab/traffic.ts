@@ -25,13 +25,15 @@ type Granularity = "WEEKLY" | "DAILY";
 // Discovery counts impressions and product views. Downloads counts firsts,
 // the product-page subset and the list subset. Never infer a product-page
 // download by subtracting list downloads. Store sheets are a separate route.
-type Totals = Map<string, [total: number, product: number | null, list: number | null]>;
+// Keep unassigned traffic under undefined through revision selection and daily aggregation.
+type Totals = Map<string | undefined, [total: number, product: number | null, list: number | null]>;
 // A null snapshot was observed, but contains no eligible counters.
 type Periods = Map<string, Totals | null>;
 type Week = { totals: Totals; source: "weekly" | "daily" };
 const countries = new Set(markets.map((m) => m.code));
+const territories = new Map(markets.map((m) => [m.territory, m.code]));
 
-function add(target: Totals, country: string, total: number, product: number | null, list: number | null = 0) {
+function add(target: Totals, country: string | undefined, total: number, product: number | null, list: number | null = 0) {
   const [a, b, c] = target.get(country) ?? [0, 0, 0];
   const pages = product === null || b === null ? null : product + b;
   const lists = list === null || c === null ? null : list + c;
@@ -60,7 +62,7 @@ function readSegment(
   for (const line of lines) {
     if (!line) continue;
     const { cells: values, valid } = parseLine(line, "\t");
-    const [day, product, country, source, page, event, raw] = cols.map((i) => values[i]);
+    const [day, product, territory, source, page, event, raw] = cols.map((i) => values[i]);
     const type = event?.trim();
     const n = parseCount(raw);
     if (
@@ -95,7 +97,8 @@ function readSegment(
     if (n > 0 && (metric === "discovery" || type === "First-time download")) positive.add(day);
     const totals: Totals = periods.get(day) ?? new Map();
     periods.set(day, totals);
-    if (source.trim() !== "App Store search" || !countries.has(country) || n === 0) continue;
+    if (source.trim() !== "App Store search" || n === 0) continue;
+    const country = countries.has(territory) ? territory : territories.get(territory);
     const pageType = page?.trim();
     if (metric === "downloads" && type === "First-time download") {
       if (!pageType) add(totals, country, n, null, null);
@@ -259,8 +262,13 @@ export async function traffic(appId: string, cutoff: string | undefined): Promis
     // Absence of a country in a complete snapshot means zero reported Search events.
     // The absence of that snapshot means unknown and must survive the UI and MCP.
     return weeks.flatMap((day) => {
-      const v = views.get(day),
-        d = downloads.get(day);
+      // Only a fully assigned counter can establish zeros for absent countries.
+      // A missing territory on a nonproduct page does not affect product views.
+      const discovery = views.get(day);
+      const [unassignedImpressions, unassignedViews] = discovery?.totals.get(undefined) ?? [0, 0];
+      const v = unassignedImpressions === 0 || unassignedViews === 0 ? discovery : undefined;
+      const firsts = downloads.get(day);
+      const d = firsts?.totals.has(undefined) ? undefined : firsts;
       if (!v && !d) return [];
       return [...countries].map((country) => {
         const [impressions, productViews] = v ? (v.totals.get(country) ?? [0, 0]) : [null, null];
@@ -268,7 +276,10 @@ export async function traffic(appId: string, cutoff: string | undefined): Promis
         const otherDownloads = downloads === null || productDownloads === null || listDownloads === null
           ? null : downloads - productDownloads - listDownloads;
         return {
-          day, country, impressions, productViews, downloads, listDownloads, productDownloads, otherDownloads,
+          day, country,
+          impressions: unassignedImpressions === 0 ? impressions : null,
+          productViews: unassignedViews === 0 ? productViews : null,
+          downloads, listDownloads, productDownloads, otherDownloads,
           discoverySource: v?.source ?? null,
           downloadSource: d?.source ?? null,
         };

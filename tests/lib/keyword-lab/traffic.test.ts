@@ -161,6 +161,74 @@ describe("country Search evidence", () => {
     }
   });
 
+  it("groups Apple territory identifiers with their storefront codes and ignores unrelated unknowns", async () => {
+    const { add } = setup(false);
+    add("f", "firsts", friday, file("Download Type",
+      [monday, "GB", "First-time download", "1"],
+      [monday, "GBR", "First-time download", "3", "Product page"],
+      [monday, "", "Auto-update", "8"],
+      [monday, "Unavailable", "First-time download", "3", "No page", "App referrer"],
+      [monday, "", "First-time download", "0"],
+    ));
+    add("v", "views", friday, file("Event",
+      [monday, "GBR", "Impression", "35"],
+      [monday, "GB", "Page view", "4", "Product page"],
+      [monday, "", "Page view", "2", "Store sheet"],
+      [monday, "ZZ", "Impression", "17", "", "App Store browse"],
+    ));
+    const rows = await traffic("123", monday);
+    expect(rows.find(r => r.country === "GB")).toMatchObject({
+      impressions: 35, productViews: 4, downloads: 4, listDownloads: 1, productDownloads: 3,
+    });
+    expect(rows.find(r => r.country === "US")).toMatchObject({ impressions: 0, downloads: 0 });
+  });
+
+  it.each(["", "ZZ", "Unavailable"])("withholds only the week with unassigned Search firsts (%s)", async country => {
+    const { add, firsts } = setup();
+    const earlier = addDays(monday, -7);
+    add("f", "firsts", friday, file("Download Type",
+      [earlier, "GB", "First-time download", "2"],
+      [monday, country, "First-time download", "1"],
+      [monday, "GB", "First-time download", "3"],
+    ));
+    for (let i = 0; i < 7; i++) {
+      add("d" + i, "firsts", friday, firsts.replaceAll(monday, addDays(monday, i)), "DAILY");
+    }
+    const rows = await traffic("123", earlier);
+    expect(rows.find(r => r.day === earlier && r.country === "GB")?.downloads).toBe(2);
+    expect(rows.find(r => r.day === monday && r.country === "GB")).toMatchObject({
+      impressions: 35, productViews: 4, downloads: null, listDownloads: null, productDownloads: null,
+      otherDownloads: null, downloadSource: null,
+    });
+    expect(rows.find(r => r.day === monday && r.country === "DE")?.downloads).toBeNull();
+  });
+
+  it("keeps only fully assigned Discovery counters after a revised daily delivery", async () => {
+    const { add, contents, firsts } = setup(false);
+    add("f", "firsts", friday, firsts);
+    discoveryDays(add);
+    add("new", "views", friday, file("Event",
+      [monday, "", "Page view", "1", "Product page"],
+      [monday, "GB", "Impression", "2"],
+    ), "DAILY");
+    const rows = await traffic("123", monday);
+    expect(rows.find(r => r.country === "GB")).toMatchObject({ impressions: 50, productViews: null, downloads: 4 });
+    expect(rows.find(r => r.country === "DE")).toMatchObject({ impressions: 0, productViews: null, downloads: 0 });
+    contents.new = file("Event", [monday, "GB", "Page view", "2", "Product page"], [monday, "ZZ", "Impression", "1"]);
+    expect((await traffic("123", monday)).find(r => r.country === "GB")).toMatchObject({
+      impressions: null, productViews: 8, downloads: 4,
+    });
+  });
+
+  it("does not claim Discovery coverage when neither counter has a complete territory breakdown", async () => {
+    const { add, firsts } = setup(false);
+    add("f", "firsts", friday, firsts);
+    add("v", "views", friday, file("Event", [monday, "", "Impression", "3"], [monday, "", "Page view", "1", ""]));
+    expect((await traffic("123", monday)).find(r => r.country === "GB")).toMatchObject({
+      impressions: null, productViews: null, discoverySource: null, downloads: 4, downloadSource: "weekly",
+    });
+  });
+
   it("keeps country totals when a Search row has no page classification", async () => {
     const { add } = setup(false);
     add("f", "firsts", friday, file("Download Type",

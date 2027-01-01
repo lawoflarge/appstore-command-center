@@ -13,7 +13,7 @@ const key = { keyId: "", issuerId: "", privateKey: "" };
 const header = "Date\tApp Apple Identifier\tDownload Type\tSource Type\tSource Info\tCampaign\tCounts";
 const day = "2024-03-25";
 const friday = "2024-04-05";
-const row = (n: number) => [day, "123", "First-time download", "App referrer", "com.openai.chat", "", n].join("\t");
+const row = (n: number | string) => [day, "123", "First-time download", "App referrer", "com.openai.chat", "", n].join("\t");
 const data = (line: string) => "\uFEFF" + header + "\r\n" + line + "\r\n";
 const bytes = (n: number) => gzipSync(data(row(n)));
 function segment(n: number) {
@@ -126,6 +126,24 @@ describe("weekly referral disclosures", () => {
       data(row(1).replace(day, "2024-04-01")), data(row(1) + "\textra"), data(row(1) + '"'), data(row(-1))]) {
       expect(() => readWeeklyCounts(text, "123", friday, "downloads")).toThrow();
     }
+  });
+
+  it("rejects misplaced quotes before they can become a real campaign or referrer", () => {
+    const id = "6796387104";
+    const raw = data([day, id, "First-time download", "App referrer", "com.openai.chat", "sawgrid_tiktok", 2].join("\t"));
+    for (const text of [
+      raw.replace("sawgrid_tiktok", 'sawgrid_"tiktok"'),
+      raw.replace("com.openai.chat", 'com."openai".chat'),
+      raw.replace("Campaign", 'Cam"paign"'),
+    ]) {
+      expect(() => readWeeklyCounts(text, id, friday, "downloads")).toThrow();
+    }
+  });
+
+  it("uses the same strict grouped Counts as the daily reports", () => {
+    const read = (count: string) => readWeeklyCounts(data(row(count)), "123", friday, "downloads");
+    expect(read('"1,200"').get(day)).toEqual({ chatGPT: 1200 });
+    for (const value of ["", "1,20", "12,34,567", "9007199254740992"]) expect(() => read(value)).toThrow();
   });
 
   it("sums partitions once, keeps the newest correction, and omits absent weeks", async () => {

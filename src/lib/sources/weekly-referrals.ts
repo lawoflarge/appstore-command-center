@@ -6,7 +6,7 @@ import type { AscKey } from "@/lib/asc/jwt";
 import { isCalendarDay } from "@/lib/countFrom";
 import { addDays, berlinDay } from "@/lib/dates";
 import { tikTokCampaign } from "@/lib/tiktok";
-import { splitLine } from "./analytics";
+import { parseCount, parseLine } from "./analytics";
 
 // Report individual disclosures, never sums across channels. A link can also
 // be credited to an app or a website, and all can overlap the Standard report.
@@ -30,31 +30,32 @@ type Metric = keyof WeeklyReferralsResult;
 
 export function readWeeklyCounts(text: string, appId: string, processingDate: string, metric: Metric) {
   const [header, ...lines] = text.replace(/^\uFEFF/, "").split(/\r?\n/);
-  const fields = splitLine(header, "\t");
+  const { cells: fields, valid: validHeader } = parseLine(header, "\t");
   const typeColumn = metric === "downloads" ? "Download Type" : "Event";
   const wanted = metric === "downloads" ? "First-time download" : "Page view";
   const cols = ["Date", "App Apple Identifier", typeColumn, "Source Type", "Source Info", "Campaign", "Counts"]
     .map(name => fields.indexOf(name));
-  if (cols.includes(-1) || new Set(fields).size !== fields.length) throw Error("Unexpected weekly columns");
+  if (!validHeader || cols.includes(-1) || new Set(fields).size !== fields.length) throw Error("Unexpected weekly columns");
   const counts = new Map<string, Counts>();
   const tag = tikTokCampaign(appId);
   for (const line of lines) {
     if (!line) continue;
-    const values = splitLine(line, "\t");
-    const [day, product, type, source, referrer, campaign, count] = cols.map(i => values[i]);
-    if (line.split('"').length % 2 !== 1 || values.length !== fields.length || product !== appId || !isCalendarDay(day) ||
-        new Date(day).getUTCDay() !== 1 || addDays(day, 6) >= processingDate ||
-        !/^\d+$/.test(count) || !Number.isSafeInteger(Number(count))) throw Error("Invalid weekly row");
+    const { cells: values, valid } = parseLine(line, "\t");
+    const [day, product, type, source, referrer, campaign, raw] = cols.map(i => values[i]);
+    const count = parseCount(raw);
+    if (!valid || values.length !== fields.length || product !== appId || !isCalendarDay(day) ||
+        new Date(day).getUTCDay() !== 1 || addDays(day, 6) >= processingDate || count === undefined)
+      throw Error("Invalid weekly row");
     // A replacement week without these referrers also supersedes any previous disclosures.
     const row = counts.get(day) ?? {};
     counts.set(day, row);
     if (type !== wanted) continue;
     if (source === "App referrer") {
-      if (referrer === "com.openai.chat") add(row, "chatGPT", Number(count));
-      if (tikTokApps.has(referrer)) add(row, "tiktokApp", Number(count));
+      if (referrer === "com.openai.chat") add(row, "chatGPT", count);
+      if (tikTokApps.has(referrer)) add(row, "tiktokApp", count);
     }
-    if (source === "Web referrer" && tikTokSite.test(referrer)) add(row, "tiktokWeb", Number(count));
-    if (tag && campaign === tag) add(row, "tiktokLink", Number(count));
+    if (source === "Web referrer" && tikTokSite.test(referrer)) add(row, "tiktokWeb", count);
+    if (tag && campaign === tag) add(row, "tiktokLink", count);
   }
   return counts;
 }
