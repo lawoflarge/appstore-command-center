@@ -21,13 +21,19 @@ export function currentInsights(saved: Insights, config: Config): Insights {
       watches.some((w) => w.term === row.term && w.country === row.country));
     // Older snapshots mixed different calendar windows. Keep their other metrics.
     const funnel = through && insight.funnel?.comparison?.through === through ? insight.funnel : pendingFunnel();
-    const anomaly = insight.anomaly;
+    // Never carry read-time notes or priorities across a snapshot refresh.
+    const savedAlert = insight.anomaly;
+    // Early records omitted the ID. An explicit different ID is never a match.
+    const anomaly = savedAlert && (savedAlert.appId === undefined || savedAlert.appId === id)
+      ? { ...savedAlert } : null;
+    if (anomaly) delete anomaly.watchOnly;
     apps[id] = {
       ...insight, funnel, opportunities,
       anomaly: anomaly?.cause
         ? { ...anomaly, ...releaseContext(anomaly.day, anomaly.release ? [anomaly.release] : [], starts[id]) }
         : anomaly,
     };
+    delete apps[id].dailySources;
   }
   return { generatedAt: saved.generatedAt, apps };
 }

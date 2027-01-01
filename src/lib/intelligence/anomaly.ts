@@ -8,6 +8,8 @@ export interface Anomaly {
   direction: "spike" | "drop"; z: number; value: number; baseline: number; cause: string;
   nearRelease: boolean;
   weekdayCount?: number;
+  // Read-time only. A complete weekday replay must confirm a small drop.
+  watchOnly?: true;
   release?: Release;
 }
 

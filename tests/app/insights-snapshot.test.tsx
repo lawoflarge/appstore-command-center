@@ -264,3 +264,20 @@ it("applies the app and rolling week from an alert without an extra Apple report
   expect(screen.getByRole("link", { name: /Rankings for App 1 in Pakistan/ }).getAttribute("href"))
     .toBe("/keyword-lab?appId=1&country=PK&view=rankings&through=2026-12-29&metric=downloads");
 });
+
+it("keeps a verified low-volume change visible with an app link below urgent alerts", async () => {
+  const downloads = ["11-03", "11-17", "12-01", "12-08", "12-22", "12-29"]
+    .map((date, i) => ({ day: "2026-" + date, value: [1, 1, 1, 1, 2, 0][i] }));
+  const snapshot = await runIntelligence({
+    day: "2026-12-31", apps: [{ ...app("1", "2026-12-29", 0), downloads }],
+  });
+  const rows = downloads.map(({ day, value }) => ({ day, downloadsProcessed: day, downloads: value }));
+  readJson.mockImplementation((p: string, fallback: unknown) =>
+    p === "data/insights.json" ? snapshot : p.includes("/analytics/") ? rows : fallback);
+  render(await InsightsPage({}));
+  expect(screen.getAllByText("Needs attention")[0].nextElementSibling?.textContent).toBe("0");
+  expect(screen.getAllByText("Opportunities")[0].nextElementSibling?.textContent).toBe("1");
+  expect(screen.getByText("Watch daily downloads")).toBeTruthy();
+  expect(screen.getByText(/One more first download/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: /App details/ }).getAttribute("href")).toBe("/app/1");
+});
